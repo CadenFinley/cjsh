@@ -40,8 +40,10 @@ struct GrammarRules {
     config::ShellDialect dialect = config::ShellDialect::Posix;
     bool double_bracket_test = false;        // [[ expression ]]
     bool function_keyword = false;           // function name { list; }
+    bool bracket_arithmetic = false;         // $[expression]
     bool arithmetic_command = false;         // (( expression )) and for (( ...; ...; ... ))
     bool coprocess = false;                  // coproc [name] pipeline
+    bool brace_loop_body = false;            // for name in words; { list; }
     bool select_loop = false;                // select name in words; do list; done
     bool array_assignment = false;           // name=( words ), name+=value, name[i]=value
     bool here_string = false;                // <<< word
@@ -62,8 +64,10 @@ struct GrammarRules {
     bool any_function_name = false;        // name-with-dashes() ... (POSIX requires a name)
     bool reject_in_loop_variable = false;  // for in in words: a likely typo
     bool extended_glob = false;            // @( ... ) and the other extglob groups
-    bool time_keyword = false;             // time [-p] pipeline
-    bool named_descriptor = false;         // {name}>file
+    // In [[ ]], !( starts an extglob group and not a negated condition.
+    bool condition_extended_glob = false;
+    bool time_keyword = false;      // time [-p] pipeline
+    bool named_descriptor = false;  // {name}>file
     // In "${name-word}", a single quote is a quote character. POSIX quotes only
     // after the pattern operators # and %.
     bool quotes_in_double_quoted_parameter = false;
@@ -83,6 +87,9 @@ GrammarRules with_runtime_extensions(GrammarRules rules);
 GrammarRules current_grammar_rules();
 
 // The reserved words of the grammar. Use this list for parsing, alias expansion, and type.
+// The operators of a [[ ]] command.
+bool is_condition_unary_operator(std::string_view word);
+bool is_condition_binary_operator(std::string_view word);
 bool is_reserved_word(std::string_view word, const GrammarRules& rules);
 
 // A reserved word, or a keyword that starts a pipeline: time, and coproc in native mode.

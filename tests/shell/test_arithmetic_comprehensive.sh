@@ -253,9 +253,9 @@ expect_output "Array elements in arithmetic" \
     'a=(5 6); ((a[1]+=10)); echo $((a[0]*a[1])) ${a[1]}' \
     "80 16"
 
-expect_exit "Invalid octal digit is an error" 'echo $((08))' 2
-expect_exit "Unknown operator is an error" 'echo $((1 @ 2))' 2
-expect_exit "Missing operand is an error" 'echo $((1 +))' 2
+expect_exit "Invalid octal digit is an error" 'echo $((08))' 1
+expect_exit "Unknown operator is an error" 'echo $((1 @ 2))' 1
+expect_exit "Missing operand is an error" 'echo $((1 +))' 1
 
 printf "\nArithmetic comprehensive test summary: %d passed, %d failed, %d total\n" \
     "$PASSED" "$FAILED" "$TOTAL"

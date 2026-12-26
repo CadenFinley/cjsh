@@ -54,6 +54,8 @@ void trap_manager_enter_subshell();
 void trap_manager_set_shell(Shell* shell);
 
 void trap_manager_execute_exit_trap();
+// True while a trap action runs.
+bool trap_manager_action_running();
 int trap_manager_execute_debug_trap();
 void trap_manager_execute_err_trap(int status);
 void trap_manager_execute_return_trap(int status, bool from_source = false,

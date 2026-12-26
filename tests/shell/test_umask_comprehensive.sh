@@ -110,7 +110,7 @@ fi
 
 OUT=$("$CJSH_PATH" --no-config -c "umask 0077; umask -p; umask -p -S; umask 0022; umask -S" 2>&1)
 if [ "$OUT" = "umask 0077
-umask u=rwx,g=,o=
+umask -S u=rwx,g=,o=
 u=rwx,g=rx,o=rx" ]; then
     pass_test "umask -p emits reusable octal and symbolic values"
 else
@@ -238,6 +238,29 @@ if [ $? -ne 0 ]; then
     pass_test "umask rejects a trailing comma"
 else
     fail_test "umask should reject a trailing comma"
+fi
+
+for mode in "" --posix "--dialect bash"; do
+    OUT=$("$CJSH_PATH" --no-config $mode -c 'umask 1022; echo "s=$?"; umask 7777; echo "s=$?"; umask 10000 2>/dev/null; echo "s=$?"')
+    if [ "$OUT" = "$(printf 's=0\ns=0\ns=1')" ]; then
+        pass_test "umask accepts four octal digits (${mode:-native})"
+    else
+        fail_test "umask with four octal digits returned '$OUT' (${mode:-native})"
+    fi
+done
+
+OUT=$("$CJSH_PATH" --no-config --dialect bash -c 'umask -S 077; umask -S u=rwx,g=rx,o=rx; umask')
+if [ "$OUT" = "$(printf 'u=rwx,g=,o=\nu=rwx,g=rx,o=rx\n0022')" ]; then
+    pass_test "umask -S with a mode prints the new mask in the bash dialect"
+else
+    fail_test "umask -S with a mode returned '$OUT' in the bash dialect"
+fi
+
+OUT=$("$CJSH_PATH" --no-config --posix -c 'umask -S 077; umask')
+if [ "$OUT" = "0077" ]; then
+    pass_test "umask -S with a mode prints nothing in POSIX mode"
+else
+    fail_test "umask -S with a mode returned '$OUT' in POSIX mode"
 fi
 
 umask "$ORIGINAL_UMASK"

@@ -36,6 +36,7 @@
 #include "error_out.h"
 #include "interpreter.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "string_utils.h"
 
 int eval_command(const std::vector<std::string>& args, Shell* shell) {
@@ -48,6 +49,11 @@ int eval_command(const std::vector<std::string>& args, Shell* shell) {
     const size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
     if (args.size() <= first) {
         return 0;
+    }
+    // Bash takes a first operand that starts with a dash as an option. It has none.
+    if (first == 1 && !config::is_posix_mode() && args[1].size() > 1 && args[1][0] == '-') {
+        print_error({ErrorType::INVALID_ARGUMENT, "eval", args[1] + ": invalid option", {}});
+        return 2;
     }
 
     std::string command_to_eval = string_utils::join_strings(args, " ", first);

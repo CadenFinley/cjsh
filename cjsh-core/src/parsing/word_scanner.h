@@ -45,6 +45,9 @@ namespace syntax {
 WordScan scan_words(std::string_view text, const GrammarRules& rules);
 // The same, with the rules of the current dialect.
 WordScan scan_words(std::string_view text);
+// Read the body of a here-document that has an unquoted delimiter. Return the regions of
+// its expansions, with offsets of the body.
+std::vector<Region> scan_here_document(std::string_view body, const GrammarRules& rules);
 
 // The quote that contains a byte.
 enum class Quote : std::uint8_t {

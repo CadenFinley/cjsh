@@ -194,6 +194,10 @@ class Parser {
     // the lexer reads an extension, and give no error. Do not throw.
     static WordScan scan(std::string_view source, const GrammarRules& rules);
 
+    // Read an unquoted here-document body with the tolerant lexer. Return the regions of
+    // its expansions, with offsets of the body.
+    static std::vector<Region> scan_here_document(std::string_view body, const GrammarRules& rules);
+
    private:
     friend class CompletenessCheck;
 
@@ -237,7 +241,9 @@ class Parser {
     std::string_view match_operator(size_t& end);
     Word scan_word();
     void scan_word_discard_ast(Token& token);
-    std::optional<size_t> find_array_subscript_assignment_close(size_t open_bracket) const;
+    size_t skip_expansion_group(size_t begin) const;
+    // Find the ] of a subscript. Outside an array literal, = or += must follow it on the same line.
+    std::optional<size_t> find_subscript_close(size_t open_bracket, bool array_element) const;
     static void append_literal(Word& word, size_t begin, size_t end);
     WordPart scan_single_quoted(size_t begin, WordPartKind kind);
     WordPart scan_double_quoted();
@@ -256,7 +262,8 @@ class Parser {
     bool read_here_document(HereDocument& document, std::optional<std::string>& partial_line);
 
     // Tolerant scan.
-    void record(RegionKind kind, Span span, bool closed = true);
+    void record(RegionKind kind, Span span, bool closed = true, bool literal = false);
+    static void sort_regions(std::vector<Region>& regions);
     bool unterminated(const std::string& message, size_t begin);
     void add_here_document(std::string_view op, const Word& target);
     bool scan_tokens(std::vector<ScanToken>* tokens, bool substitution);
@@ -284,6 +291,12 @@ class Parser {
     Command parse_for(CommandKind kind);
     Command parse_case();
     Command parse_test();
+    static bool is_condition_end(const Token& token);
+    static void add_condition_word(Command& command, Token token);
+    Token next_after_newlines();
+    Token parse_condition(Command& command);
+    Token parse_condition_term(Command& command);
+    Token next_regular_expression();
     std::optional<Command> parse_arithmetic_command();
     void skip_newlines();
     bool peek_keyword(std::string_view keyword);
@@ -298,15 +311,26 @@ class Parser {
     void check_posix_parameter(size_t begin, size_t body) const;
     DepthGuard enter(size_t offset);
 
+    // Set a flag back to its earlier value at the end of a scope.
+    struct RestoreFlag {
+        bool& flag;
+        bool previous;
+        ~RestoreFlag() {
+            flag = previous;
+        }
+    };
+
     std::string_view source_;
     GrammarRules rules_;
     bool in_double_bracket_ = false;
     bool expect_test_pattern_ = false;
+    bool in_regex_group_ = false;  // # is text inside the parentheses of a regular expression
     bool allow_assignment_subscript_spaces_ = false;
+    bool array_element_ = false;  // the next word is an element of an array literal
     bool compact_function_brace_body_ = false;
+    bool nofork_body_ = false;  // the tokens are in the body of a ${ list; } substitution
+    bool reserved_ok_ = false;  // in that body, a reserved word can be the next token
     bool function_body_group_ = false;
-    bool nofork_body_ = false;        // the list of ${ command; } is open
-    bool reserved_position_ = false;  // the previous token lets a reserved word follow
     bool open_group_ = false;
     bool too_deep_ = false;            // the input passed the nesting limit
     bool open_here_document_ = false;  // a here-document body ended at the end of the source

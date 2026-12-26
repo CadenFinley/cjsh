@@ -145,7 +145,7 @@ expect_output "getopts continues after an invalid option" \
 b:2:unset'
 
 getopts_status=$("$CJSH_PATH" --secure -c 'getopts a bad-name -a' >/dev/null 2>&1; echo $?)
-if [ "$getopts_status" = 2 ]; then
+if [ "$getopts_status" = 1 ]; then
     pass_test "getopts rejects an invalid result name"
 else
     fail_test "getopts invalid result name status (got $getopts_status)"

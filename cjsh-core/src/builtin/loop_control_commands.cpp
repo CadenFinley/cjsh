@@ -57,13 +57,23 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
                                                            interpreter->enclosing_loop_count(), 1);
         }
     };
+    const bool outside_loop = !interpreter || interpreter->enclosing_loop_count() == 0;
+    if (outside_loop && !config::is_posix_mode()) {
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     command,
+                     "only meaningful in a `for', `while', `until', or `select' loop",
+                     {}});
+        return 0;
+    }
+    const size_t first = !config::is_posix_mode() && args.size() > 1 && args[1] == "--" ? 2 : 1;
     int level = 1;
-    if (args.size() > 1) {
+    if (args.size() > first) {
+        const std::string& operand = args[first];
         long value = 0;
-        if (!numeric_utils::parse_long_strict(args[1], value)) {
+        if (!numeric_utils::parse_long_strict(operand, value)) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          command,
-                         args[1] + ": numeric argument required",
+                         operand + ": numeric argument required",
                          {}});
             leave_loops();
             // bash exits with status 2. the Oils ratchet case loop#251 expects 1 in POSIX mode.
@@ -71,17 +81,21 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
         }
         if (value < 1) {
             print_error(
-                {ErrorType::INVALID_ARGUMENT, command, args[1] + ": loop count out of range", {}});
+                {ErrorType::INVALID_ARGUMENT, command, operand + ": loop count out of range", {}});
             leave_loops();
             // dash ends the script. bash leaves the loops with status 1.
             return config::is_posix_mode() ? cjsh_env::script_error_exit(2) : 1;
         }
         level = static_cast<int>(std::min<long>(value, INT_MAX));
+        if (args.size() > first + 1 && !config::is_posix_mode()) {
+            print_error({ErrorType::INVALID_ARGUMENT, command, "too many arguments", {}});
+            interpreter->drop_line();
+            return 1;
+        }
     }
 
-    if (!interpreter || interpreter->enclosing_loop_count() == 0) {
-        print_error({ErrorType::INVALID_ARGUMENT, command, command + " outside loop", {}});
-        return 1;
+    if (outside_loop) {
+        return 0;
     }
     interpreter->control_flow_state().request_loop(
         kind, std::min(level, interpreter->enclosing_loop_count()));
@@ -121,6 +135,15 @@ int return_command(const std::vector<std::string>& args) {
             exit_code = *trap_status;
         }
     }
+    const bool can_return =
+        interpreter && (interpreter->in_function_scope() || interpreter->in_source_scope());
+    if (!can_return && !config::is_posix_mode()) {
+        print_error({ErrorType::UNKNOWN_ERROR,
+                     "return",
+                     "can only `return' from a function or sourced script",
+                     {}});
+        return 2;
+    }
     const std::size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
     if (args.size() > first) {
         const auto& value = args[first];
@@ -130,14 +153,25 @@ int return_command(const std::vector<std::string>& args) {
             value.find_first_not_of("0123456789", digits) != std::string::npos ||
             !numeric_utils::parse_long_strict(value, parsed_status)) {
             print_error({ErrorType::INVALID_ARGUMENT, "return", "invalid exit code: " + value, {}});
-            return posix_special_builtin_error(1);
+            return posix_special_builtin_error(2);
+        }
+        if (args.size() > first + 1 && !config::is_posix_mode()) {
+            print_error({ErrorType::INVALID_ARGUMENT, "return", "too many arguments", {}});
+            if (interpreter != nullptr) {
+                interpreter->drop_line();
+            }
+            return 1;
         }
         exit_code = static_cast<int>(static_cast<unsigned long>(parsed_status) & 0xffUL);
     }
 
-    if (!interpreter || (!interpreter->in_function_scope() && !interpreter->in_source_scope())) {
-        print_error({ErrorType::INVALID_ARGUMENT, "return", "return outside function", {}});
-        return 1;
+    if (!can_return) {
+        // dash ends the script with this status.
+        if (!config::interactive_mode) {
+            cjsh_env::set_exit_code(exit_code);
+            cjsh_env::request_exit();
+        }
+        return exit_code;
     }
     interpreter->control_flow_state().request_return(exit_code);
     return exit_code;

@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "error_out.h"
+#include "shell_dialect.h"
 
 namespace {
 
@@ -104,7 +105,9 @@ bool parse_octal_mode(const std::string& str, mode_t& result) {
 
     try {
         unsigned long mode = std::stoul(str, nullptr, 8);
-        if (mode > 0777) {
+        // The file type bits are valid in a mask, as in dash and Bash. The system drops
+        // the bits that it does not keep.
+        if (mode > 07777) {
             return false;
         }
         result = static_cast<mode_t>(mode);
@@ -161,16 +164,18 @@ bool parse_symbolic_mode(const std::string& str, mode_t current_mask, mode_t& re
                 class_bits = (new_perms >> (3 * source)) & S_IRWXO;
                 pos++;
             } else {
-                while (pos < str.length() &&
-                       (str[pos] == 'r' || str[pos] == 'w' || str[pos] == 'x')) {
+                for (; pos < str.length(); ++pos) {
                     if (str[pos] == 'r') {
                         class_bits |= S_IROTH;
                     } else if (str[pos] == 'w') {
                         class_bits |= S_IWOTH;
-                    } else {
+                    } else if (str[pos] == 'x') {
                         class_bits |= S_IXOTH;
+                    } else if (str[pos] == 'X') {
+                        class_bits |= (new_perms & (S_IXUSR | S_IXGRP | S_IXOTH)) ? S_IXOTH : 0;
+                    } else if (str[pos] != 's' && str[pos] != 't') {
+                        break;  // The mask has no set-id or sticky bits.
                     }
-                    pos++;
                 }
             }
             const mode_t perm_bits =
@@ -242,12 +247,12 @@ int umask_command(const std::vector<std::string>& args) {
         },
         false);
     if (!options_ok) {
-        return 1;
+        return 2;
     }
 
     if (mode_index >= args.size()) {
         if (posix_output) {
-            std::cout << "umask ";
+            std::cout << (symbolic_output ? "umask -S " : "umask ");
             if (symbolic_output) {
                 std::cout << format_symbolic_mode(current_mask);
             } else {
@@ -279,6 +284,10 @@ int umask_command(const std::vector<std::string>& args) {
     }
 
     (void)umask(new_mask);
+    // Bash prints the new mask when -S comes with a mode. dash prints nothing.
+    if (symbolic_output && config::is_bash_mode()) {
+        std::cout << format_symbolic_mode(new_mask) << '\n';
+    }
 
     return 0;
 }

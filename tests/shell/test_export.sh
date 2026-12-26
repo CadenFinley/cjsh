@@ -121,7 +121,6 @@ unset ''|invalid name
 unset 'array['|invalid name
 unset 'array[]'|invalid name
 unset 'bad-name[2]'|invalid name
-unset -f -- bad-name|invalid name: bad-name
 protect() { :; }; readonly -f protect; unset -f -- protect|protect: readonly function
 EOF
 
@@ -217,6 +216,27 @@ if [ "$STATUS" -ne 0 ] && [ "$MATCHED" -eq 1 ]; then
 else
     fail_test "export accepted a non-ASCII name (got '$OUTPUT')"
 fi
+
+for mode in "" --posix "--dialect bash"; do
+    OUTPUT=$(HOME=/h "$CJSH_PATH" --no-config $mode -c "v='x y'; command printf '%s|' a=\$v t=~; echo; exec printf '%s|' b=\$v")
+    # Bash in default mode expands a tilde after = in each word.
+    tilde='~'
+    [ "$mode" = "--dialect bash" ] && tilde=/h
+    if [ "$OUTPUT" = "$(printf 'a=x|y|t=%s|\nb=x|y|' "$tilde")" ]; then
+        pass_test "command and exec split the operands of an ordinary utility (${mode:-native})"
+    else
+        fail_test "command printf a=\$v returned '$OUTPUT' (${mode:-native})"
+    fi
+done
+
+for mode in "" --posix; do
+    OUTPUT=$(HOME=/h "$CJSH_PATH" --no-config $mode -c "v='x y'; command export a=\$v b=~; command -- readonly c=\$v; echo \"\$a|\$b|\$c\"")
+    if [ "$OUTPUT" = "x y|/h|x y" ]; then
+        pass_test "command keeps the declaration rules of export and readonly (${mode:-native})"
+    else
+        fail_test "command export a=\$v returned '$OUTPUT' (${mode:-native})"
+    fi
+done
 
 echo ""
 echo "Export Tests Summary:"

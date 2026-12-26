@@ -348,14 +348,14 @@ int history_command(const std::vector<std::string>& args) {
                                  "history",
                                  "invalid history count: " + args[1],
                                  {}});
-                    return 1;
+                    return 2;
                 }
                 if (limit < 0) {
                     print_error({ErrorType::INVALID_ARGUMENT,
                                  "history",
                                  "COUNT must be a non-negative integer",
                                  {}});
-                    return 1;
+                    return 2;
                 }
                 limit = std::min(limit, static_cast<int>(entries.size()));
             }
@@ -502,7 +502,7 @@ int history_command(const std::vector<std::string>& args) {
                              "history",
                              "invalid history count: " + args[1],
                              {}});
-                return 1;
+                return 2;
             }
 
             if (limit < 0) {
@@ -510,7 +510,7 @@ int history_command(const std::vector<std::string>& args) {
                              "history",
                              "COUNT must be a non-negative integer",
                              {}});
-                return 1;
+                return 2;
             }
 
             limit = std::min(limit, static_cast<int>(entries.size()));

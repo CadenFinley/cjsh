@@ -60,6 +60,11 @@ def yash_results(reports):
                 if line.startswith('%%% START:'):
                     interrupted += pending
                     pending = True
+                elif line.startswith('%%% ERROR[PASSED_UNEXPECTEDLY]: '):
+                    # The suite expects yash to fail this check. A shell that meets it passes.
+                    ok.add(line.rstrip('\n').partition(': ')[2])
+                    passed += 1
+                    pending = False
                 elif line.startswith('%%% ERROR['):
                     failed += 1
                     pending = False

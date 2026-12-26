@@ -443,7 +443,7 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
         },
         [](char option) { return option == 'e' || option == 'c'; }, parsed_options, true, true);
     if (!options_ok) {
-        return 1;
+        return 2;
     }
 
     for (const auto& option : parsed_options) {

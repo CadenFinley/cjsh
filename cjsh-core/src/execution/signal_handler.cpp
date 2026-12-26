@@ -40,6 +40,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -110,6 +111,7 @@ volatile sig_atomic_t SignalHandler::s_substitution_pid = 0;
 volatile sig_atomic_t SignalHandler::s_sigint_received = 0;
 volatile sig_atomic_t SignalHandler::s_startup_interrupt_received = 0;
 volatile sig_atomic_t SignalHandler::s_sigchld_received = 0;
+volatile sig_atomic_t SignalHandler::s_sigchld_trap = 0;
 volatile sig_atomic_t SignalHandler::s_sighup_received = 0;
 volatile sig_atomic_t SignalHandler::s_sigterm_received = 0;
 volatile sig_atomic_t SignalHandler::s_sigquit_received = 0;
@@ -131,6 +133,12 @@ volatile sig_atomic_t SignalHandler::s_termination_signal = 0;
 volatile sig_atomic_t SignalHandler::s_shutting_down = 0;
 bool SignalHandler::s_executing_trap = false;
 std::atomic<int> SignalHandler::s_foreground_waits{0};
+// The trapped signals that arrived while the shell waited for a foreground command.
+// Only normal execution on the main thread reads and writes this list.
+static std::vector<int> g_deferred_traps;
+// The signals whose trap actions run now. The last entry is the inner action.
+static std::vector<int> g_running_traps;
+static int g_trap_holds = 0;
 std::unordered_map<int, struct sigaction> SignalHandler::s_inherited_actions;
 volatile sig_atomic_t SignalHandler::s_observed_signals[NSIG] = {};
 volatile sig_atomic_t SignalHandler::s_other_received[NSIG] = {};
@@ -239,6 +247,12 @@ const std::vector<SignalInfo>& SignalHandler::signal_table() {
 #ifdef SIGINFO
         {SIGINFO, "SIGINFO", "Information request", true},
 #endif
+#ifdef SIGEMT
+        {SIGEMT, "SIGEMT", "Emulator trap", true},
+#endif
+#ifdef SIGSTKFLT
+        {SIGSTKFLT, "SIGSTKFLT", "Stack fault", true},
+#endif
     };
 
     return kSignalTable;
@@ -297,8 +311,9 @@ void SignalHandler::rebuild_child_policy_cache() {
             continue;
         }
         const auto state_it = s_signal_states.find(info.signal);
+        // The shell does not ignore CHLD for itself, so a child process gets the default action.
         const bool ignored = inherited_ignored(info.signal) ||
-                             (state_it != s_signal_states.end() &&
+                             (info.signal != SIGCHLD && state_it != s_signal_states.end() &&
                               state_it->second.disposition == SignalDisposition::IGNORE);
         if (info.signal > 0 && info.signal < NSIG) {
             s_child_ignored_cache[static_cast<size_t>(info.signal)] = ignored;
@@ -424,11 +439,12 @@ void SignalHandler::terminate_by_signal(int signum) {
 }
 
 bool SignalHandler::has_direct_pending_signal() {
-    return s_sigint_received != 0 || s_sigchld_received != 0 || s_sighup_received != 0 ||
-           s_sigterm_received != 0 || s_sigttin_received != 0 || s_sigttou_received != 0 ||
-           s_sigquit_received != 0 || s_sigtstp_received != 0 || s_sigusr1_received != 0 ||
-           s_sigusr2_received != 0 || s_sigabrt_received != 0 || s_sigalrm_received != 0 ||
-           s_sigcont_received != 0 || s_sigwinch_received != 0 || s_sigpipe_received != 0;
+    return s_sigint_received != 0 || s_sigchld_received != 0 || s_sigchld_trap != 0 ||
+           s_sighup_received != 0 || s_sigterm_received != 0 || s_sigttin_received != 0 ||
+           s_sigttou_received != 0 || s_sigquit_received != 0 || s_sigtstp_received != 0 ||
+           s_sigusr1_received != 0 || s_sigusr2_received != 0 || s_sigabrt_received != 0 ||
+           s_sigalrm_received != 0 || s_sigcont_received != 0 || s_sigwinch_received != 0 ||
+           s_sigpipe_received != 0;
 }
 
 bool SignalHandler::has_pending_termination_signal() {
@@ -440,6 +456,14 @@ bool SignalHandler::sigint_ends_shell() {
     return !config::interactive_mode && !is_signal_observed(SIGINT);
 }
 
+TrapHold::TrapHold() {
+    ++g_trap_holds;
+}
+
+TrapHold::~TrapHold() {
+    --g_trap_holds;
+}
+
 ForegroundWait::ForegroundWait() {
     (void)SignalHandler::s_foreground_waits.fetch_add(1);
 }
@@ -449,11 +473,13 @@ ForegroundWait::~ForegroundWait() {
 }
 
 void ForegroundWait::child_finished(int status) {
+    SignalHandler::note_child_ended();
     if (SignalHandler::s_sigint_received == 0 || !SignalHandler::sigint_ends_shell()) {
         return;
     }
     SignalHandler::s_sigint_received = 0;
-    if (WIFSIGNALED(status) && WTERMSIG(status) == SIGINT) {
+    // POSIX mode takes the default action after the wait, as dash, ksh, and yash do.
+    if (config::is_posix_mode() || (WIFSIGNALED(status) && WTERMSIG(status) == SIGINT)) {
         if (SignalHandler::s_termination_signal == 0) {
             SignalHandler::s_termination_signal = SIGINT;
         }
@@ -567,12 +593,16 @@ int SignalHandler::parse_trap_signal_token(const std::string& token) {
         return -4;
     }
 
+    // A number can have leading zeros: 00 is EXIT and 07 is signal 7.
+    const bool numeric = !token.empty() && std::all_of(token.begin(), token.end(), [](char c) {
+        return std::isdigit(static_cast<unsigned char>(c)) != 0;
+    });
     int signal = name_to_signal(search_name);
-    if (signal <= 0 && token != "0") {
-        return -1;
-    }
-    if (signal == 0) {
+    if (signal == 0 && numeric) {
         return 0;
+    }
+    if (signal <= 0) {
+        return -1;
     }
     if (!is_valid_signal(signal)) {
         return -1;
@@ -644,9 +674,11 @@ void SignalHandler::enter_subshell() {
     const bool blocked = sigprocmask(SIG_BLOCK, &all_signals, &previous_mask) == 0;
 
     s_signal_pending.store(false, std::memory_order_relaxed);
+    g_deferred_traps.clear();
     s_sigint_received = 0;
     s_startup_interrupt_received = 0;
     s_sigchld_received = 0;
+    s_sigchld_trap = 0;
     s_sighup_received = 0;
     s_sigterm_received = 0;
     s_sigquit_received = 0;
@@ -666,6 +698,7 @@ void SignalHandler::enter_subshell() {
     s_termination_signal = 0;
     s_shutting_down = 0;
     s_executing_trap = false;
+    g_running_traps.clear();
 
     for (auto& [signum, state] : s_signal_states) {
         if (state.disposition == SignalDisposition::TRAPPED) {
@@ -680,6 +713,22 @@ void SignalHandler::enter_subshell() {
                 }
             }
             state.disposition = SignalDisposition::DEFAULT;
+        }
+    }
+    // A subshell does not keep the signals that an interactive shell ignores for itself.
+    if (config::interactive_mode) {
+        for (const int signum : {SIGQUIT, SIGTERM, SIGPIPE}) {
+            struct sigaction current{};
+            if (child_ignored(signum) || sigaction(signum, nullptr, &current) != 0 ||
+                current.sa_handler != SIG_IGN) {
+                continue;
+            }
+            struct sigaction dfl{};
+            dfl.sa_handler = SIG_DFL;
+            sigemptyset(&dfl.sa_mask);
+            if (sigaction(signum, &dfl, nullptr) == 0) {
+                s_signal_states[signum].disposition = SignalDisposition::DEFAULT;
+            }
         }
     }
     for (auto& observed : s_observed_signals) {
@@ -711,6 +760,16 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp) {
     }
 
     SignalState& state = s_signal_states[signum];
+    // The shell needs its SIGCHLD handler to wait for child processes. As in dash, a script
+    // that ignores or resets CHLD does not change the handler.
+    if (signum == SIGCHLD && disp != SignalDisposition::TRAPPED) {
+        install_signal_handler(signum, nullptr, true, true);
+        state.disposition = disp == SignalDisposition::IGNORE ? SignalDisposition::IGNORE
+                                                              : SignalDisposition::SYSTEM;
+        invalidate_child_policy_cache();
+        unobserve_signal(signum);
+        return;
+    }
     struct sigaction sa{};
     sigemptyset(&sa.sa_mask);
 
@@ -723,14 +782,16 @@ void SignalHandler::set_signal_disposition(int signum, SignalDisposition disp) {
                     inherited_it->second.sa_handler = SIG_DFL;
                 }
             }
+            // Only the interactive shell itself has this protection. A subshell has none.
+            const bool interactive_shell = config::interactive_mode && !is_forked_child();
             const bool interactive_job_control =
-                config::interactive_mode && shell != nullptr && shell->is_job_control_enabled();
+                interactive_shell && shell != nullptr && shell->is_job_control_enabled();
             const bool shell_system_ignore =
-                config::interactive_mode &&
+                interactive_shell &&
                 (signum == SIGQUIT || signum == SIGTERM ||
                  (interactive_job_control &&
                   (signum == SIGTSTP || signum == SIGTTIN || signum == SIGTTOU)));
-            if (config::interactive_mode && signum == SIGINT) {
+            if (interactive_shell && signum == SIGINT) {
                 install_signal_handler(signum, nullptr, false, true);
                 state.disposition = SignalDisposition::SYSTEM;
                 invalidate_child_policy_cache();
@@ -834,17 +895,78 @@ void SignalHandler::install_signal_handler(int signum, struct sigaction* old_act
     }
 }
 
-// evaluate traps only from normal execution. prevent nested trap dispatch and
-// restore the interrupted command's status rather than exposing the trap's result.
+// evaluate traps only from normal execution. restore the interrupted command's status
+// rather than exposing the trap's result.
 void SignalHandler::process_trapped_signal(int signum) {
-    if (trap_manager_has_trap(signum) && !s_executing_trap) {
-        const int saved_status =
-            numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("?"), 0);
-        s_executing_trap = true;
-        trap_manager_execute_trap(signum);
-        s_executing_trap = false;
-        pipeline_status_utils::set_last_status_env(saved_status);
+    if (!trap_manager_has_trap(signum)) {
+        return;
     }
+    // A signal that arrives while a trap action runs starts its action in that action, as in
+    // dash and Bash. As in Bash, WINCH and CHLD do not start their action again in that action.
+    if ((signum == SIGWINCH || signum == SIGCHLD) &&
+        std::find(g_running_traps.begin(), g_running_traps.end(), signum) !=
+            g_running_traps.end()) {
+        return;
+    }
+    // The action runs after the foreground command completes. It then sees that status.
+    if (s_foreground_waits.load() != 0 || g_trap_holds != 0) {
+        if (std::find(g_deferred_traps.begin(), g_deferred_traps.end(), signum) ==
+            g_deferred_traps.end()) {
+            g_deferred_traps.push_back(signum);
+        }
+        return;
+    }
+    // dash and Bash crash when the actions nest without end.
+    if (cjsh_env::stack_nearly_exhausted()) {
+        throw std::runtime_error("trap: maximum nesting depth exceeded");
+    }
+    const int saved_status =
+        numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("?"), 0);
+    {
+        struct RunningTrap {
+            explicit RunningTrap(int signum) {
+                g_running_traps.push_back(signum);
+                s_executing_trap = true;
+            }
+            ~RunningTrap() {
+                g_running_traps.pop_back();
+                s_executing_trap = !g_running_traps.empty();
+            }
+            RunningTrap(const RunningTrap&) = delete;
+            RunningTrap& operator=(const RunningTrap&) = delete;
+        } running(signum);
+        trap_manager_execute_trap(signum);
+    }
+    if (signum == SIGCHLD) {
+        // As in Bash, the child processes of the action do not start the action again.
+        s_sigchld_trap = 0;
+    }
+    pipeline_status_utils::set_last_status_env(saved_status);
+}
+
+bool SignalHandler::child_trap_pending() {
+    const auto holds = [](const std::vector<int>& signals) {
+        return std::find(signals.begin(), signals.end(), SIGCHLD) != signals.end();
+    };
+    return !holds(g_running_traps) &&
+           ((s_sigchld_trap != 0 && is_signal_observed(SIGCHLD)) || holds(g_deferred_traps));
+}
+
+void SignalHandler::note_child_ended() {
+    if (is_signal_observed(SIGCHLD)) {
+        s_sigchld_trap = 1;
+        s_signal_pending.store(true, std::memory_order_release);
+    }
+}
+
+void SignalHandler::run_pending_child_trap() {
+    if (!child_trap_pending()) {
+        return;
+    }
+    s_sigchld_trap = 0;
+    g_deferred_traps.erase(std::remove(g_deferred_traps.begin(), g_deferred_traps.end(), SIGCHLD),
+                           g_deferred_traps.end());
+    process_trapped_signal(SIGCHLD);
 }
 
 void SignalHandler::note_startup_interrupt() {
@@ -981,6 +1103,9 @@ void SignalHandler::signal_handler(int signum) {
 
         case SIGCHLD: {
             s_sigchld_received = 1;
+            if (is_observed) {
+                s_sigchld_trap = 1;
+            }
             ic_notify_readline();
             should_mark_pending = true;
             break;
@@ -1122,9 +1247,12 @@ static struct sigaction ignore_signal_action() {
 void SignalHandler::setup_signal_handlers() {
     if (config::interactive_mode) {
         const struct sigaction sa = ignore_signal_action();
-        (void)sigaction(SIGPIPE, &sa, nullptr);
-        mark_signal_modified(SIGPIPE);
-        s_signal_states[SIGPIPE].disposition = SignalDisposition::SYSTEM;
+        // POSIX gives an interactive shell no protection from SIGPIPE.
+        if (!config::is_posix_mode()) {
+            (void)sigaction(SIGPIPE, &sa, nullptr);
+            mark_signal_modified(SIGPIPE);
+            s_signal_states[SIGPIPE].disposition = SignalDisposition::SYSTEM;
+        }
         (void)sigaction(SIGTTOU, &sa, nullptr);
         mark_signal_modified(SIGTTOU);
         (void)sigaction(SIGTTIN, &sa, nullptr);
@@ -1210,11 +1338,26 @@ void SignalHandler::reap_pending_children(Exec* executor, bool managed_jobs_only
 // the unconsumed SIGCHLD flag keeps that work visible for a later reaper.
 SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bool reap_children) {
     bool should_process = s_signal_pending.exchange(false, std::memory_order_acq_rel);
-    if (!should_process && !has_direct_pending_signal()) {
+    const bool run_deferred =
+        !g_deferred_traps.empty() && s_foreground_waits.load() == 0 && g_trap_holds == 0;
+    if (!should_process && !has_direct_pending_signal() && !run_deferred) {
         return {};
     }
 
     SignalProcessingResult result{};
+    // The trap actions of this call. dash and Bash run them in signal number order.
+    std::vector<int> trapped;
+    if (run_deferred) {
+        trapped = std::exchange(g_deferred_traps, {});
+    }
+    const auto note_trapped = [&](volatile sig_atomic_t& received, int signum) {
+        if (received != 0) {
+            received = 0;
+            if (is_signal_observed(signum)) {
+                trapped.push_back(signum);
+            }
+        }
+    };
 
     bool sigint_received = false;
     // a foreground waiter keeps an untrapped non-interactive SIGINT until its child ends.
@@ -1253,13 +1396,19 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
     if (reap_children) {
         reap_pending_children(executor);
     }
+    // The CHLD action runs one time for the child processes that ended before this check.
+    note_trapped(s_sigchld_trap, SIGCHLD);
 
     // a trap handles the signal without automatically exiting. untrapped hangup
     // or termination selects the first shutdown cause and requests orderly exit.
-    const auto dispatch_termination = [&](int signum, bool& terminating) {
+    const auto dispatch_termination = [&](volatile sig_atomic_t& received, int signum,
+                                          bool& terminating) {
+        if (received == 0) {
+            return;
+        }
+        received = 0;
         if (is_signal_observed(signum)) {
-            process_trapped_signal(signum);
-            result.trapped_signals.push_back(signum);
+            trapped.push_back(signum);
         } else {
             terminating = true;
             if (executor != nullptr && s_substitution_pid == getpid()) {
@@ -1271,139 +1420,59 @@ SignalProcessingResult SignalHandler::process_pending_signals(Exec* executor, bo
             cjsh_env::request_exit();
         }
     };
-    if (s_sighup_received != 0) {
-        s_sighup_received = 0;
-        dispatch_termination(SIGHUP, result.sighup);
-    }
-    if (s_sigterm_received != 0) {
-        s_sigterm_received = 0;
-        dispatch_termination(SIGTERM, result.sigterm);
-    }
+    dispatch_termination(s_sighup_received, SIGHUP, result.sighup);
+    dispatch_termination(s_sigterm_received, SIGTERM, result.sigterm);
 
-    if (s_sigquit_received != 0) {
-        s_sigquit_received = 0;
-        if (is_signal_observed(SIGQUIT)) {
-            process_trapped_signal(SIGQUIT);
-            result.trapped_signals.push_back(SIGQUIT);
-        }
-    }
-
-    if (s_sigtstp_received != 0) {
-        s_sigtstp_received = 0;
-        if (is_signal_observed(SIGTSTP)) {
-            process_trapped_signal(SIGTSTP);
-            result.trapped_signals.push_back(SIGTSTP);
-        }
-    }
-
+    note_trapped(s_sigquit_received, SIGQUIT);
+    note_trapped(s_sigtstp_received, SIGTSTP);
 #ifdef SIGUSR1
-    if (s_sigusr1_received != 0) {
-        s_sigusr1_received = 0;
-        if (is_signal_observed(SIGUSR1)) {
-            process_trapped_signal(SIGUSR1);
-            result.trapped_signals.push_back(SIGUSR1);
-        }
-    }
+    note_trapped(s_sigusr1_received, SIGUSR1);
 #endif
-
 #ifdef SIGUSR2
-    if (s_sigusr2_received != 0) {
-        s_sigusr2_received = 0;
-        if (is_signal_observed(SIGUSR2)) {
-            process_trapped_signal(SIGUSR2);
-            result.trapped_signals.push_back(SIGUSR2);
-        }
-    }
+    note_trapped(s_sigusr2_received, SIGUSR2);
 #endif
-
 #ifdef SIGABRT
-    if (s_sigabrt_received != 0) {
-        s_sigabrt_received = 0;
-        if (is_signal_observed(SIGABRT)) {
-            process_trapped_signal(SIGABRT);
-            result.trapped_signals.push_back(SIGABRT);
-        }
-    }
+    note_trapped(s_sigabrt_received, SIGABRT);
 #endif
-
 #ifdef SIGCONT
-    if (s_sigcont_received != 0) {
-        s_sigcont_received = 0;
-
-        if (is_signal_observed(SIGCONT)) {
-            process_trapped_signal(SIGCONT);
-            result.trapped_signals.push_back(SIGCONT);
-        }
-    }
+    note_trapped(s_sigcont_received, SIGCONT);
 #endif
-
 #ifdef SIGALRM
-    if (s_sigalrm_received != 0) {
-        s_sigalrm_received = 0;
-        if (is_signal_observed(SIGALRM)) {
-            process_trapped_signal(SIGALRM);
-            result.trapped_signals.push_back(SIGALRM);
-        }
-    }
+    note_trapped(s_sigalrm_received, SIGALRM);
 #endif
-
 #ifdef SIGWINCH
     if (s_sigwinch_received != 0) {
-        s_sigwinch_received = 0;
         (void)cjsh_env::update_terminal_dimensions();
-        if (is_signal_observed(SIGWINCH)) {
-            process_trapped_signal(SIGWINCH);
-            result.trapped_signals.push_back(SIGWINCH);
-        }
     }
+    note_trapped(s_sigwinch_received, SIGWINCH);
 #endif
-
 #ifdef SIGPIPE
-    if (s_sigpipe_received != 0) {
-        s_sigpipe_received = 0;
-        if (is_signal_observed(SIGPIPE)) {
-            process_trapped_signal(SIGPIPE);
-            result.trapped_signals.push_back(SIGPIPE);
-        }
-    }
+    note_trapped(s_sigpipe_received, SIGPIPE);
 #endif
-
 #ifdef SIGTTIN
-    if (s_sigttin_received != 0) {
-        s_sigttin_received = 0;
-        if (is_signal_observed(SIGTTIN)) {
-            process_trapped_signal(SIGTTIN);
-            result.trapped_signals.push_back(SIGTTIN);
-        }
-    }
+    note_trapped(s_sigttin_received, SIGTTIN);
 #endif
-
 #ifdef SIGTTOU
-    if (s_sigttou_received != 0) {
-        s_sigttou_received = 0;
-        if (is_signal_observed(SIGTTOU)) {
-            process_trapped_signal(SIGTTOU);
-            result.trapped_signals.push_back(SIGTTOU);
-        }
-    }
+    note_trapped(s_sigttou_received, SIGTTOU);
 #endif
-
     for (int signum = 1; signum < NSIG; ++signum) {
-        if (s_other_received[signum] != 0) {
-            s_other_received[signum] = 0;
-            if (is_signal_observed(signum)) {
-                process_trapped_signal(signum);
-                result.trapped_signals.push_back(signum);
-            }
+        note_trapped(s_other_received[signum], signum);
+    }
+    if (sigint_received && is_signal_observed(SIGINT)) {
+        trapped.push_back(SIGINT);
+    }
+
+    std::sort(trapped.begin(), trapped.end());
+    trapped.erase(std::unique(trapped.begin(), trapped.end()), trapped.end());
+    for (const int signum : trapped) {
+        process_trapped_signal(signum);
+        // CHLD does not interrupt the wait builtin. That builtin reads child_trap_pending().
+        if (signum != SIGCHLD) {
+            result.trapped_signals.push_back(signum);
         }
     }
 
-    if (sigint_received && is_signal_observed(SIGINT)) {
-        process_trapped_signal(SIGINT);
-        result.trapped_signals.push_back(SIGINT);
-    }
-
-    if (has_direct_pending_signal()) {
+    if (has_direct_pending_signal() || !g_deferred_traps.empty()) {
         s_signal_pending.store(true, std::memory_order_release);
     }
 

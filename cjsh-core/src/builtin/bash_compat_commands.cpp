@@ -31,17 +31,19 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
-#include <exception>
 #include <iostream>
 #include <string>
 #include <vector>
 
+#include "arithmetic_evaluator.h"
 #include "builtin.h"
 #include "builtin_help.h"
+#include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "exit_command.h"
 #include "interpreter.h"
@@ -78,7 +80,7 @@ int let_command(const std::vector<std::string>& args, Shell* shell) {
     for (size_t i = start; i < args.size(); ++i) {
         try {
             last_value = interpreter->evaluate_arithmetic_expression(args[i]);
-        } catch (const std::exception& e) {
+        } catch (const ArithmeticError& e) {
             print_error({ErrorType::INVALID_ARGUMENT, "let", std::string(e.what()), {}});
             return 1;
         }
@@ -163,7 +165,7 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
                                      command_name,
                                      val + ": invalid line count",
                                      {}});
-                        return 2;
+                        return 1;
                     }
                     max_count = parsed;
                     break;
@@ -179,7 +181,7 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
                                      command_name,
                                      val + ": invalid array origin",
                                      {}});
-                        return 2;
+                        return 1;
                     }
                     has_origin = true;
                     origin = parsed;
@@ -196,7 +198,7 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
                                      command_name,
                                      val + ": invalid line count",
                                      {}});
-                        return 2;
+                        return 1;
                     }
                     skip_count = parsed;
                     break;
@@ -212,7 +214,7 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
                                      command_name,
                                      val + ": invalid file descriptor",
                                      {}});
-                        return 2;
+                        return 1;
                     }
                     input_fd = parsed;
                     break;
@@ -234,7 +236,7 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
                                      command_name,
                                      val + ": invalid callback quantum",
                                      {}});
-                        return 2;
+                        return 1;
                     }
                     quantum = parsed;
                     break;
@@ -263,7 +265,7 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
                      command_name,
                      "'" + target_name + "': not a valid identifier",
                      {}});
-        return 2;
+        return 1;
     }
 
     if (shell == nullptr || shell->get_interpreter() == nullptr) {
@@ -328,6 +330,8 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
         if (strip_delim && had_delim && !record.empty() && record.back() == delimiter) {
             record.pop_back();
         }
+        // Like Bash, an element ends at a NUL byte.
+        record.resize(std::min(record.find('\0'), record.size()));
         const std::string target_elem = target_name + "[" + std::to_string(next_index) + "]";
         if (!variables.assign_variable(target_elem, record, false)) {
             return false;
@@ -354,7 +358,7 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
         if (pos == len) {
             const ssize_t n = read(input_fd, buffer, chunk_size);
             if (n < 0) {
-                if (errno == EINTR) {
+                if (errno == EINTR || cjsh_filesystem::retry_blocking_read(input_fd)) {
                     continue;
                 }
                 print_error_errno({ErrorType::RUNTIME_ERROR, command_name, "read error", {}});
@@ -401,6 +405,15 @@ int caller_command(const std::vector<std::string>& args, Shell* shell) {
         ++arg_index;
     }
 
+    if (shell == nullptr || shell->get_interpreter() == nullptr) {
+        return 1;
+    }
+
+    const auto& stack = shell->get_interpreter()->get_call_stack();
+    if (stack.empty()) {
+        return 1;
+    }
+
     bool with_expr = false;
     long frame_index = 0;
     if (arg_index < args.size()) {
@@ -416,14 +429,6 @@ int caller_command(const std::vector<std::string>& args, Shell* shell) {
         }
     }
 
-    if (shell == nullptr || shell->get_interpreter() == nullptr) {
-        return 1;
-    }
-
-    const auto& stack = shell->get_interpreter()->get_call_stack();
-    if (stack.empty()) {
-        return 1;
-    }
     const size_t idx = static_cast<size_t>(frame_index);
     if (idx >= stack.size()) {
         return 1;

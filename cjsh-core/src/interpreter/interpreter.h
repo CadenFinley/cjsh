@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_INTERPRETER_INTERPRETER_H
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -76,12 +77,15 @@ class ShellScriptInterpreter {
     // where each one ends and which branches to execute.
     // FIRST_LINE counts the lines before source, for error line numbers. With
     // ALIASES_EXPANDED, the text of its complete commands has its aliases expanded.
+    // With INPUT_TEXT, the source is shell input, and set -v writes its lines.
     int execute_source(const std::string& source, size_t first_line = 0,
                        bool aliases_expanded = false, bool skip_validation = false,
-                       bool sourced_file = false);
+                       bool sourced_file = false, bool input_text = false);
     int execute_eval(const std::string& source);
+    bool failure_stops_shell(int status);
     // Expand shell substitutions without word splitting or pathname expansion.
     std::string expand_substitutions(std::string text);
+    std::string expand_subscript(std::string_view text, bool quoted);
 
     // Split TEXT at IFS characters and expand each word, except for pathname expansion.
     // Quotes in TEXT keep their meaning. An open quote ends with the text.
@@ -92,6 +96,9 @@ class ShellScriptInterpreter {
         std::string value;
     };
     std::vector<PromptExpansion> expand_prompt(std::string_view text);
+
+    // The values of one braced parameter, such as ${name[@]} or ${!prefix*}.
+    struct ArrayFields;
 
     struct ErrorPosition {
         size_t line_number;
@@ -138,6 +145,8 @@ class ShellScriptInterpreter {
     std::vector<SyntaxError> validate_heredoc_syntax(const std::vector<std::string>& lines);
 
     bool has_function(const std::string& name) const;
+    // The first line of a function and the file that defined it.
+    std::string function_location(const std::string& name) const;
     bool resolves_to_function(const std::string& name) const;
     bool unset_function(const std::string& name);
     std::vector<std::string> get_function_names() const;
@@ -147,13 +156,17 @@ class ShellScriptInterpreter {
     std::string expand_parameter_expression(
         const std::string& param_expr,
         const std::function<std::string(const std::string&)>& operand_expander = {},
-        size_t name_end = 1,
+        size_t name_end = 0,
         const std::function<std::string(const std::string&)>& pattern_expander = {},
         std::vector<std::string>* elements = nullptr);
 
     std::string get_variable_value(const std::string& var_name);
 
     long long evaluate_arithmetic_expression(std::string_view expr);
+    // Evaluate the subscript of an indexed array. Errors throw SubscriptError.
+    long long evaluate_subscript(std::string_view expr);
+    // Report an error of a command and return its status.
+    int handle_runtime_exception(const std::runtime_error& error);
 
     void set_local_variable(const std::string& name, const std::string& value);
     bool is_local_variable(const std::string& name) const;
@@ -168,6 +181,11 @@ class ShellScriptInterpreter {
     bool in_source_scope() const;
     size_t source_scope_depth() const {
         return source_depth;
+    }
+    // The count of eval, source, and command substitution levels that enclose the
+    // current command. Bash repeats the first character of PS4 for each one.
+    size_t trace_indirection_depth() const {
+        return eval_execution_depth + sourced_file_depth + substitution_depth;
     }
 
     struct CallFrame {
@@ -192,6 +210,13 @@ class ShellScriptInterpreter {
     }
     int enclosing_loop_count() const {
         return loop_depth;
+    }
+    // Skip the rest of the line that runs now, as Bash does after some usage errors.
+    // Expand the text ( ... ) that a declaration utility got as the value of an array.
+    std::vector<VariableManager::ArrayElement> expand_array_text(const std::string& text,
+                                                                 const std::string& name);
+    void drop_line() {
+        list_abort_ = true;
     }
 
     VariableManager& get_variable_manager();
@@ -238,11 +263,12 @@ class ShellScriptInterpreter {
         size_t line = 0;
         size_t pipeline_stage = 0;
         size_t pipeline_size = 0;
-        std::string assignment_command;
         int empty_command_status = 0;
     };
 
-    void expand_here_document(std::string& body);
+    // Expand the body of a here-document. SOURCE is the text that holds the body, when the
+    // body comes from a redirection.
+    void expand_here_document(std::string& body, std::string_view source = {});
     bool variable_is_set(const std::string& var_name);
     int set_last_status(int code);
     int run_pipeline(const std::vector<Command>& cmds);
@@ -250,21 +276,42 @@ class ShellScriptInterpreter {
     function_evaluator::FunctionMap::const_iterator resolve_function(const std::string& name) const;
     int execute_function_call(function_evaluator::FunctionMap::const_iterator function,
                               std::vector<std::string> parameters);
-    int assign_array_values(const std::string& name, const std::vector<std::string>& elements,
+    int assign_array_values(const std::string& name,
+                            const std::vector<VariableManager::ArrayElement>& elements,
                             bool append);
     int handle_env_assignment(const std::vector<std::string>& expanded_args,
                               int default_status = 0);
     int dispatch_arguments(Command command);
     int execute_nofork_substitution(const syntax::WordPart::Substitution& substitution,
-                                    std::string_view source, size_t begin, size_t line,
-                                    std::string& value);
+                                    cjsh::FunctionRef<int()> run_list, std::string& value);
     int with_tree_command(size_t line, cjsh::FunctionRef<int()> action);
     std::optional<int> try_alias_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
                                           std::string_view terminator, size_t line);
+    // How the body of a substitution runs: as parsed, or from its text as new input. AliasText
+    // is a text with an alias that applies now.
+    enum class SubstitutionRead : std::uint8_t {
+        Tree,
+        Text,
+        AliasText
+    };
+    static std::string_view substitution_text(const syntax::WordPart& part,
+                                              std::string_view source);
+    SubstitutionRead substitution_read(const syntax::List& body, std::string_view text);
+    int run_substitution_body(SubstitutionRead read, const syntax::List& body,
+                              std::string_view source, size_t begin, size_t line,
+                              std::string_view text);
+    int run_substitution_body(const syntax::List& body, std::string_view source, size_t begin,
+                              size_t line, std::string_view text);
     int execute_expanded_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
                                   std::string_view terminator, size_t pipeline_line);
+    // The words of a simple command that expand_arguments expands.
+    enum class ArgumentPhase : std::uint8_t {
+        All,
+        Words,
+        Assignments
+    };
     void expand_arguments(const syntax::Command& command, std::string_view source,
-                          Command& prepared);
+                          Command& prepared, ArgumentPhase phase = ArgumentPhase::All);
     ProcessSubstitution prepare_process_substitution(const syntax::WordPart& part,
                                                      std::string_view source);
 
@@ -276,8 +323,25 @@ class ShellScriptInterpreter {
                           size_t line, bool source_command = false);
     // Run a compound command without its redirections. LINE counts the source
     // lines before the command.
-    int handle_runtime_exception(const std::runtime_error& error);
     int execute_conditional(const std::vector<syntax::Word>& words, std::string_view source);
+    // Run the DEBUG trap. False when extdebug is on and the trap failed.
+    bool run_debug_trap();
+    bool announce_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
+                           std::string_view terminator, size_t pipeline_line);
+    // True after the shell read a text that names BASH_COMMAND. Other scripts do not pay for it.
+    bool tracks_bash_command_ = false;
+    // eval and source restore BASH_COMMAND at the end.
+    class BashCommandScope {
+       public:
+        explicit BashCommandScope(ShellScriptInterpreter& interpreter);
+        ~BashCommandScope();
+        BashCommandScope(const BashCommandScope&) = delete;
+        BashCommandScope& operator=(const BashCommandScope&) = delete;
+
+       private:
+        ShellScriptInterpreter& interpreter_;
+        std::string saved_;
+    };
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
     int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child);
     // Read $(< file) or $(< <(cmd)) directly in non-POSIX modes without an external cat.
@@ -295,21 +359,52 @@ class ShellScriptInterpreter {
     // Return false when the tree does not support a part.
     std::string expand_match_word(const syntax::Word& word, std::string_view source, bool pattern,
                                   bool expand_tilde = false);
+    // Expand the operand of a redirection to one word. Throw when it gives another count.
+    std::string expand_redirection_target(const syntax::Word& target, std::string_view source,
+                                          std::string_view op);
+    // The parameter that ${!reference} selects.
+    struct IndirectParameter {
+        std::string name;       // empty when the reference has no value
+        std::string label;      // "!reference", for messages
+        bool is_value = false;  // a nameref gives the name of its target as the value
+    };
     std::string expand_tree_parameter(
         const syntax::WordPart& part, std::string_view source, bool quoted,
         const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
             emit_default = {},
-        std::vector<std::string>* elements = nullptr);
+        std::vector<std::string>* elements = nullptr, const IndirectParameter* parameter = nullptr);
+    std::optional<IndirectParameter> indirect_parameter(const syntax::WordPart& part,
+                                                        std::string_view source,
+                                                        std::string_view expr, size_t op);
+    std::string expand_parameter_name(const syntax::WordPart& part, std::string_view source,
+                                      syntax::Span subscript, std::string_view expr);
+    std::optional<ArrayFields> parameter_array(const syntax::WordPart& part,
+                                               std::string_view source, std::string_view text,
+                                               std::optional<IndirectParameter>& indirect);
+    std::optional<syntax::Span> apply_array_operation(const syntax::WordPart& part,
+                                                      std::string_view source, bool quoted,
+                                                      const ArrayFields& array,
+                                                      const IndirectParameter* parameter,
+                                                      std::vector<std::string>& values);
     void transform_array_fields(const syntax::WordPart& part, std::string_view source, bool quoted,
-                                const std::string& name, std::string_view operation,
+                                const ArrayFields& array, const IndirectParameter* parameter,
                                 std::vector<std::string>& values);
     std::string expand_parameter_operand(
         const syntax::WordPart& part, std::string_view source, bool quoted, syntax::Span span,
         const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
             emit_default,
         bool pattern = false, bool unescape_all_backslashes = false);
+    bool expand_parameter_value(
+        const syntax::WordPart& part, std::string_view source, bool quoted,
+        const std::function<void(const syntax::Word&, const std::optional<std::string>&)>&
+            emit_default,
+        std::string& out);
+    bool expand_assignment_target(const syntax::Word& target, std::string_view source,
+                                  bool expand_tilde, std::string& out, bool key_only = false);
     bool expand_word_value(const syntax::Word& word, std::string_view source, size_t begin,
                            std::string& out);
+    bool expand_arithmetic_text(const std::vector<syntax::WordPart>& parts, std::string_view source,
+                                size_t begin, size_t end, std::string& out);
     bool evaluate_arithmetic_part(const syntax::WordPart& part, std::string_view source,
                                   long long& out);
     bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
@@ -317,13 +412,37 @@ class ShellScriptInterpreter {
     std::optional<int> try_tree_assignments(const syntax::Command& command, std::string_view source,
                                             bool redirections_applied = false,
                                             int default_status = 0);
+    // Expand an argument of a command or a word of a for loop.
+    void expand_command_word(const syntax::Word& word, std::string_view source,
+                             std::vector<std::string>& out,
+                             std::vector<ProcessSubstitution>* substitutions = nullptr);
+    void expand_bash_command_word(const syntax::Word& word, std::string_view source,
+                                  std::vector<std::string>& out,
+                                  std::vector<ProcessSubstitution>* substitutions);
+    // How a field with an unquoted pattern becomes path names.
+    enum class Pathnames : std::uint8_t {
+        Off,       // The pattern stays as text.
+        All,       // Each match becomes a field.
+        OneMatch,  // More than one match keeps the pattern as text.
+    };
     void expand_word_fields(const syntax::Word& word, std::string_view source,
                             std::vector<std::string>& out,
                             std::vector<ProcessSubstitution>* substitutions = nullptr,
-                            bool pathname_expansion = true);
-    void expand_array_element_fields(const syntax::Word& element, std::string_view source,
-                                     std::vector<std::string>& out,
-                                     std::vector<ProcessSubstitution>* substitutions = nullptr);
+                            Pathnames pathnames = Pathnames::All);
+    bool expand_single_part_word(const syntax::Word& word, std::string_view source,
+                                 std::vector<std::string>& out, Pathnames pathnames);
+    void expand_complex_word(const syntax::Word& word, std::string_view source,
+                             std::vector<std::string>& out,
+                             std::vector<ProcessSubstitution>* substitutions, Pathnames pathnames);
+    std::vector<VariableManager::ArrayElement> expand_array_elements(const syntax::WordPart& array,
+                                                                     std::string_view source,
+                                                                     const std::string& name);
+    void trace_array_assignment(const std::string& target, const syntax::WordPart& array,
+                                std::string_view source,
+                                const std::vector<VariableManager::ArrayElement>& elements) const;
+    void assign_declaration_array(const std::string& utility,
+                                  const std::vector<std::string>& options, std::string target,
+                                  const syntax::WordPart& array, std::string_view source);
     int run_tree_node(const TreeNode& node);
     int stop_input(int status);
 
@@ -336,6 +455,8 @@ class ShellScriptInterpreter {
     const char* expanded_alias_source = nullptr;
     size_t eval_execution_depth = 0;
     size_t sourced_file_depth = 0;
+    size_t substitution_depth = 0;
+    size_t alias_text_depth_ = 0;  // the levels of bodies that run from a text with an alias
     std::string error_source;
     std::vector<CallFrame> call_stack_;
     function_evaluator::FunctionMap functions;
@@ -356,10 +477,7 @@ class ShellScriptInterpreter {
     bool tree_status_exempt = false;
     bool compound_header_failed_ = false;
     bool list_abort_ = false;
-    // True while a POSIX command runs whose alias the text expansion did not expand.
-    bool runtime_aliases = false;
-    // True while a pipeline that set -v printed runs on another path.
-    bool verbose_printed = false;
+    bool arithmetic_abort_ = false;  // an arithmetic error set list_abort_
     static int block_depth();
 };
 

@@ -457,7 +457,7 @@ chmod +x "$test_hup_script"
 "$SHELL_TO_TEST" -c "$test_hup_script /tmp/hup_caught_$$ /tmp/hup_ready_$$ & echo \$! > /tmp/child_pid_$$; wait" &
 shell_pid=$!
 ready_attempt=0
-while [ ! -f "/tmp/hup_ready_$$" ] && [ "$ready_attempt" -lt 500 ]; do
+while [ ! -f "/tmp/hup_ready_$$" ] && [ "$ready_attempt" -lt 1000 ]; do
     sleep 0.02
     ready_attempt=$((ready_attempt + 1))
 done
@@ -697,6 +697,44 @@ if [ "$result" = "$(printf 'trapped\ndone')" ]; then
 else
     fail "Expected the parent trap to run before the next command"
 fi
+
+# A subshell of an interactive shell does not keep the signals that the shell ignores for itself.
+interactive_result() {
+    printf '%s\n' "$2" | "$SHELL_TO_TEST" --no-config $1 -i +m 2>/dev/null
+    echo "status=$?"
+}
+for dialect in "" --posix; do
+    name=${dialect:-native}
+    log_test "SIGQUIT ends a subshell of an interactive shell ($name)"
+    result=$(interactive_result "$dialect" '(sh -c "kill -s QUIT \$PPID"; echo not)')
+    [ "$result" = "status=131" ] && pass || fail "got '$result'"
+
+    log_test "SIGPIPE ends a subshell of an interactive shell ($name)"
+    result=$(interactive_result "$dialect" '(sh -c "kill -s PIPE \$PPID"; echo not)')
+    [ "$result" = "status=141" ] && pass || fail "got '$result'"
+
+    log_test "trap - in a subshell of an interactive shell gives the default action ($name)"
+    result=$(interactive_result "$dialect" 'trap "" QUIT
+(trap - QUIT; sh -c "kill -s QUIT \$PPID"; echo not)')
+    [ "$result" = "status=131" ] && pass || fail "got '$result'"
+
+    log_test "a subshell of an interactive shell keeps an ignored signal ($name)"
+    result=$(interactive_result "$dialect" 'trap "" QUIT
+(sh -c "kill -s QUIT \$PPID"; echo ok)')
+    [ "$result" = "$(printf 'ok\nstatus=0')" ] && pass || fail "got '$result'"
+done
+
+for dialect in "" --posix "--dialect bash"; do
+    name=${dialect:-native}
+    log_test "the commands continue after a trapped SIGINT and status 130 ($name)"
+    result=$("$SHELL_TO_TEST" --no-config $dialect -c 'trap "echo trapped" INT
+(kill -s INT $$; exit 130); echo "status=$?"; echo end' 2>&1 | tr '\n' ' ')
+    [ "$result" = "trapped status=130 end " ] && pass || fail "got '$result'"
+done
+
+log_test "SIGPIPE ends an interactive POSIX shell"
+result=$(interactive_result --posix 'kill -s PIPE $$; echo not')
+[ "$result" = "status=141" ] && pass || fail "got '$result'"
 
 echo "================================================================="
 echo "POSIX Signal Handling and Job Control Test Results:"

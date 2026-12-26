@@ -140,36 +140,6 @@ constexpr std::array<const char*, 22> kShellKeywords = {
     "for", "function", "if", "in",   "select", "then", "time", "until", "while", "{",    "}",
 };
 
-constexpr std::array<const char*, 20> kShoptNames = {
-    "assoc_expand_once",
-    "autocd",
-    "cdspell",
-    "cmdhist",
-    "dotglob",
-    "extdebug",
-    "extglob",
-    "failglob",
-    "globasciiranges",
-    "globstar",
-    "histappend",
-    "huponexit",
-    "interactive_comments",
-    "lastpipe",
-    "nocaseglob",
-    "nocasematch",
-    "nullglob",
-    "patsub_replacement",
-    "progcomp",
-    "sourcepath",
-};
-
-constexpr std::array<const char*, 22> kSetoptNames = {
-    "allexport", "braceexpand", "emacs",   "errexit",   "errtrace",  "functrace",
-    "globstar",  "hashall",     "history", "huponexit", "ignoreeof", "interactive-comments",
-    "monitor",   "noclobber",   "noexec",  "noglob",    "nounset",   "physical",
-    "pipefail",  "posix",       "verbose", "vi",
-};
-
 constexpr std::string_view kDefaultCompWordbreaks = " \t\n\"'><=;|&(:";
 constexpr long kChordFollowupTimeoutMs = 1500;
 constexpr int kMaxConsecutiveMacroExpansions = 64;
@@ -1706,6 +1676,8 @@ void collect_file_completions(const std::string& word, bool dirs_only,
     (void)closedir(dir);
 }
 
+}  // namespace
+
 void collect_host_completions(const std::string& word, std::vector<std::string>& out) {
     const std::string host_file = cjsh_env::shell_variable_is_set("HOSTFILE")
                                       ? cjsh_env::get_shell_variable_value("HOSTFILE")
@@ -1723,6 +1695,8 @@ void collect_host_completions(const std::string& word, std::vector<std::string>&
         }
     }
 }
+
+namespace {
 
 void collect_job_completions(std::optional<JobState> state, const std::string& word,
                              std::vector<std::string>& out) {
@@ -1796,10 +1770,18 @@ void collect_action_completions(const std::string& action, const std::string& wo
         collect_matching_names(kShellKeywords, word, out);
     } else if (action == "binding") {
         collect_matching_names(kReadlineFunctions, word, out);
-    } else if (action == "shopt") {
-        collect_matching_names(kShoptNames, word, out);
-    } else if (action == "setopt") {
-        collect_matching_names(kSetoptNames, word, out);
+    } else if (action == "shopt" || action == "setopt") {
+        const bool shopt = action == "shopt";
+        std::set<std::string> names;
+        if (!shopt) {
+            names.insert({"interactive-comments", "posix"});
+        }
+        for (const auto& descriptor : get_shell_option_descriptors()) {
+            if (descriptor.shopt == shopt) {
+                names.insert(descriptor.name);
+            }
+        }
+        collect_matching_names(names, word, out);
     } else if (action == "signal") {
         for (const auto& sig : SignalHandler::available_signals()) {
             if (sig.name != nullptr && starts_with(sig.name, word)) {

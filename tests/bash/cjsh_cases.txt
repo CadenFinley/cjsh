@@ -60,28 +60,29 @@ b() { "$SELF" "$@" </dev/null 2>/dev/null; echo "=$?"; }
 b +c true; b -o; b -o nosuch -c :; b +o nosuch -c :; b +s; b +l; b -Q; b --nosuch; b --dialect; b --dialect nosuch -c :; b --dialect bash -c 'echo ${BASH_VERSINFO[0]}'; b --posix -c 'echo $-' | tr -d '\n' | wc -l | tr -d ' '; b --minimal -c 'echo minimal'; b --secure -c 'echo secure'; b --version | head -1 | cut -c1-4; b --help | head -1 | cut -c1-6; b -c; b nosuch; b -e -c 'false; echo no'; b -n -c 'echo a'; b -u -c 'echo $x; echo no'; b --posix -n -c 'a=(1)'; b --no-colors -c 'echo c'; b --startup-test
 --- 0
 =1
-errexit        	off
-noclobber      	off
-nounset        	off
-xtrace         	off
-verbose        	off
-noexec         	off
-noglob         	off
 allexport      	off
-pipefail       	off
-monitor        	off
-hashall        	on
-notify         	off
-ignoreeof      	off
-nolog          	off
-vi             	off
-emacs          	off
 braceexpand    	on
-histexpand     	off
+emacs          	off
+errexit        	off
 errtrace       	off
 functrace      	off
-physical       	off
+hashall        	on
+histexpand     	off
 history        	off
+ignoreeof      	off
+monitor        	off
+noclobber      	off
+noexec         	off
+noglob         	off
+nolog          	off
+notify         	off
+nounset        	off
+physical       	off
+pipefail       	off
+posix          	off
+verbose        	off
+vi             	off
+xtrace         	off
 errexit_severity	error
 =0
 =2
@@ -139,23 +140,25 @@ echo is a cjsh builtin (custom implementation)
 BIN/echo
 which: echo is a shell builtin
 cd is a cjsh builtin (custom implementation)
-./tool is HOME/tool
+./tool is ./tool
 file
 HOME/tool
 1
 === directory stack errors
 mkdir a b; cd a; pushd ../b >/dev/null; dirs +1 +0; echo $?; dirs +99999999999999999999; echo $?; dirs -9; echo $?; dirs -Z; echo $?; popd +1 +0; echo $?; popd +5; echo $?; popd -5; echo $?; popd x; echo $?; pushd +5; echo $?; pushd x y; echo $?; dirs -c; popd; echo $?; dirs --help | head -1
 --- 0
-2
+~/b
+0
 1
 1
 2
-2
+~/a
+0
 1
 1
 2
 1
-2
+1
 1
 Usage: dirs [-clpv] [+N] [-N]
 === a closed standard output in a substitution

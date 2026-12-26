@@ -138,8 +138,15 @@ void safe_close(int fd);
 Result<void> redirect_fd(const std::string& file, int target_fd, int flags,
                          bool force_overwrite = false);
 Result<void> set_close_on_exec(int fd);
+// A read of FD failed because no data is available. Remove O_NONBLOCK from FD, as dash and
+// Bash do for their input. Return true when the caller can read again.
+bool retry_blocking_read(int fd);
 Result<void> create_pipe_cloexec(int pipe_fds[2]);
 void close_pipe(int pipe_fds[2]);
+
+// True for a logical path of the current directory: an absolute path that has no dot or
+// dot-dot component and names the current directory. POSIX accepts only such a value of PWD.
+bool names_current_directory(const std::string& path);
 
 Result<std::string> read_file_content(const std::string& path, bool require_regular_file = false);
 Result<void> write_all(int fd, std::string_view data);
@@ -196,6 +203,8 @@ bool file_exists(const std::filesystem::path& path);
 bool initialize_cjsh_directories();
 void initialize_history_storage();
 std::string find_executable_in_path(const std::string& name);
+// The path of the system that finds each standard utility.
+const std::string& default_utility_path();
 // Search the default path of the system, as `command -p` does. PATH and the hash table do not
 // change.
 std::string find_executable_in_default_path(const std::string& name);

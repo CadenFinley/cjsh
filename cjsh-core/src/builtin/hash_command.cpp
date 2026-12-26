@@ -38,7 +38,10 @@
 #include "builtin_help.h"
 #include "builtin_option_parser.h"
 #include "cjsh_filesystem.h"
+#include "command_lookup.h"
 #include "error_out.h"
+#include "interpreter.h"
+#include "shell.h"
 #include "shell_dialect.h"
 
 namespace {
@@ -46,8 +49,9 @@ namespace {
 void print_cache_entries(const std::vector<cjsh_filesystem::PathHashEntry>& entries,
                          bool reusable_format) {
     if (entries.empty()) {
-        if (!reusable_format) {
-            std::cout << "hash: no cached commands" << '\n';
+        // Bash prints this text outside POSIX mode. dash, ksh, and yash print nothing.
+        if (!reusable_format && !config::is_posix_mode()) {
+            std::cout << "hash: hash table empty" << '\n';
         }
         return;
     }
@@ -59,23 +63,28 @@ void print_cache_entries(const std::vector<cjsh_filesystem::PathHashEntry>& entr
         return;
     }
 
-    std::cout << std::left << std::setw(6) << "hits" << std::setw(20) << "command"
-              << "location" << '\n';
-    for (const auto& entry : entries) {
-        std::cout << std::left << std::setw(6) << entry.hits << std::setw(20) << entry.command
-                  << entry.path;
-        if (entry.manually_added) {
-            std::cout << " *";
+    if (config::is_posix_mode()) {
+        // Print the path names only, as dash and yash do.
+        for (const auto& entry : entries) {
+            std::cout << entry.path << '\n';
         }
-        std::cout << '\n';
+        return;
+    }
+
+    std::cout << "hits\tcommand\n";
+    for (const auto& entry : entries) {
+        std::cout << std::right << std::setw(4) << entry.hits << '\t' << entry.path << '\n';
     }
 }
 
 void report_target_missing(const std::string& name) {
-    print_error({ErrorType::UNKNOWN_ERROR,
-                 "hash",
-                 name + ": not found in PATH or not cacheable",
-                 {"Only bare command names without '/' can be hashed."}});
+    print_error({ErrorType::UNKNOWN_ERROR, "hash", name + ": not found", {}});
+}
+
+bool runs_without_search(const std::string& name) {
+    return command_lookup::is_shell_builtin(name, shell.get()) ||
+           (shell != nullptr && shell->get_interpreter() != nullptr &&
+            shell->get_interpreter()->has_function(name));
 }
 
 }  // namespace
@@ -149,11 +158,15 @@ int hash_command(const std::vector<std::string>& args) {
         }
     }
 
+    if (targets.empty() && (print_targets || delete_entries)) {
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     "hash",
+                     std::string(print_targets ? "-t" : "-d") + ": option requires an argument",
+                     {}});
+        return 1;
+    }
+
     if (print_targets) {
-        if (targets.empty()) {
-            print_error({ErrorType::INVALID_ARGUMENT, "hash", "-t requires a command name", {}});
-            return 2;
-        }
         int status = 0;
         const bool show_names = targets.size() > 1;
         for (const auto& name : targets) {
@@ -207,6 +220,10 @@ int hash_command(const std::vector<std::string>& args) {
                 print_error({ErrorType::UNKNOWN_ERROR, "hash", name + ": not found", {}});
                 status = 1;
             }
+            continue;
+        }
+        // A path, a function, and a builtin need no search in PATH.
+        if (name.find('/') != std::string::npos || runs_without_search(name)) {
             continue;
         }
         std::string resolved;

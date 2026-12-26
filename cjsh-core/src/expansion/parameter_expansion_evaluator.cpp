@@ -27,6 +27,7 @@
 */
 
 #include "parameter_expansion_evaluator.h"
+#include "arithmetic_evaluator.h"
 #include "interpreter.h"
 #include "parser_utils.h"
 #include "pattern_matcher.h"
@@ -88,6 +89,8 @@ enum class ParamOp : std::uint8_t {
     UpperAll,
     LowerFirst,
     LowerAll,
+    ToggleFirst,
+    ToggleAll,
 };
 
 bool is_ascii_safe_for_byte_glob(std::string_view text) {
@@ -294,27 +297,21 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             if (transform == 'Q' || transform == 'P' || transform == 'a' || transform == 'U' ||
                 transform == 'u' || transform == 'L' || transform == 'E' || transform == 'A' ||
                 transform == 'K' || transform == 'k') {
+                // The order of the letters is the order that Bash uses.
                 auto collect_attributes = [&](const std::string& var_name) {
                     std::string attrs;
-                    if (shell != nullptr && shell->get_interpreter() != nullptr) {
-                        const auto& manager = shell->get_interpreter()->get_variable_manager();
+                    std::uint8_t flags = 0;
+                    auto* interpreter = shell != nullptr ? shell->get_interpreter() : nullptr;
+                    if (interpreter != nullptr) {
+                        const auto& manager = interpreter->get_variable_manager();
+                        flags = manager.get_variable_attributes(var_name);
                         if (manager.is_indexed_array(var_name)) {
                             attrs.push_back('a');
                         } else if (manager.is_associative_array(var_name)) {
                             attrs.push_back('A');
                         }
-                        const std::uint8_t var_attrs = manager.get_variable_attributes(var_name);
-                        if ((var_attrs & VariableManager::AttrInteger) != 0) {
+                        if ((flags & VariableManager::AttrInteger) != 0) {
                             attrs.push_back('i');
-                        }
-                        if ((var_attrs & VariableManager::AttrLowercase) != 0) {
-                            attrs.push_back('l');
-                        }
-                        if (manager.is_nameref(var_name)) {
-                            attrs.push_back('n');
-                        }
-                        if ((var_attrs & VariableManager::AttrUppercase) != 0) {
-                            attrs.push_back('u');
                         }
                     }
                     if (readonly_manager_is(var_name)) {
@@ -329,19 +326,27 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                     if (exported) {
                         attrs.push_back('x');
                     }
+                    for (const auto& [flag, letter] :
+                         {std::pair(VariableManager::AttrCapitalize, 'c'),
+                          std::pair(VariableManager::AttrLowercase, 'l'),
+                          std::pair(VariableManager::AttrUppercase, 'u')}) {
+                        if ((flags & flag) != 0) {
+                            attrs.push_back(letter);
+                        }
+                    }
                     return attrs;
                 };
+                // An array element has the attributes of its array.
+                std::string base = name.substr(0, name.find('['));
+                if (shell && shell->get_interpreter() != nullptr) {
+                    base = shell->get_interpreter()->get_variable_manager().write_target_name(base);
+                }
                 if (transform == 'a') {
-                    if (!is_valid_identifier(name)) {
-                        return {};
+                    if (!is_variable_set(name) && shell &&
+                        shell->get_shell_option(ShellOption::Nounset)) {
+                        throw std::runtime_error(name + ": parameter not set");
                     }
-                    if (!is_variable_set(name)) {
-                        if (shell && shell->get_shell_option(ShellOption::Nounset)) {
-                            throw std::runtime_error(name + ": parameter not set");
-                        }
-                        return {};
-                    }
-                    return collect_attributes(name);
+                    return is_valid_identifier(base) ? collect_attributes(base) : std::string{};
                 }
                 if (is_variable_set(name)) {
                     const auto value = read_variable(name);
@@ -351,25 +356,25 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                         case 'Q':
                         case 'K':
                         case 'k':
-                            return cjsh_env::quote_shell_value(value);
+                            return cjsh_env::quote_single_value(value);
                         case 'U':
-                            return case_convert(value, "", true, true);
+                            return case_convert(value, "", CaseChange::Upper, true);
                         case 'u':
-                            return case_convert(value, "", true, false);
+                            return case_convert(value, "", CaseChange::Upper, false);
                         case 'L':
-                            return case_convert(value, "", false, true);
+                            return case_convert(value, "", CaseChange::Lower, true);
                         case 'E':
                             return decode_ansi_c_escapes(value);
                         case 'A': {
-                            if (!is_valid_identifier(name)) {
+                            if (!is_valid_identifier(base)) {
                                 return {};
                             }
-                            const std::string attrs = collect_attributes(name);
-                            const std::string quoted_val = cjsh_env::quote_shell_value(value);
+                            const std::string attrs = collect_attributes(base);
+                            const std::string quoted_val = cjsh_env::quote_single_value(value);
                             if (attrs.empty()) {
-                                return name + "=" + quoted_val;
+                                return base + "=" + quoted_val;
                             }
-                            return "declare -" + attrs + " " + name + "=" + quoted_val;
+                            return "declare -" + attrs + " " + base + "=" + quoted_val;
                         }
                         default:
                             break;
@@ -403,7 +408,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
         return read_variable(param_expr);
     }
 
-    if (param_expr[0] == '!') {
+    if (param_expr[0] == '!' && name_end == 0) {
         if (read_array_keys) {
             std::string array_expr = param_expr.substr(1);
             size_t lb = array_expr.find('[');
@@ -472,7 +477,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             const std::string suffix = param_expr.substr(ref_end);
             const std::string target_name = read_variable(ref_name);
             if (target_name.empty()) {
-                return expand(suffix, 0);
+                return expand(param_expr, ref_end);
             }
             return expand(target_name + suffix, target_name.size());
         }
@@ -542,7 +547,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
     ParamOp op = ParamOp::None;
     size_t op_len = 0;
 
-    for (size_t i = name_end; i < param_expr.length(); ++i) {
+    for (size_t i = std::max<size_t>(name_end, 1); i < param_expr.length(); ++i) {
         switch (param_expr[i]) {
             case ':':
             case '#':
@@ -550,6 +555,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             case '/':
             case '^':
             case ',':
+            case '~':
             case '-':
             case '=':
             case '?':
@@ -615,6 +621,10 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                 op = (next == ',') ? ParamOp::LowerAll : ParamOp::LowerFirst;
                 op_len = (next == ',') ? 2 : 1;
                 break;
+            case '~':
+                op = (next == '~') ? ParamOp::ToggleAll : ParamOp::ToggleFirst;
+                op_len = (next == '~') ? 2 : 1;
+                break;
             case '-':
                 op = ParamOp::Minus;
                 op_len = 1;
@@ -643,10 +653,8 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
     std::string var_name = param_expr.substr(0, op_pos);
     std::string var_value = read_variable(var_name);
 
-    if (op == ParamOp::None || op == ParamOp::PrefixShort || op == ParamOp::PrefixLong ||
-        op == ParamOp::SuffixShort || op == ParamOp::SuffixLong || op == ParamOp::ReplaceFirst ||
-        op == ParamOp::ReplaceAll || op == ParamOp::UpperFirst || op == ParamOp::UpperAll ||
-        op == ParamOp::LowerFirst || op == ParamOp::LowerAll) {
+    // The operators after Plus read the value. The others test it first.
+    if (op == ParamOp::None || op > ParamOp::Plus) {
         const bool array_join =
             var_name.size() >= 3 && (var_name.compare(var_name.size() - 3, 3, "[@]") == 0 ||
                                      var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
@@ -727,17 +735,23 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
         case ParamOp::SuffixLong:
             return pattern_match_suffix(var_value, expand_operand(true), true);
         case ParamOp::ReplaceFirst:
-            return pattern_substitute(var_value, make_operand(), false);
         case ParamOp::ReplaceAll:
-            return pattern_substitute(var_value, make_operand(), true);
+            // An empty value can match, but an unset parameter has no value.
+            return var_value.empty() && !is_variable_set(var_name)
+                       ? var_value
+                       : pattern_substitute(var_value, make_operand(), op == ParamOp::ReplaceAll);
         case ParamOp::UpperFirst:
-            return case_convert(var_value, expand_operand(true), true, false);
         case ParamOp::UpperAll:
-            return case_convert(var_value, expand_operand(true), true, true);
+            return case_convert(var_value, expand_operand(true), CaseChange::Upper,
+                                op == ParamOp::UpperAll);
         case ParamOp::LowerFirst:
-            return case_convert(var_value, expand_operand(true), false, false);
         case ParamOp::LowerAll:
-            return case_convert(var_value, expand_operand(true), false, true);
+            return case_convert(var_value, expand_operand(true), CaseChange::Lower,
+                                op == ParamOp::LowerAll);
+        case ParamOp::ToggleFirst:
+        case ParamOp::ToggleAll:
+            return case_convert(var_value, expand_operand(true), CaseChange::Toggle,
+                                op == ParamOp::ToggleAll);
         case ParamOp::None:
             return var_value;
     }
@@ -872,7 +886,7 @@ std::string ParameterExpansionEvaluator::pattern_match_suffix(const std::string&
 std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& value,
                                                             const std::string& replacement_expr,
                                                             bool global) {
-    if (value.empty() || replacement_expr.empty()) {
+    if (replacement_expr.empty()) {
         return value;
     }
 
@@ -881,7 +895,9 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     char quote = '\0';
     size_t parentheses = 0;
     size_t braces = 0;
-    for (size_t i = 0; i < replacement_expr.size(); ++i) {
+    // In ${x////y}, the slash after // is the pattern.
+    for (size_t i = global && replacement_expr[0] == '/' ? 1 : 0; i < replacement_expr.size();
+         ++i) {
         const char ch = replacement_expr[i];
         if (escaped) {
             escaped = false;
@@ -935,14 +951,13 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     const bool nocasematch = !config::is_posix_mode() && shell != nullptr &&
                              shell->get_shell_option(ShellOption::Nocasematch);
     auto unescape_slashes = [](std::string text) {
-        size_t position = text.find("\\/");
-        if (position == std::string::npos) {
-            return text;
+        for (size_t position = 0; (position = text.find('\\', position)) != std::string::npos &&
+                                  ++position < text.size();
+             ++position) {
+            if (text[position] == '/') {
+                (void)text.erase(--position, 1);
+            }
         }
-        do {
-            (void)text.erase(position, 1);
-            ++position;
-        } while ((position = text.find("\\/", position)) != std::string::npos);
         return text;
     };
     if (expand_word &&
@@ -1273,7 +1288,7 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
         end = length_value < 0 ? value_len + length_value
                                : start + std::min(length_value, value_len - start);
         if (end < start) {
-            throw std::runtime_error("negative substring length");
+            throw ArithmeticError(std::to_string(length_value) + ": substring expression < 0");
         }
     }
     const size_t first_byte = offsets[static_cast<size_t>(start)];
@@ -1282,7 +1297,7 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
 }
 
 std::string ParameterExpansionEvaluator::case_convert(const std::string& value,
-                                                      const std::string& pattern, bool uppercase,
+                                                      const std::string& pattern, CaseChange change,
                                                       bool all_chars) {
     if (value.empty()) {
         return value;
@@ -1308,12 +1323,18 @@ std::string ParameterExpansionEvaluator::case_convert(const std::string& value,
         if (consumed == static_cast<size_t>(-1) || consumed == static_cast<size_t>(-2) ||
             consumed == 0) {
             for (const unsigned char ch : character) {
-                result += static_cast<char>(uppercase ? std::toupper(ch) : std::tolower(ch));
+                const bool upper = change == CaseChange::Upper ||
+                                   (change == CaseChange::Toggle && std::isupper(ch) == 0);
+                result += static_cast<char>(upper ? std::toupper(ch) : std::tolower(ch));
             }
             continue;
         }
 
-        const wchar_t converted = uppercase ? std::towupper(wide) : std::towlower(wide);
+        const auto wide_character = static_cast<wint_t>(wide);
+        const bool upper = change == CaseChange::Upper ||
+                           (change == CaseChange::Toggle && std::iswupper(wide_character) == 0);
+        const wchar_t converted = static_cast<wchar_t>(upper ? std::towupper(wide_character)
+                                                             : std::towlower(wide_character));
         char buffer[MB_LEN_MAX];
         std::mbstate_t output_state{};
         const size_t written = std::wcrtomb(buffer, converted, &output_state);

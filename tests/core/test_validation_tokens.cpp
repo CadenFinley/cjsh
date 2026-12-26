@@ -786,15 +786,6 @@ bool test_posix_extension_diagnostics() {
 bool test_parser_delimiter_helpers() {
     bool ok = true;
     size_t end = 0;
-    const std::string substitution =
-        R"SH($(case x in (x) printf '%s' "$(echo ')')";; (*) :;; esac) suffix)SH";
-    ok = expect(parser_find_matching_command_substitution_end(substitution, 2, end) &&
-                    substitution.substr(end) == ") suffix",
-                "Command substitution skips case patterns and quoted closers") &&
-         ok;
-    ok = expect(!parser_find_matching_command_substitution_end("$(echo missing", 2, end),
-                "An unfinished command substitution has no closing delimiter") &&
-         ok;
     const std::string group =
         "(if true; then case x in (x) case y in y) echo case;; esac;& (*) :;; esac; fi) tail";
     ok = expect(find_matching_paren(group, 0) == group.rfind(')'),

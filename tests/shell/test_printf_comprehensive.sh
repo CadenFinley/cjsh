@@ -391,12 +391,24 @@ else
     fail_test "printf precision, positions, flags, and width limits (got '$OUT')"
 fi
 
-OUT=$("$CJSH_PATH" -c 'printf -- "%c|%c|%c" 65 éclair ""; ! printf -- 2>/dev/null')
-if [ "$?" -eq 0 ] && [ "$OUT" = "6|é|" ]; then
-    pass_test "printf ends options and prints the first character"
+# POSIX: %c writes the first byte of its operand, also for a multibyte character.
+OUT=$("$CJSH_PATH" -c 'printf -- "%c|%c|%3c|%c" 65 éclair 日 "" | od -An -tx1 | tr -d "[:space:]"; ! printf -- 2>/dev/null')
+if [ "$?" -eq 0 ] && [ "$OUT" = "367cc37c2020e67c00" ]; then
+    pass_test "printf ends options and prints the first byte"
 else
     fail_test "printf option terminator or character conversion (got '$OUT')"
 fi
+
+# An empty or absent %c operand prints a null byte, as in dash, Bash, ksh, and zsh.
+check_printf 'printf %c prints a null byte for an empty or absent operand' \
+    "set -o pipefail; { printf '%c' ''; printf '[%c]'; printf '[%3c][%-3c]' '' ''; } | od -An -tx1 | tr -d '[:space:]'" \
+    '005b005d5b2020005d5b0020205d'
+check_printf 'printf keeps \c in a format as text' \
+    "printf 'a\\cb|'; printf 'c\\c'; echo" 'a\cb|c\c'
+check_printf 'printf %b stops all output at \c' \
+    "printf '%b|%s' 'x\\cy' z; echo AFTER" 'xAFTER'
+check_printf 'printf reads \" as a quote only in the format' \
+    "printf 'a\\\"b|%b|%b' 'c\\\"d' '\\\"'" 'a"b|c\"d|\"'
 
 OUT=$("$CJSH_PATH" --no-config -c 'printf -v value "hello %s" world; printf "<%s>" "$value"')
 if [ "$OUT" = "<hello world>" ]; then
@@ -440,6 +452,13 @@ if [ "$status" -eq 2 ]; then
     pass_test "printf -v is rejected in POSIX mode"
 else
     fail_test "printf -v POSIX rejection status was $status (output '$OUT')"
+fi
+
+"$CJSH_PATH" --no-config -c 'printf' 2>/dev/null
+if [ $? -eq 2 ]; then
+    pass_test "printf without operands is a usage error"
+else
+    fail_test "printf without operands is a usage error"
 fi
 
 echo ""

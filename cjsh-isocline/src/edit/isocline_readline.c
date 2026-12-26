@@ -146,6 +146,36 @@ static ic_readline_result_t ic_readline_with_status_impl(const char* prompt_text
     }
 
     result.input = ic_getline(env->mem);
+    // The editor asks the shell if a command is complete, and adds a line when it is not.
+    // Without the editor, read the next lines here. The continuation marker is their prompt.
+    while (env->continuation_check_callback != NULL &&
+           classify_disposition_with_fallback(result.input) == IC_READLINE_DISPOSITION_SUBMIT &&
+           !env->continuation_check_callback(result.input, env->continuation_check_arg)) {
+        if (env->tty != NULL && env->term != NULL) {
+            term_start_raw(env->term);
+            term_write(env->term,
+                       env->cprompt_marker != NULL ? env->cprompt_marker : env->prompt_marker);
+            term_flush(env->term);
+            term_end_raw(env->term, false);
+        }
+        char* next = ic_getline(env->mem);
+        if (classify_disposition_with_fallback(next) != IC_READLINE_DISPOSITION_SUBMIT) {
+            // The input ended. The shell reports the incomplete command.
+            mem_free(env->mem, next);
+            break;
+        }
+        stringbuf_t* joined = sbuf_new(env->mem);
+        if (joined == NULL) {
+            mem_free(env->mem, next);
+            break;
+        }
+        (void)sbuf_append(joined, result.input);
+        (void)sbuf_append_char(joined, '\n');
+        (void)sbuf_append(joined, next);
+        mem_free(env->mem, result.input);
+        mem_free(env->mem, next);
+        result.input = sbuf_free_dup(joined);
+    }
     result.disposition = classify_disposition_with_fallback(result.input);
     result.cursor_pos = (result.input == NULL ? 0 : to_size_t(ic_strlen(result.input)));
     if (result.disposition != IC_READLINE_DISPOSITION_SUBMIT) {

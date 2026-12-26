@@ -30,9 +30,11 @@
 
 #include <sys/types.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <string>
+#include <utility>
 
 #include "flags.h"
 #include "job_control.h"
@@ -48,14 +50,6 @@ bool is_special_parameter_char(char c) {
     return c == '?' || c == '$' || c == '#' || c == '*' || c == '@' || c == '!';
 }
 
-namespace {
-
-bool is_named_special_parameter_char(char c) {
-    return is_special_parameter_char(c);
-}
-
-}  // namespace
-
 bool is_special_parameter_name(const std::string& name) {
     if (name.size() != 1) {
         return false;
@@ -66,7 +60,7 @@ bool is_special_parameter_name(const std::string& name) {
 }
 
 bool is_named_special_parameter_name(const std::string& name) {
-    return name.size() == 1 && is_named_special_parameter_char(name[0]);
+    return name.size() == 1 && (is_special_parameter_char(name[0]) || name[0] == '-');
 }
 
 bool is_special_parameter_reference(const std::string& name) {
@@ -119,6 +113,9 @@ std::string get_last_background_pid_string() {
 }  // namespace
 
 std::string get_special_parameter_value(const std::string& var_name, const Shell* owner) {
+    if (owner == nullptr) {
+        owner = shell.get();
+    }
     if (var_name == "-") {
         std::string flags;
         auto append_flag = [&](char flag, bool enabled) {
@@ -142,15 +139,20 @@ std::string get_special_parameter_value(const std::string& var_name, const Shell
                 append_flag(descriptor.short_flag, owner->get_shell_option(descriptor.option));
             }
         }
-        append_flag('c', config::is_bash_mode() && config::execute_command);
+        // The order of Bash: lowercase flags, uppercase flags, and the source of the input.
+        std::sort(flags.begin(), flags.end(), [](unsigned char left, unsigned char right) {
+            return std::make_pair(std::isupper(left) != 0, left) <
+                   std::make_pair(std::isupper(right) != 0, right);
+        });
+        append_flag('c', !config::is_posix_mode() && config::execute_command);
+        append_flag('s', config::commands_from_stdin);
         return flags;
     }
     if (var_name == "?") {
         return std::to_string(pipeline_status_utils::last_status());
     }
     if (var_name == "$") {
-        const Shell* owner_shell = owner != nullptr ? owner : shell.get();
-        return std::to_string(owner_shell != nullptr ? owner_shell->get_shell_pid() : getpid());
+        return std::to_string(owner != nullptr ? owner->get_shell_pid() : getpid());
     }
     if (var_name == "#") {
         return std::to_string(flags::get_positional_parameter_count());

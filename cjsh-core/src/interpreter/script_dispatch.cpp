@@ -136,8 +136,14 @@ bool path_has_no_entry_for(const std::string& name) {
 
 }  // namespace
 
-void exec_command_file(const std::vector<std::string>& args, const char* cached_path) {
+void exec_command_file(const std::vector<std::string>& args, const char* cached_path,
+                       const std::string* name) {
     auto c_args = cjsh_env::build_exec_argv(args);
+    std::string name_buffer;
+    if (name != nullptr) {
+        name_buffer = *name;
+        c_args.front() = name_buffer.data();
+    }
     auto script_path = resolve_script_path(args.front(), cached_path);
     if (script_path.empty()) {
         if (path_has_no_entry_for(args.front())) {

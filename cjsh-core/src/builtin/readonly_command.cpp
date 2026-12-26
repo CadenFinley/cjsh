@@ -30,10 +30,12 @@
 
 #include "builtin_help.h"
 #include "builtin_option_parser.h"
+#include "declare_command.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -166,7 +168,13 @@ int readonly_command(const std::vector<std::string>& args) {
                                    "-f operates on shell functions instead of variables."})) {
         return 0;
     }
+    const auto list_as_declare = [](const char* options) {
+        return declare_command({"declare", options}, shell.get());
+    };
     if (args.size() == 1) {
+        if (config::is_bash_mode()) {
+            return list_as_declare("-r");
+        }
         print_readonly_variables(false);
         return 0;
     }
@@ -209,6 +217,9 @@ int readonly_command(const std::vector<std::string>& args) {
     }
 
     if (function_mode) {
+        if (config::is_bash_mode() && start_index >= args.size()) {
+            return list_as_declare("-fr");
+        }
         if (print_mode || start_index >= args.size()) {
             auto readonly_funcs = readonly_function_manager_list();
             for (const std::string& func : readonly_funcs) {
@@ -238,6 +249,9 @@ int readonly_command(const std::vector<std::string>& args) {
         return 0;
     }
 
+    if (config::is_bash_mode() && start_index >= args.size()) {
+        return list_as_declare(indexed_array_mode ? "-ar" : associative_array_mode ? "-Ar" : "-r");
+    }
     if (print_mode && start_index >= args.size()) {
         print_readonly_variables(true);
         return 0;
@@ -255,40 +269,10 @@ int readonly_command(const std::vector<std::string>& args) {
             target_name.pop_back();
         }
 
-        if (!config::is_posix_mode() && operand.has_assignment && operand.value.empty() &&
-            i + 1 < args.size() && args[i + 1] == "(") {
-            const size_t end = find_closing_parenthesis_token(args, i + 1);
-            if (end == std::string::npos) {
-                print_error({ErrorType::INVALID_ARGUMENT,
-                             "readonly",
-                             "unclosed array assignment for " + target_name,
-                             {}});
-                return 1;
-            }
-            if (!cjsh_env::is_valid_env_name(target_name)) {
-                print_error(
-                    {ErrorType::INVALID_ARGUMENT, "readonly", "invalid name: " + target_name, {}});
-                return 1;
-            }
-            if (!readonly_manager_can_assign(target_name, "readonly")) {
-                return 1;
-            }
-            if (!shell || !shell->get_interpreter()) {
-                print_error(
-                    {ErrorType::FATAL_ERROR, "readonly", "shell not initialized properly", {}});
-                return 1;
-            }
-            auto& variables = shell->get_interpreter()->get_variable_manager();
-            const std::vector<std::string> words(args.begin() + static_cast<std::ptrdiff_t>(i + 2),
-                                                 args.begin() + static_cast<std::ptrdiff_t>(end));
-            const bool ok = associative_array_mode
-                                ? variables.assign_associative_literal(target_name, words, append)
-                                : variables.assign_array_literal(target_name, words, append);
-            if (!ok) {
-                return 1;
-            }
-            readonly_manager_set(target_name);
-            i = end;
+        if (cjsh_env::TemporaryEnvAssignmentScope::keep(
+                target_name,
+                operand.has_assignment ? std::optional<std::string>(operand.value) : std::nullopt,
+                true)) {
             continue;
         }
 
@@ -317,10 +301,16 @@ int readonly_command(const std::vector<std::string>& args) {
                     return 1;
                 }
                 auto& variables = shell->get_interpreter()->get_variable_manager();
-                const bool ok =
-                    associative_array_mode
-                        ? variables.assign_associative_literal(target_name, {value}, append)
-                        : variables.assign_array_literal(target_name, {value}, append);
+                bool ok =
+                    variables.declare_array_attribute(target_name, associative_array_mode, false,
+                                                      !variables.is_local_variable(target_name));
+                if (ok && value.size() > 1 && value.front() == '(' && value.back() == ')') {
+                    ok = variables.assign_array_literal(
+                        target_name,
+                        shell->get_interpreter()->expand_array_text(value, target_name), append);
+                } else if (ok) {
+                    ok = variables.assign_variable(target_name, value);
+                }
                 if (!ok) {
                     return 1;
                 }
@@ -342,18 +332,10 @@ int readonly_command(const std::vector<std::string>& args) {
                     {ErrorType::FATAL_ERROR, "readonly", "shell not initialized properly", {}});
                 return 1;
             }
-            if ((indexed_array_mode || associative_array_mode) && shell->get_interpreter()) {
-                auto& variables = shell->get_interpreter()->get_variable_manager();
-                if (!variables.declare_array_attribute(target_name, associative_array_mode, false,
-                                                       true)) {
-                    print_error({ErrorType::INVALID_ARGUMENT,
-                                 "readonly",
-                                 "cannot convert array attribute for: " + target_name,
-                                 {}});
-                    return 1;
-                }
+            if (!config::is_posix_mode() && shell->get_interpreter() != nullptr) {
+                shell->get_interpreter()->get_variable_manager().declare_global_unset(target_name);
             }
-
+            // As in Bash, -a and -A do not change a variable without a value.
             readonly_manager_set(target_name);
         }
     }

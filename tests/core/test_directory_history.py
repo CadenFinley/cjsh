@@ -259,7 +259,7 @@ class DirectoryHistoryTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("echo second", result.stdout)
             result = invoke("history nope")
-            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.returncode, 2)
             self.assertIn("invalid history count: nope", result.stderr)
             result = invoke("history 1 extra")
             self.assertEqual(result.returncode, 2)

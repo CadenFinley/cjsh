@@ -30,7 +30,6 @@
 
 #include "builtin_help.h"
 
-#include <sys/stat.h>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -97,6 +96,18 @@ namespace {
 // Builtins run only on the main thread, so plain statics avoid thread_local overhead.
 std::string regular_builtin;
 bool executing_special_builtin = false;
+// The number of special builtins that the command builtin runs now.
+int command_prefix_depth = 0;
+
+struct CommandPrefixScope {
+    bool active;
+    explicit CommandPrefixScope(bool value) : active(value) {
+        command_prefix_depth += active ? 1 : 0;
+    }
+    ~CommandPrefixScope() {
+        command_prefix_depth -= active ? 1 : 0;
+    }
+};
 
 struct SpecialBuiltinScope {
     bool previous;
@@ -192,6 +203,13 @@ struct BuiltinDispatch {
         size_t cmd_index = 1;
         if (cmd_index < args.size() && args[cmd_index] == "--") {
             ++cmd_index;
+        } else if (cmd_index < args.size() && args[cmd_index].size() > 1 &&
+                   args[cmd_index][0] == '-') {
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         "builtin",
+                         "invalid option: " + args[cmd_index],
+                         {"Usage: builtin COMMAND [ARGS...]"}});
+            return 2;
         }
         if (cmd_index >= args.size()) {
             if (config::is_bash_mode()) {
@@ -206,15 +224,6 @@ struct BuiltinDispatch {
         }
 
         const std::string& target_command = args[cmd_index];
-        if (target_command == "builtin") {
-            ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
-                               "builtin",
-                               "cannot invoke builtin recursively",
-                               {"Usage: builtin <command> [args...]"}};
-            print_error(error);
-            return 2;
-        }
-
         if (config::is_posix_mode() && is_posix_restricted_builtin(target_command)) {
             return reject_posix_restricted_builtin(target_command);
         }
@@ -541,6 +550,10 @@ int posix_special_builtin_error(int status) {
     return executing_special_builtin ? cjsh_env::posix_error_exit(status) : status;
 }
 
+int posix_eval_syntax_error(int status) {
+    return command_prefix_depth == 0 ? posix_special_builtin_error(status) : status;
+}
+
 bool is_posix_special_builtin(const std::string& name) {
     const BuiltinEntry* entry = find_builtin_entry(name);
     return entry != nullptr && (entry->flags & kFlagPosixSpecial) != 0;
@@ -564,28 +577,14 @@ std::string Built_ins::get_previous_directory() const {
 }
 
 void Built_ins::set_current_directory() {
-    std::string physical_directory = cjsh_filesystem::safe_current_directory();
-    current_directory = physical_directory;
-
-    if (!cjsh_env::shell_variable_is_set("PWD")) {
-        return;
-    }
-
-    std::string logical_directory = cjsh_env::get_shell_variable_value("PWD");
-    if (logical_directory.empty() || logical_directory[0] != '/') {
-        return;
-    }
-
-    struct stat logical_stat{};
-    struct stat physical_stat{};
-    if (stat(logical_directory.c_str(), &logical_stat) != 0 ||
-        stat(physical_directory.c_str(), &physical_stat) != 0) {
-        return;
-    }
-
-    if (logical_stat.st_dev == physical_stat.st_dev &&
-        logical_stat.st_ino == physical_stat.st_ino) {
-        current_directory = logical_directory;
+    current_directory = cjsh_filesystem::safe_current_directory();
+    // POSIX: a value of PWD from the environment applies only when it is a logical path of
+    // the current directory. If not, PWD gets the physical path.
+    if (cjsh_env::shell_variable_is_set("PWD")) {
+        std::string logical_directory = cjsh_env::get_shell_variable_value("PWD");
+        if (cjsh_filesystem::names_current_directory(logical_directory)) {
+            current_directory = std::move(logical_directory);
+        }
     }
 }
 
@@ -686,6 +685,7 @@ std::optional<int> Built_ins::try_builtin_command(const std::vector<std::string>
             nested_scope.emplace(std::string{});
         }
         SpecialBuiltinScope special_scope(special);
+        const CommandPrefixScope prefix_scope((entry->flags & kFlagPosixSpecial) != 0 && !special);
         const int status = entry->handler(*this, args);
         // eval and dot return ordinary command statuses as well as their own
         // errors. Their errors are marked at the point of detection.

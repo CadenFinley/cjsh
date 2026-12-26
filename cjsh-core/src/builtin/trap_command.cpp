@@ -43,6 +43,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include "builtin.h"
 #include "control_flow.h"
 #include "error_out.h"
 #include "interpreter.h"
@@ -144,6 +145,9 @@ void trap_manager_enter_subshell() {
         return;
     }
     state.subshell_reset_pid = pid;
+    if (state.shell != nullptr && state.shell->get_interpreter() != nullptr) {
+        state.shell->get_interpreter()->get_variable_manager().enter_subshell();
+    }
 
     // POSIX: a subshell's first trap query lists the parent's traps until a trap changes.
     if (state.inherited_traps_for_display.empty() && !state.traps.empty()) {
@@ -265,9 +269,7 @@ void trap_manager_execute_trap(int signal) {
     auto it = state.traps.find(signal);
     if (it != state.traps.end() && (state.shell != nullptr)) {
         const int entry_status = read_current_shell_status();
-        const size_t active_line = ActiveLineScope::current_line();
-        const size_t trap_first_line = active_line > 0 ? active_line - 1 : 0;
-        execute_trap_body(*state.shell, it->second, entry_status, trap_first_line);
+        execute_trap_body(*state.shell, it->second, entry_status);  // the lines start at 1
         auto* interpreter = state.shell->get_interpreter();
         if (!cjsh_env::exit_requested() &&
             (interpreter == nullptr || !interpreter->control_flow_state().pending())) {
@@ -287,6 +289,22 @@ std::vector<std::pair<int, std::string>> trap_manager_list_traps() {
     for (const auto& pair : source) {
         result.push_back(pair);
     }
+    // List EXIT first, then the signals by number, then DEBUG, ERR, and RETURN.
+    const auto rank = [](int condition) {
+        switch (condition) {
+            case -3:
+                return NSIG;
+            case -2:
+                return NSIG + 1;
+            case -4:
+                return NSIG + 2;
+            default:
+                return condition;
+        }
+    };
+    std::sort(result.begin(), result.end(), [&rank](const auto& left, const auto& right) {
+        return rank(left.first) < rank(right.first);
+    });
     return result;
 }
 }  // namespace
@@ -320,7 +338,7 @@ bool trap_manager_has_active_err_trap() {
     auto& state = trap_manager_state();
     auto it = state.traps.find(-2);
     if (it == state.traps.end() || it->second.empty() || it->second == "-" ||
-        state.shell == nullptr || state.executing_err_trap || SignalHandler::executing_trap()) {
+        state.shell == nullptr || state.executing_err_trap) {
         return false;
     }
     auto* interpreter = state.shell->get_interpreter();
@@ -352,6 +370,10 @@ std::optional<int> trap_manager_active_return_status(size_t current_func_depth,
 
 void trap_manager_set_shell(Shell* shell) {
     trap_manager_state().shell = shell;
+}
+
+bool trap_manager_action_running() {
+    return !trap_manager_state().active_trap_frames.empty();
 }
 
 void trap_manager_execute_exit_trap() {
@@ -386,9 +408,8 @@ bool trap_manager_has_active_debug_trap() {
     auto& state = trap_manager_state();
     auto it = state.traps.find(-3);
     if (it == state.traps.end() || it->second.empty() || it->second == "-" ||
-        state.shell == nullptr || state.executing_debug_trap || state.executing_err_trap ||
-        state.executing_return_trap || state.debug_trap_suppressed ||
-        SignalHandler::executing_trap() || getpid() != state.debug_trap_pid) {
+        state.shell == nullptr || state.executing_debug_trap || state.debug_trap_suppressed ||
+        getpid() != state.debug_trap_pid) {
         return false;
     }
     if (!state.shell->get_shell_option(ShellOption::Functrace)) {
@@ -409,8 +430,7 @@ bool trap_manager_has_active_return_trap() {
     auto& state = trap_manager_state();
     auto it = state.traps.find(-4);
     return it != state.traps.end() && !it->second.empty() && it->second != "-" &&
-           state.shell != nullptr && !state.executing_return_trap && !state.executing_err_trap &&
-           !state.executing_debug_trap && !SignalHandler::executing_trap() &&
+           state.shell != nullptr && !state.executing_return_trap &&
            getpid() == state.return_trap_pid;
 }
 
@@ -476,7 +496,7 @@ void trap_manager_execute_err_trap(int status) {
     auto& state = trap_manager_state();
     auto it = state.traps.find(-2);
     if (it == state.traps.end() || it->second.empty() || it->second == "-" ||
-        state.shell == nullptr || state.executing_err_trap || SignalHandler::executing_trap()) {
+        state.shell == nullptr || state.executing_err_trap) {
         return;
     }
     auto* interpreter = state.shell->get_interpreter();
@@ -568,7 +588,8 @@ int trap_command(const std::vector<std::string>& args) {
                args[operand][0] == '-') {
         print_error(
             {ErrorType::INVALID_ARGUMENT, "trap", "invalid option: " + args[operand], help_lines});
-        return 2;
+        // A usage error ends a POSIX shell, as in dash, Bash, and yash.
+        return posix_special_builtin_error(2);
     }
 
     const auto active = trap_manager_list_traps();

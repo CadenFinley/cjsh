@@ -110,7 +110,7 @@ check "getopts after a shift reads the shifted parameters" \
     "a bval | 1 rest"
 
 # A shift loop over N parameters must take time in proportion to N. Shift used to
-# erase the first element of the storage, so 8 times the parameters took about 21
+# erase the first element of the storage, so 16 times the parameters took about 75
 # times as long. Compare two runs on this machine by child CPU time.
 shift_loop_ratio() {
     python3 -c '
@@ -129,16 +129,16 @@ def run(count):
             sys.exit("wrong count " + out)
         best = elapsed if best is None else min(best, elapsed)
     return best
-print("%.2f" % (run(24000) / run(3000)))' "$CJSH_PATH" "$1"
+print("%.2f" % (run(48000) / run(3000)))' "$CJSH_PATH" "$1"
 }
 
 for body in 'shift' 'f "$1"; shift'; do
     ratio=$(shift_loop_ratio "f() { :; }; $body")
     printf 'ratio for "%s": %s\n' "$body" "$ratio"
-    if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 11 else 1)' "$ratio"; then
+    if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 32 else 1)' "$ratio"; then
         PASSED=$((PASSED + 1))
     else
-        printf 'FAIL: a loop of "%s" over 24,000 parameters takes %s times as long as over 3,000 (limit 11)\n' \
+        printf 'FAIL: a loop of "%s" over 48,000 parameters takes %s times as long as over 3,000 (limit 32)\n' \
             "$body" "$ratio"
         FAILED=$((FAILED + 1))
     fi

@@ -180,7 +180,7 @@ bool test_scalar_and_nameref_transitions() {
     const std::string long_name = "__transition_" + std::string(512, 'x');
     variables.set_environment_variable(long_name, "long");
     check(long_name, "long", true);
-    ok = expect(variables.assign_global_array_literal("__transition_array", {"[2]=two"}),
+    ok = expect(variables.assign_array_literal("__transition_array", {{"two", "2"}}, false, true),
                 "array reads work without namerefs") &&
          ok;
     check("__transition_array[2]", "two", true);
@@ -271,7 +271,8 @@ bool test_variable_presence_and_scope() {
     check("__lookup_process", "", true);
     unsetenv("__lookup_process");
 
-    ok = expect(variables.assign_global_array_literal("__lookup_array", {"[2]=", "[5]=five"}),
+    ok = expect(variables.assign_array_literal("__lookup_array", {{"", "2"}, {"five", "5"}}, false,
+                                               true),
                 "create sparse array") &&
          ok;
     check("__lookup_array", "", false);
@@ -279,12 +280,13 @@ bool test_variable_presence_and_scope() {
     check("__lookup_array[1+4]", "five", true);
     check("__lookup_array[4]", "", false);
     check("__lookup_array[@]", " five", true);
-    ok =
-        expect(variables.assign_global_array_literal("__lookup_empty", {}), "create empty array") &&
-        ok;
+    ok = expect(variables.assign_array_literal("__lookup_empty", {}, false, true),
+                "create empty array") &&
+         ok;
     check("__lookup_empty[@]", "", false);
-    ok = expect(variables.assign_global_associative_literal("__lookup_assoc",
-                                                            {"[label]=", "[other]=value"}),
+    ok = expect(variables.declare_array_attribute("__lookup_assoc", true, false, true) &&
+                    variables.assign_array_literal(
+                        "__lookup_assoc", {{"", "label"}, {"value", "other"}}, false, true),
                 "create associative array") &&
          ok;
     check("__lookup_assoc[label]", "", true);
@@ -309,7 +311,7 @@ bool test_variable_presence_and_scope() {
     variables.set_local_variable("__lookup_scalar", "local");
     check("__lookup_scalar", "local", true);
     variables.set_local_variable("__lookup_array", "");
-    ok = expect(variables.assign_array_literal("__lookup_array", {"[1]=local"}),
+    ok = expect(variables.assign_array_literal("__lookup_array", {{"local", "1"}}, false),
                 "create local array") &&
          ok;
     check("__lookup_ref[1]", "local", true);
@@ -321,11 +323,12 @@ bool test_variable_presence_and_scope() {
                 "append to a global element while a local array shadows it") &&
          ok;
     variables.set_local_variable("__lookup_assoc", "scalar");
-    ok = expect(variables.set_nameref("__lookup_local_ref", "__lookup_assoc") &&
-                    variables.assign_associative_literal("__lookup_local_ref", {"[label]=local"},
-                                                         true),
-                "append through a local reference to convert its target to an associative array") &&
-         ok;
+    ok =
+        expect(variables.set_nameref("__lookup_local_ref", "__lookup_assoc") &&
+                   variables.declare_array_attribute("__lookup_local_ref", true, true, false) &&
+                   variables.assign_array_literal("__lookup_local_ref", {{"local", "label"}}, true),
+               "append through a local reference to convert its target to an associative array") &&
+        ok;
     check("__lookup_assoc[0]", "scalar", true);
     check("__lookup_assoc[label]", "local", true);
     check("__lookup_assoc[other]", "", false);
@@ -433,7 +436,7 @@ bool test_parameter_replacement() {
         {"abbcab", "v//[!a]/X", "aXXXaX"},
         {"hello world", "v/[hw]/X", "Xello world"},
         {"a*b*a", "v/\\*/X", "aXb*a"},
-        {"a*b*a", "v/'*'/X", "aXb*a"},
+        {"a*b*a", "v/\\*/X", "aXb*a"},
         {"root/sub/leaf", "v/\\//-", "root-sub/leaf"},
         {"echo line", "v/echo/a\\/b", "a/b line"},
         {"", "v//a/X", ""},
@@ -551,11 +554,11 @@ bool test_pattern_matching() {
         const char* pattern;
         bool expected;
     } cases[] = {
-        {"*?", "'*?'", true},   {"abc", "'*'", false},      {"a*b", "a\\*b", true},
+        {"*?", "\\*\\?", true}, {"abc", "\\*", false},      {"a*b", "a\\*b", true},
         {"abc", "a**?c", true}, {"ababxc", "*ab?c", true},  {"ababxc", "*ab?d", false},
         {"ab/cd", "a*d", true}, {"a\nb", "a?b", true},      {"é", "??", true},
         {"é", "?", false},      {"7", "[[:digit:]]", true}, {"z", "[![:digit:]]", true},
-        {"[", "[", true},       {"]", "[]]", true},         {"|", "'|'", true},
+        {"[", "[", true},       {"]", "[]]", true},         {"|", "\\|", true},
     };
     for (const auto& entry : cases) {
         ok = expect(matcher.matches_pattern(entry.text, entry.pattern) == entry.expected,
@@ -659,8 +662,8 @@ bool test_literal_pattern_removal() {
         {"a.b/a.b", "a.b", "/a.b", "a.b/"},
         {"échoé", "é", "choé", "écho"},
         {"*abc*", "\\*", "abc*", "*abc"},
-        {"*abc*", "'*'", "abc*", "*abc"},
-        {"?abc?", "\"?\"", "abc?", "?abc"},
+        {"*abc*", "\\*", "abc*", "*abc"},
+        {"?abc?", "\\?", "abc?", "?abc"},
         {"abc", "[ac]", "bc", "ab"},
     };
     bool ok = true;
@@ -826,7 +829,7 @@ bool test_fast_variable_and_env_paths() {
     unsetenv("__fast_raw_env");
 
     // Global arrays and associative arrays via find_plain_scalar_ptr and assign_numeric_variable.
-    ok = expect(variables.assign_global_array_literal("__fast_garr", {"[1]=one"}),
+    ok = expect(variables.assign_array_literal("__fast_garr", {{"one", "1"}}, false, true),
                 "create global array without element 0") &&
          ok;
     ok = expect(!variables.find_plain_scalar_ptr("__fast_garr").resolved,
@@ -842,7 +845,8 @@ bool test_fast_variable_and_env_paths() {
                     "find_plain_scalar_ptr reads global array element 0") &&
              ok;
     }
-    ok = expect(variables.assign_global_associative_literal("__fast_gassoc", {"[k]=v"}),
+    ok = expect(variables.declare_array_attribute("__fast_gassoc", true, false, true) &&
+                    variables.assign_array_literal("__fast_gassoc", {{"v", "k"}}, false, true),
                 "create global associative array without key 0") &&
          ok;
     ok = expect(!variables.find_plain_scalar_ptr("__fast_gassoc").resolved,
@@ -899,7 +903,7 @@ bool test_fast_variable_and_env_paths() {
                 "assign_numeric_variable mirrors exported locals to process env") &&
          ok;
     variables.set_local_variable("__fast_larr", "");
-    ok = expect(variables.assign_array_literal("__fast_larr", {"[1]=x"}) &&
+    ok = expect(variables.assign_array_literal("__fast_larr", {{"x", "1"}}, false) &&
                     variables.assign_numeric_variable("__fast_larr", 88),
                 "assign_numeric_variable updates local indexed array element 0") &&
          ok;
@@ -910,7 +914,8 @@ bool test_fast_variable_and_env_paths() {
              ok;
     }
     variables.set_local_variable("__fast_lassoc", "");
-    ok = expect(variables.assign_associative_literal("__fast_lassoc", {"[a]=b"}) &&
+    ok = expect(variables.declare_array_attribute("__fast_lassoc", true, true, false) &&
+                    variables.assign_array_literal("__fast_lassoc", {{"b", "a"}}, false) &&
                     variables.assign_numeric_variable("__fast_lassoc", -4),
                 "assign_numeric_variable updates local associative array element 0") &&
          ok;

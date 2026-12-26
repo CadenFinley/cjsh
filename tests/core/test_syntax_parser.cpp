@@ -401,7 +401,7 @@ void test_errors() {
            "$(( as a command substitution with a quoted )");
 
     // The parentheses in [[ ]] must balance, also in a regular expression (bash 5.3).
-    expect(error_of("[[ 'a b' =~ ^)a\\ b($ ]]", native()) == "unexpected token ')'",
+    expect(error_of("[[ 'a b' =~ ^)a\\ b($ ]]", native()) == "unexpected token ')' (expected ']]')",
            "[[ ]] rejects an unbalanced ')'");
     expect(error_of("[[ ( a == a ]]", native()) == "unexpected token ']]' (expected ')')",
            "[[ ]] rejects an unclosed '('");

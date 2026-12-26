@@ -32,7 +32,6 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -542,7 +541,7 @@ bool ArithmeticEvaluator::accept(Op op) {
 
 void ArithmeticEvaluator::fail(const std::string& message) const {
     const std::string_view token = pos_ < text_.size() ? text_.substr(pos_) : std::string_view();
-    throw std::runtime_error(message + " (error token is \"" + std::string(token) + "\")");
+    throw ArithmeticError(message + " (error token is \"" + std::string(token) + "\")");
 }
 
 long long ArithmeticEvaluator::read(std::string_view name) {
@@ -585,7 +584,7 @@ long long ArithmeticEvaluator::apply(Op op, long long a, long long b) {
                 if (skip_ > 0) {
                     return 0;
                 }
-                throw std::runtime_error("Division by zero");
+                throw ArithmeticError("Division by zero");
             }
             const bool is_div = (op == Op::Div || op == Op::DivAssign);
             // LLONG_MIN / -1 overflows. Wrap it as bash does.
@@ -715,6 +714,11 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::binary(int min_prec) {
         const OpToken tok = peek_op();
         const int prec = kBinaryPrec[static_cast<size_t>(tok.op)];
         if (prec < min_prec) {
+            // Report an invalid character before an enclosing assignment writes a value.
+            if (tok.op == Op::None && pos_ < text_.size() &&
+                !is_valid_identifier_char(text_[pos_])) {
+                fail("syntax error: invalid arithmetic operator");
+            }
             return left;
         }
         pos_ += tok.len;
@@ -804,30 +808,6 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
     if (is_ascii_digit(c)) {
         return {number_literal(), {}};
     }
-    // An unexpanded for (( )) header can quote an operand: '3', "3", $'3', or $"3".
-    // Bash accepts these, so evaluate the quoted text as an operand.
-    const size_t quote_at = (c == '$' && pos_ + 1 < text_.size()) ? pos_ + 1 : pos_;
-    const char quote = text_[quote_at];
-    if (quote == '\'' || quote == '"') {
-        const size_t close = text_.find(quote, quote_at + 1);
-        if (close == std::string_view::npos) {
-            fail("unterminated quote");
-        }
-        const std::string_view inner = text_.substr(quote_at + 1, close - quote_at - 1);
-        pos_ = close + 1;
-        if (skip_ > 0) {
-            return {0, {}};
-        }
-        const std::string_view saved_text = text_;
-        const size_t saved_pos = pos_;
-        const int saved_skip = skip_;
-        const long long result = evaluate(inner);
-        text_ = saved_text;
-        pos_ = saved_pos;
-        peek_pos_ = std::string_view::npos;
-        skip_ = saved_skip;
-        return {result, {}};
-    }
     // Some callers pass $name or ${name} unexpanded, as in a for (( )) header.
     if (c == '$' && pos_ + 1 < text_.size()) {
         const bool braced = text_[pos_ + 1] == '{';
@@ -913,6 +893,10 @@ long long ArithmeticEvaluator::number_literal() {
     int base = 10;
     std::string_view digits = literal;
     if (const size_t hash = literal.find('#'); hash != std::string_view::npos) {
+        if (literal.front() == '0') {
+            pos_ = start;
+            fail("invalid number");
+        }
         base = 0;
         for (const char d : literal.substr(0, hash)) {
             base = (is_ascii_digit(d) && base <= 64) ? base * 10 + (d - '0') : 65;
@@ -1027,14 +1011,14 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
                         case Op::Mod:
                         case Op::ModAssign:
                             if (b == 0) {
-                                throw std::runtime_error("Division by zero");
+                                throw ArithmeticError("Division by zero");
                             }
                             stack[sp - 1] = (b == -1) ? 0 : (a % b);
                             break;
                         case Op::Div:
                         case Op::DivAssign:
                             if (b == 0) {
-                                throw std::runtime_error("Division by zero");
+                                throw ArithmeticError("Division by zero");
                             }
                             stack[sp - 1] = (b == -1) ? wrap_sub(0, a) : (a / b);
                             break;
@@ -1264,6 +1248,10 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
             int base = 10;
             std::string_view digits = literal;
             if (const size_t hash = literal.find('#'); hash != std::string_view::npos) {
+                if (literal.front() == '0') {
+                    ok = false;
+                    return false;
+                }
                 base = 0;
                 for (const char digit_ch : literal.substr(0, hash)) {
                     base = (is_ascii_digit(digit_ch) && base <= 64) ? base * 10 + (digit_ch - '0')
@@ -1333,11 +1321,6 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
                 ins.kind = BytecodeKind::PushConst;
                 ins.imm = number;
                 (void)emit(ins, 1);
-                return {};
-            }
-            const size_t quote_at = (c == '$' && pos + 1 < text.size()) ? pos + 1 : pos;
-            if (text[quote_at] == '\'' || text[quote_at] == '"') {
-                ok = false;
                 return {};
             }
             if (c == '$' && pos + 1 < text.size()) {

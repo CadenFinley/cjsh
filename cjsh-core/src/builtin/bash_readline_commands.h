@@ -55,6 +55,9 @@ int complete_command(const std::vector<std::string>& args, Shell* shell);
 int compgen_command(const std::vector<std::string>& args, Shell* shell);
 int compopt_command(const std::vector<std::string>& args, Shell* shell);
 
+// The names in the file HOSTFILE, or in /etc/hosts, that start with WORD.
+void collect_host_completions(const std::string& word, std::vector<std::string>& out);
+
 bool bash_handle_readline_key(ic_keycode_t key, Shell* shell);
 
 ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, const std::string& line,

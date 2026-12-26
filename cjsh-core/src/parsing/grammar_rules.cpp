@@ -28,6 +28,8 @@
 
 #include "grammar_rules.h"
 
+#include <algorithm>
+#include <iterator>
 #include <string_view>
 
 #include "shell_dialect.h"
@@ -39,6 +41,7 @@ static GrammarRules enable_native_extensions(GrammarRules rules) {
     rules.double_bracket_test = true;
     rules.function_keyword = true;
     rules.arithmetic_command = true;
+    rules.brace_loop_body = true;
     rules.select_loop = true;
     rules.coprocess = true;
     rules.array_assignment = true;
@@ -64,9 +67,11 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
     }
     rules.reject_in_loop_variable = (dialect == config::ShellDialect::Cjsh);
     rules.extended_glob = extended_glob;
+    rules.condition_extended_glob = extended_glob && dialect == config::ShellDialect::Bash;
     rules.time_keyword = true;
     rules.named_descriptor = true;
     rules.quotes_in_double_quoted_parameter = true;
+    rules.bracket_arithmetic = true;
     rules.control_escape_takes_quote = false;
     return enable_native_extensions(rules);
 }
@@ -86,12 +91,26 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
         rules.any_function_name = false;
         rules.coprocess = false;
     }
-    rules.array_literal_operand = rules.array_assignment;
+    // Bash accepts the operand only after a declaration command or another assignment builtin.
+    rules.array_literal_operand =
+        rules.array_assignment && rules.dialect != config::ShellDialect::Bash;
     return rules;
 }
 
 GrammarRules current_grammar_rules() {
     return grammar_rules(config::shell_dialect(), config::extglob_enabled);
+}
+
+bool is_condition_unary_operator(std::string_view word) {
+    return word.size() == 2 && word[0] == '-' &&
+           std::string_view("abcdefghknoprstuvwxzGLOSNR").find(word[1]) != std::string_view::npos;
+}
+
+bool is_condition_binary_operator(std::string_view word) {
+    static constexpr std::string_view kOperators[] = {"=",   "==",  "!=",  "=~",  "<",
+                                                      ">",   "-nt", "-ot", "-ef", "-eq",
+                                                      "-ne", "-lt", "-le", "-gt", "-ge"};
+    return std::find(std::begin(kOperators), std::end(kOperators), word) != std::end(kOperators);
 }
 
 bool is_reserved_word(std::string_view word, const GrammarRules& rules) {

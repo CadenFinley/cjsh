@@ -68,5 +68,62 @@ for DIALECT in "" --posix; do
   fi
 done
 
+# A backslash at the end of the input is text, as in Bash and dash. A file name can match it.
+BACKSLASH_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh_backslash.XXXXXX")
+printf 'echo file\\' > "$BACKSLASH_DIR/final.sh"
+printf 'echo cont\\\n' > "$BACKSLASH_DIR/continued.sh"
+BACKSLASH_EXPECTED=$(printf 'a\\\ne\\\nfile\\\ncont\nin\\\np\\')
+for DIALECT in "" --posix "--dialect bash"; do
+  # shellcheck disable=SC2086
+  BACKSLASH_OUTPUT=$(cd "$BACKSLASH_DIR" && {
+    "$CJSH_PATH" --no-config $DIALECT -c 'echo a\'
+    "$CJSH_PATH" --no-config $DIALECT -c "eval 'echo e\\'"
+    "$CJSH_PATH" --no-config $DIALECT final.sh
+    "$CJSH_PATH" --no-config $DIALECT continued.sh
+    printf 'echo in\\' | "$CJSH_PATH" --no-config $DIALECT
+    "$CJSH_PATH" --no-config $DIALECT -c ': > "p\\"; echo *\'
+  } 2>&1)
+  if [ "$BACKSLASH_OUTPUT" != "$BACKSLASH_EXPECTED" ]; then
+    echo "FAIL: backslash at the end of the input ${DIALECT:-native} (got '$BACKSLASH_OUTPUT')"
+    rm -rf "$BACKSLASH_DIR"
+    exit 1
+  else
+    echo "PASS: backslash at the end of the input ${DIALECT:-native}"
+  fi
+done
+rm -rf "$BACKSLASH_DIR"
+
+for DIALECT in "" --posix "--dialect bash"; do
+  TILDE_OUTPUT=$(HOME=/h "$CJSH_PATH" --no-config $DIALECT -c '
+e=; c=x:
+a=${e}~; b=x:${e}~; d=$c~; f=$(true)~; g=""~; h=${e}:~; i=~$e:~
+j=x:\
+~
+echo "$a $b $d $f $g $h $i $j"')
+  if [ "$TILDE_OUTPUT" != "~ x:~ x:~ ~ ~ :/h ~:/h x:/h" ]; then
+    echo "FAIL: tilde after an expansion in an assignment ${DIALECT:-native} (got '$TILDE_OUTPUT')"
+    exit 1
+  else
+    echo "PASS: tilde after an expansion in an assignment ${DIALECT:-native}"
+  fi
+done
+
+# A line continuation can stand in the characters that open a substitution. Two commands on
+# two lines make the shell read the body from its text in POSIX mode and the bash dialect.
+for DIALECT in "" --posix "--dialect bash"; do
+  OPENER_OUTPUT=$("$CJSH_PATH" --no-config $DIALECT -c 'echo $\
+(echo 1
+echo 2) $\
+\
+(\
+echo 3)' 2>&1)
+  if [ "$OPENER_OUTPUT" != "1 2 3" ]; then
+    echo "FAIL: line continuation in the opener of a substitution ${DIALECT:-native} (got '$OPENER_OUTPUT')"
+    exit 1
+  else
+    echo "PASS: line continuation in the opener of a substitution ${DIALECT:-native}"
+  fi
+done
+
 echo "PASS"
 exit 0

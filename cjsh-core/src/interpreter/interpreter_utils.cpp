@@ -195,11 +195,16 @@ bool is_terminating_signal_exit_code(int exit_code) {
     if (exit_code != 128 + SIGINT) {
         return false;
     }
-    if (g_shell_interrupted || SignalHandler::interrupt_pending()) {
+    if (g_shell_interrupted) {
         return true;
     }
-    return config::interactive_mode && shell && shell->is_job_control_enabled() &&
-           shell->executor && shell->executor->foreground_job_interrupted();
+    // After a trapped or ignored SIGINT, the commands continue.
+    if (trap_manager_has_trap(SIGINT)) {
+        return false;
+    }
+    return SignalHandler::interrupt_pending() ||
+           (config::interactive_mode && shell && shell->is_job_control_enabled() &&
+            shell->executor && shell->executor->foreground_job_interrupted());
 }
 
 bool should_skip_line(const std::string& line) {

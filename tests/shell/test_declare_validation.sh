@@ -116,10 +116,12 @@ run_expect_fail "declare rejects +g" "declare +g var" "invalid option: +g"
 run_expect_fail "declare rejects +p" "declare +p var" "invalid option: +p"
 run_expect_fail "declare rejects +f" "declare +f fn" "invalid option: +f"
 run_expect_fail "declare rejects +F" "declare +F fn" "invalid option: +F"
-run_expect_fail "declare cannot unset readonly attribute" "declare +r var" "cannot unset readonly attribute"
-run_expect_fail "declare cannot unset array attribute" "declare +a arr" "cannot unset array attribute"
-run_expect_fail "declare cannot unset an associative array attribute" "declare +A arr" \
-    "cannot unset associative array attribute"
+run_expect_fail "declare cannot unset readonly attribute" "readonly var=1; declare +r var" \
+    "var: readonly variable"
+run_expect_fail "declare cannot unset array attribute" "arr=(1); declare +a arr" \
+    "cannot destroy array variables in this way"
+run_expect_fail "declare cannot unset an associative array attribute" "declare -A arr; declare +A arr" \
+    "cannot destroy array variables in this way"
 run_expect_fail "declare rejects conflicting array attributes" "declare -aA arr" \
     "cannot combine indexed and associative array attributes"
 run_expect_fail "declare rejects a nameref array" "declare -nA arr" \
@@ -129,13 +131,16 @@ run_expect_fail "declare function mode rejects -g combination" "declare -fg fn" 
 
 run_expect_fail "declare rejects invalid assignment identifier" "declare 1bad=value" "invalid variable name"
 run_expect_fail "declare rejects invalid bare identifier" "declare bad-name" "invalid variable name"
-run_expect_fail "declare rejects indexed target without assignment" "declare arr[1]" "invalid variable name"
+run_expect_output_contains "declare accepts an indexed target without assignment" \
+    "declare arr[1]; declare -p arr" "declare -a arr"
 run_expect_fail "declare -p rejects invalid identifier" "declare -p bad-name" "invalid variable name"
 run_expect_fail "declare -p reports missing variable" "declare -p DOES_NOT_EXIST_123" "not found"
 
 run_expect_fail "declare rejects malformed array literal" "declare -a arr=( one two" "unterminated array assignment"
-run_expect_fail "declare rejects an unclosed array supplied as operands" "declare -a 'arr=' '(' missing" \
-    "unclosed array assignment for arr"
+run_expect_fail "declare rejects an operator in the text of an array" "declare -a 'arr=(a; b)'" \
+    "arr: unexpected token"
+run_expect_fail "declare does not run a command in the text of an array" \
+    "declare -a 'arr=(\$(echo ran >&2))'" "an array value cannot run a command"
 run_expect_fail "declare rejects invalid array literal index" "declare -a arr= ( [@]=1 )" "unexpected token '('"
 
 run_expect_fail "declare -f reports missing function" "declare -f missing_function_123" "function not found"
@@ -154,7 +159,7 @@ run_expect_posix_fail "typeset blocked at runtime in compound command" "if true;
 
 run_expect_output "declare assigns scalar values" 'declare scalar_ok=ready; printf "%s" "$scalar_ok"' "ready"
 run_expect_output "typeset aliases declare assignment" 'typeset alias_ok=works; printf "%s" "$alias_ok"' "works"
-run_expect_output_contains "declare -f prints known functions" "f_decl_test() { :; }; declare -f f_decl_test" "declare -f f_decl_test"
+run_expect_output_contains "declare -f prints known functions" "f_decl_test() { :; }; declare -f f_decl_test" "f_decl_test () "
 run_expect_output_contains "declare help lists its array attributes" "declare --help" "-A declare associative arrays"
 
 echo ""

@@ -316,7 +316,7 @@ echo NO' 1 ''
         'set -e; ! false | false | true; ! true | true | false; echo reached' 0 reached
     check "$dialect" 'a syntax error stops the script' \
         'echo hi; while
-echo status=$?' 2 hi 'syntax error'
+echo status=$?' 2 '' 'syntax error'
     # 5.8: exit leaves a script that has a background job.
     check "$dialect" 'exit with a background job' \
         'sleep 1 &

@@ -36,10 +36,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <exception>
 #include <limits>
 #include <optional>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -140,6 +140,19 @@ void VariableManager::pop_scope() {
         }
         local_readonly_stack.pop_back();
     }
+    while (!effective_locals_.empty() &&
+           effective_locals_.back().first > local_variable_stack.size()) {
+        const std::string name = std::move(effective_locals_.back().second);
+        effective_locals_.pop_back();
+        cjsh_env::variable_changed(name);
+    }
+}
+
+void VariableManager::apply_local_effect(const std::string& name) {
+    if (cjsh_env::variable_has_effect(name)) {
+        effective_locals_.emplace_back(local_variable_stack.size(), name);
+        cjsh_env::variable_changed(name);
+    }
 }
 
 void VariableManager::mark_local_readonly(const std::string& name) {
@@ -187,7 +200,11 @@ void VariableManager::set_local_variable(const std::string& name, const std::str
             if (!writable(name)) {
                 return;
             }
-            auto& slot = local_variable_stack[top][name];
+            const auto [local, created] = local_variable_stack[top].try_emplace(name);
+            if (created) {
+                inherit_export(name);
+            }
+            auto& slot = local->second;
             const std::string current = slot ? *slot : std::string{};
             slot = transform_assigned_value(name, top, current, value, false);
             if (shell && shell->get_shell_option(ShellOption::Allexport)) {
@@ -233,6 +250,13 @@ void VariableManager::declare_local_unset(const std::string& name) {
         return;
     }
     local_variable_stack.back().emplace(name, std::nullopt);
+    inherit_export(name);
+}
+
+void VariableManager::inherit_export(const std::string& name) {
+    if (cjsh_env::process_env_may_have(name) && getenv(name.c_str()) != nullptr) {
+        mark_local_as_exported(name);
+    }
 }
 
 void VariableManager::declare_global_unset(const std::string& name) {
@@ -274,10 +298,13 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint8
     std::uint8_t& bits = (*attrs_map)[name];
     if (enable) {
         if ((mask & AttrLowercase) != 0) {
-            bits = static_cast<std::uint8_t>(bits & ~AttrUppercase);
+            bits = static_cast<std::uint8_t>(bits & ~(AttrUppercase | AttrCapitalize));
         }
         if ((mask & AttrUppercase) != 0) {
-            bits = static_cast<std::uint8_t>(bits & ~AttrLowercase);
+            bits = static_cast<std::uint8_t>(bits & ~(AttrLowercase | AttrCapitalize));
+        }
+        if ((mask & AttrCapitalize) != 0) {
+            bits = static_cast<std::uint8_t>(bits & ~(AttrLowercase | AttrUppercase));
         }
         bits = static_cast<std::uint8_t>(bits | mask);
     } else {
@@ -335,8 +362,9 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
             try {
                 return shell->get_interpreter()->evaluate_arithmetic_expression(text);
             } catch (const std::runtime_error& error) {
-                throw std::runtime_error(std::string(error.what()) + " while evaluating $((" +
-                                         text + "))");
+                // The type tells the interpreter to drop the rest of the line, as in Bash.
+                throw ArithmeticError(std::string(error.what()) + " while evaluating $((" + text +
+                                      "))");
             }
         };
         const long long rhs = evaluate(value);
@@ -352,8 +380,20 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
         out = string_utils::to_lower_copy(out);
     } else if ((attrs & AttrUppercase) != 0) {
         out = string_utils::to_upper_copy(out);
+    } else if ((attrs & AttrCapitalize) != 0) {
+        out = string_utils::to_lower_copy(out);
+        if (!out.empty()) {
+            out.replace(0, 1, string_utils::to_upper_copy(out.substr(0, 1)));
+        }
     }
     return out;
+}
+
+std::string VariableManager::appended_value(const std::string& name,
+                                            const std::string& suffix) const {
+    const std::string resolved = resolve_nameref_reference(name);
+    return transform_assigned_value(resolved, find_local_frame(resolved),
+                                    get_variable_value(resolved), suffix, true);
 }
 
 bool VariableManager::is_global_nameref(const std::string& name) const {
@@ -392,16 +432,13 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_global_arr
         return entries;
     }
     if (const AssociativeArray* assoc = get_global_associative_array(name); assoc != nullptr) {
-        entries.assign(assoc->begin(), assoc->end());
+        entries = assoc->entries();
     }
     return entries;
 }
 
 bool VariableManager::has_global_value(const std::string& name) const {
-    if (is_dynamic_bash_scalar(name)) {
-        return true;
-    }
-    return lookup_global_scalar(name, false).is_set;
+    return is_dynamic_bash_scalar(name) || lookup_global_scalar(name, false).is_set;
 }
 
 std::string VariableManager::get_global_value(const std::string& name) const {
@@ -435,12 +472,57 @@ std::vector<std::string> VariableManager::get_global_variable_names() const {
     return names;
 }
 
+bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const {
+    if (config::is_posix_mode()) {
+        return false;
+    }
+    return (name == "SECONDS" || name == "BASH_SUBSHELL" || name == "SRANDOM" ||
+            name == "BASH_COMMAND" || (name == "RANDOM" && config::is_bash_mode())) &&
+           unset_dynamic_scalars_.count(name) == 0;
+}
+
+// unset removes the special meaning of LINENO, as in dash, Bash, ksh, and yash.
+bool VariableManager::is_line_number(std::string_view name) const {
+    return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0;
+}
+
+void VariableManager::enter_subshell() {
+    ++subshell_level_;
+    random_state_.reset();
+}
+
+std::uint32_t VariableManager::next_random() const {
+    if (!random_state_) {
+        random_state_ = std::random_device{}();
+    }
+    // Bash gives a new value on each read. Its seed sets the full sequence.
+    std::uint32_t result = last_random_;
+    while (result == last_random_) {
+        const std::int64_t state = *random_state_ == 0 ? 123459876 : *random_state_;
+        std::int64_t next = (16807 * (state % 127773)) - (2836 * (state / 127773));
+        next += next < 0 ? 0x7fffffff : 0;
+        random_state_ = static_cast<std::uint32_t>(next);
+        result = ((*random_state_ >> 16) ^ (*random_state_ & 0xffffU)) & 0x7fffU;
+    }
+    last_random_ = result;
+    return result;
+}
+
+const std::vector<std::string_view>& VariableManager::dynamic_names() {
+    static const std::vector<std::string_view> names = {
+        "BASHOPTS", "BASHPID",       "BASH_COMMAND", "BASH_LINENO", "BASH_SOURCE", "BASH_SUBSHELL",
+        "DIRSTACK", "EPOCHREALTIME", "EPOCHSECONDS", "FUNCNAME",    "HISTCMD",     "LINENO",
+        "RANDOM",   "SECONDS",       "SHELLOPTS",    "SRANDOM"};
+    return names;
+}
+
 bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
     if (config::is_posix_mode()) {
         return false;
     }
-    if (name == "SECONDS") {
-        return !seconds_unset_ && find_local_frame("SECONDS") >= local_variable_stack.size();
+    if (is_assignable_dynamic_scalar(name)) {
+        // A local variable hides the dynamic value, as in Bash.
+        return find_local_frame(std::string(name)) >= local_variable_stack.size();
     }
     return name == "BASHPID" || name == "EPOCHSECONDS" || name == "EPOCHREALTIME" ||
            name == "SHELLOPTS" || name == "BASHOPTS" || name == "HISTCMD";
@@ -466,6 +548,18 @@ std::optional<std::string> VariableManager::read_dynamic_bash_scalar(std::string
                                  std::chrono::steady_clock::now() - seconds_origin_)
                                  .count();
         return std::to_string(seconds_offset_ + elapsed);
+    }
+    if (name == "BASH_SUBSHELL") {
+        return std::to_string(subshell_level_);
+    }
+    if (name == "BASH_COMMAND") {
+        return bash_command_;
+    }
+    if (name == "RANDOM") {
+        return std::to_string(next_random());
+    }
+    if (name == "SRANDOM") {
+        return std::to_string(std::random_device{}());
     }
     if (name == "EPOCHSECONDS") {
         const auto secs = std::chrono::duration_cast<std::chrono::seconds>(
@@ -531,7 +625,7 @@ std::vector<std::string> VariableManager::read_dynamic_bash_array(std::string_vi
         if (shell != nullptr && shell->get_builtins() != nullptr) {
             result.push_back(shell->get_builtins()->get_current_directory());
             const auto& stack = shell->get_directory_stack();
-            result.insert(result.end(), stack.begin(), stack.end());
+            result.insert(result.end(), stack.rbegin(), stack.rend());
         }
         return result;
     }
@@ -552,6 +646,55 @@ std::vector<std::string> VariableManager::read_dynamic_bash_array(std::string_vi
         return result;
     }
     return {};
+}
+
+// The frame of a global binding. More functions can be active when it returns.
+static constexpr size_t kGlobalFrame = static_cast<size_t>(-1);
+
+std::vector<VariableManager::HidingBinding> VariableManager::take_hiding_bindings(
+    const std::string& name) {
+    std::vector<HidingBinding> bindings;
+    const auto take = [&](auto& map, auto& slot) {
+        if (const auto it = map.find(name); it != map.end()) {
+            slot = std::move(it->second);
+            (void)map.erase(it);
+        }
+    };
+    const size_t scopes = local_variable_stack.size();
+    for (size_t frame = 0; frame <= scopes; ++frame) {
+        HidingBinding binding;
+        binding.frame = frame < scopes ? frame : kGlobalFrame;
+        if (frame < scopes) {
+            take(local_variable_stack[frame], binding.scalar);
+        }
+        take(frame < scopes ? local_array_stack[frame] : global_array_variables, binding.indexed);
+        take(frame < scopes ? local_associative_array_stack[frame]
+                            : global_associative_array_variables,
+             binding.associative);
+        if (binding.scalar || binding.indexed || binding.associative) {
+            bindings.push_back(std::move(binding));
+        }
+    }
+    return bindings;
+}
+
+void VariableManager::restore_hiding_bindings(const std::string& name,
+                                              std::vector<HidingBinding> bindings) {
+    for (auto& binding : bindings) {
+        const size_t frame = binding.frame;
+        if (binding.scalar) {
+            local_variable_stack[frame].insert_or_assign(name, std::move(*binding.scalar));
+        }
+        if (binding.indexed) {
+            (frame != kGlobalFrame ? local_array_stack[frame] : global_array_variables)
+                .insert_or_assign(name, std::move(*binding.indexed));
+        }
+        if (binding.associative) {
+            (frame != kGlobalFrame ? local_associative_array_stack[frame]
+                                   : global_associative_array_variables)
+                .insert_or_assign(name, std::move(*binding.associative));
+        }
+    }
 }
 
 VariableManager::TempScalarSnapshot VariableManager::bind_temporary_scalar(
@@ -636,7 +779,7 @@ void VariableManager::restore_temporary_scalar(const TempScalarSnapshot& snapsho
 }
 
 void VariableManager::set_environment_variable(const std::string& name, const std::string& value) {
-    if (name == "SECONDS" && !config::is_posix_mode() && !seconds_unset_) {
+    if (is_assignable_dynamic_scalar(name)) {
         long long parsed = 0;
         if (!value.empty() && shell != nullptr && shell->get_interpreter() != nullptr) {
             try {
@@ -645,8 +788,15 @@ void VariableManager::set_environment_variable(const std::string& name, const st
                 parsed = 0;
             }
         }
-        seconds_origin_ = std::chrono::steady_clock::now();
-        seconds_offset_ = parsed;
+        if (name == "SECONDS") {
+            seconds_origin_ = std::chrono::steady_clock::now();
+            seconds_offset_ = parsed;
+        } else if (name == "BASH_SUBSHELL") {
+            subshell_level_ = parsed;
+        } else if (name == "RANDOM") {
+            random_state_ = static_cast<std::uint32_t>(parsed);
+            last_random_ = 0;
+        }
         return;
     }
     if (shell) {
@@ -741,7 +891,7 @@ bool VariableManager::append_to_variable(const std::string& target, std::string_
     if (!has_any_nameref() && is_valid_identifier(target) && shell &&
         local_variable_stack.empty() && global_associative_array_variables.empty() &&
         global_array_variables.empty() && global_variable_attributes.empty() &&
-        target != "SECONDS") {
+        !is_assignable_dynamic_scalar(target)) {
         auto& env_vars = cjsh_env::env_vars();
         const auto it = env_vars.find(target);
         if (it != env_vars.end()) {
@@ -759,7 +909,7 @@ bool VariableManager::append_to_variable(const std::string& target, std::string_
         is_local_variable(parsed.name) || get_global_associative_array(parsed.name) != nullptr ||
         get_global_array(parsed.name) != nullptr || !has_global_scalar_binding(parsed.name) ||
         attributes_for_frame(parsed.name, local_variable_stack.size()) != AttrNone ||
-        parsed.name == "SECONDS") {
+        is_assignable_dynamic_scalar(parsed.name)) {
         return assign_variable(target, std::string(suffix), true);
     }
     auto& value = cjsh_env::env_vars()[parsed.name];
@@ -799,143 +949,76 @@ bool VariableManager::assign_global_variable(const std::string& target, const st
     return assign_scalar_value(parsed.name, value, append, false);
 }
 
+void VariableManager::set_unassigned_attribute(const std::string& name, size_t frame, bool enable) {
+    auto& attributes = frame < local_attribute_stack.size() ? local_attribute_stack[frame]
+                                                            : global_variable_attributes;
+    if (enable) {
+        attributes[name] |= AttrUnassigned;
+    } else if (const auto it = attributes.find(name); it != attributes.end()) {
+        it->second = static_cast<std::uint8_t>(it->second & ~AttrUnassigned);
+    }
+}
+
 bool VariableManager::assign_array_literal(const std::string& name,
-                                           const std::vector<std::string>& words, bool append) {
-    return assign_array_literal_impl(name, words, append, false);
-}
-
-bool VariableManager::assign_global_array_literal(const std::string& name,
-                                                  const std::vector<std::string>& words,
-                                                  bool append) {
-    return assign_array_literal_impl(name, words, append, true);
-}
-
-bool VariableManager::assign_array_literal_impl(const std::string& name,
-                                                const std::vector<std::string>& words, bool append,
-                                                bool force_global) {
-    std::string resolved_name = resolve_nameref_reference(name);
+                                           const std::vector<ArrayElement>& elements, bool append,
+                                           bool force_global) {
+    const std::string resolved_name = resolve_nameref_reference(name);
     if (resolved_name != name) {
-        return assign_array_literal_impl(resolved_name, words, append, force_global);
+        return assign_array_literal(resolved_name, elements, append, force_global);
     }
-    if (!writable(name)) {
+    if (!writable(name) || !is_valid_identifier(name)) {
         return false;
     }
-    if (!is_valid_identifier(name)) {
-        return false;
-    }
-    if (force_global ? get_global_associative_array(name) != nullptr : is_associative_array(name)) {
-        return assign_associative_literal_impl(name, words, append, force_global);
-    }
-
     const bool local_scope = !force_global && is_local_variable(name);
     const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
-    return assign_array_words(prepare_indexed_array(name, local_scope, append), name, frame, words,
-                              append);
-}
-
-bool VariableManager::assign_associative_literal(const std::string& name,
-                                                 const std::vector<std::string>& words,
-                                                 bool append) {
-    return assign_associative_literal_impl(name, words, append, false);
-}
-
-bool VariableManager::assign_global_associative_literal(const std::string& name,
-                                                        const std::vector<std::string>& words,
-                                                        bool append) {
-    return assign_associative_literal_impl(name, words, append, true);
-}
-
-bool VariableManager::assign_associative_literal_impl(const std::string& name,
-                                                      const std::vector<std::string>& words,
-                                                      bool append, bool force_global) {
-    std::string resolved_name = resolve_nameref_reference(name);
-    if (resolved_name != name) {
-        return assign_associative_literal_impl(resolved_name, words, append, force_global);
-    }
-    if (!writable(name)) {
-        return false;
-    }
-    if (!is_valid_identifier(name)) {
-        return false;
-    }
-
-    const size_t frame = force_global ? local_variable_stack.size() : find_local_frame(name);
-    AssociativeArray* target_array = nullptr;
-    if (frame < local_variable_stack.size()) {
-        auto& arrays = local_associative_array_stack[frame];
-        auto [array_it, inserted] = arrays.emplace(name, AssociativeArray{});
-        target_array = &array_it->second;
-        auto& scalars = local_variable_stack[frame];
-        auto scalar_it = scalars.find(name);
-        if (append && inserted && scalar_it != scalars.end() && scalar_it->second) {
-            (*target_array)["0"] = *scalar_it->second;
-        }
+    set_unassigned_attribute(name, frame, false);
+    if (auto* array =
+            local_scope ? get_local_associative_array(name) : get_global_associative_array(name)) {
         if (!append) {
-            target_array->clear();
+            array->clear();
         }
-        (void)scalars.erase(name);
-        (void)local_array_stack[frame].erase(name);
-        (void)local_nameref_stack[frame].erase(name);
-    } else {
-        auto [array_it, inserted] =
-            global_associative_array_variables.emplace(name, AssociativeArray{});
-        target_array = &array_it->second;
-        if (append && inserted && has_global_scalar_binding(name)) {
-            (*target_array)["0"] = get_global_scalar_value(name);
-        }
-        if (!append) {
-            target_array->clear();
-        }
-        remove_global_scalar_binding(name);
-        (void)global_array_variables.erase(name);
-        (void)global_nameref_variables.erase(name);
+        assign_associative_elements(name, frame, *array, elements);
+        return true;
     }
-    return target_array != nullptr && assign_associative_words(*target_array, name, frame, words);
-}
-
-bool VariableManager::assign_associative_words(AssociativeArray& target_array,
-                                               const std::string& name, size_t frame,
-                                               const std::vector<std::string>& words) {
-    for (size_t idx = 0; idx < words.size(); ++idx) {
-        const std::string& word = words[idx];
-        bool element_append = false;
-        std::string key;
-        std::string value;
-        bool has_keyed_syntax = false;
-
-        if (!word.empty() && word.front() == '[') {
-            size_t close_bracket = word.find(']');
-            if (close_bracket != std::string::npos && close_bracket > 1) {
-                if (close_bracket + 1 < word.size() && word[close_bracket + 1] == '=') {
-                    key = word.substr(1, close_bracket - 1);
-                    value = word.substr(close_bracket + 2);
-                    has_keyed_syntax = true;
-                } else if (close_bracket + 2 < word.size() && word[close_bracket + 1] == '+' &&
-                           word[close_bracket + 2] == '=') {
-                    element_append = true;
-                    key = word.substr(1, close_bracket - 1);
-                    value = word.substr(close_bracket + 3);
-                    has_keyed_syntax = true;
-                }
-            }
-        }
-
-        if (!has_keyed_syntax) {
-            // Bash 5.1+: unkeyed associative literals pair consecutive (key, value) tokens.
-            key = word;
-            if (idx + 1 < words.size()) {
-                value = words[++idx];
-            } else {
-                value.clear();
-            }
-        }
-        if (key.empty()) {
-            return false;
-        }
-        auto& element = target_array[key];
-        element = transform_assigned_value(name, frame, element, value, element_append);
-    }
+    assign_indexed_elements(name, frame, prepare_indexed_array(name, local_scope, append),
+                            elements);
     return true;
+}
+
+namespace {
+
+std::string array_element_text(const VariableManager::ArrayElement& element) {
+    return element.key ? "[" + *element.key + (element.append ? "]+=" : "]=") + element.value
+                       : element.value;
+}
+
+}  // namespace
+
+void VariableManager::assign_associative_elements(const std::string& name, size_t frame,
+                                                  AssociativeArray& array,
+                                                  const std::vector<ArrayElement>& elements) {
+    // Without a subscript in the first element, the elements are keys and values in turn.
+    const bool pairs = !elements.empty() && !elements.front().key;
+    for (size_t i = 0; i < elements.size(); ++i) {
+        const ArrayElement& element = elements[i];
+        if (!pairs && !element.key) {
+            throw std::runtime_error(name + ": " + element.value +
+                                     ": must use subscript when assigning associative array");
+        }
+        const std::string& key = pairs ? element.value : *element.key;
+        const std::string value = !pairs                    ? element.value
+                                  : i + 1 < elements.size() ? elements[++i].value
+                                                            : std::string();
+        if (key.empty()) {
+            if (!pairs) {
+                throw std::runtime_error(array_element_text(element) + ": bad array subscript");
+            }
+            print_error({ErrorType::INVALID_ARGUMENT, name, "\"\": bad array subscript", {}});
+            continue;
+        }
+        std::string& slot = array[key];
+        slot = transform_assigned_value(name, frame, slot, value, element.append);
+    }
 }
 
 bool VariableManager::set_indexed_array_elements(const std::string& name,
@@ -959,6 +1042,7 @@ bool VariableManager::set_indexed_array_elements(const std::string& name,
         (void)global_nameref_variables.erase(name);
     }
 
+    set_unassigned_attribute(name, frame, false);
     IndexedArray& target = prepare_indexed_array(name, local_scope, false);
     for (size_t i = 0; i < elements.size(); ++i) {
         target[static_cast<long long>(i)] =
@@ -996,6 +1080,7 @@ bool VariableManager::declare_array_attribute(const std::string& name, bool asso
                 scalars.erase(scalar);
             }
             (void)local_nameref_stack[frame].erase(name);
+            set_unassigned_attribute(name, frame, target.empty());
             return true;
         }
         if (local_associative_array_stack[frame].count(name) != 0) {
@@ -1013,6 +1098,7 @@ bool VariableManager::declare_array_attribute(const std::string& name, bool asso
             scalars.erase(scalar);
         }
         (void)local_nameref_stack[frame].erase(name);
+        set_unassigned_attribute(name, frame, target.empty());
         return true;
     }
 
@@ -1026,8 +1112,9 @@ bool VariableManager::declare_array_attribute(const std::string& name, bool asso
         auto& target = global_associative_array_variables[name];
         if (has_global_scalar_binding(name)) {
             target["0"] = get_global_scalar_value(name);
-            remove_global_scalar_binding(name);
+            replace_global_scalar_with_array(name);
         }
+        set_unassigned_attribute(name, local_variable_stack.size(), target.empty());
         (void)global_nameref_variables.erase(name);
         return true;
     }
@@ -1040,8 +1127,9 @@ bool VariableManager::declare_array_attribute(const std::string& name, bool asso
     auto& target = global_array_variables[name];
     if (has_global_scalar_binding(name)) {
         target[0] = get_global_scalar_value(name);
-        remove_global_scalar_binding(name);
+        replace_global_scalar_with_array(name);
     }
+    set_unassigned_attribute(name, local_variable_stack.size(), target.empty());
     (void)global_nameref_variables.erase(name);
     return true;
 }
@@ -1203,7 +1291,7 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
                                                   ? get_local_associative_array(array_name)
                                                   : get_global_associative_array(array_name);
         associative != nullptr) {
-        entries.assign(associative->begin(), associative->end());
+        entries = associative->entries();
     }
     return entries;
 }
@@ -1233,67 +1321,36 @@ std::optional<std::vector<std::string>> VariableManager::get_indexed_array_slice
     return values;
 }
 
-bool VariableManager::assign_array_words(IndexedArray& target_array, const std::string& name,
-                                         size_t frame, const std::vector<std::string>& words,
-                                         bool append) {
-    // the next implicit index. after the maximum index there is none, as in bash.
-    long long cursor = 0;
-    bool cursor_exhausted = false;
+void VariableManager::assign_indexed_elements(const std::string& name, size_t frame,
+                                              IndexedArray& array,
+                                              const std::vector<ArrayElement>& elements) {
+    // The next index without a subscript. There is none after the maximum index, as in Bash.
+    std::optional<long long> next = 0;
     const auto advance_after = [&](long long index) {
-        cursor_exhausted = index == std::numeric_limits<long long>::max();
-        cursor = cursor_exhausted ? index : index + 1;
+        next = index == std::numeric_limits<long long>::max() ? std::nullopt
+                                                              : std::optional<long long>(index + 1);
     };
-    if (append && !target_array.empty()) {
-        advance_after(target_array.rbegin()->first);
+    if (!array.empty()) {
+        advance_after(array.rbegin()->first);
     }
-
-    for (const std::string& word : words) {
-        bool explicit_element = false;
-        bool element_append = false;
-        std::string index_expr;
-        std::string element_value;
-
-        if (word.size() >= 4 && word.front() == '[') {
-            size_t close_bracket = word.find(']');
-            if (close_bracket != std::string::npos && close_bracket > 1) {
-                if (close_bracket + 1 < word.size() && word[close_bracket + 1] == '=') {
-                    explicit_element = true;
-                    index_expr = word.substr(1, close_bracket - 1);
-                    element_value = word.substr(close_bracket + 2);
-                } else if (close_bracket + 2 < word.size() && word[close_bracket + 1] == '+' &&
-                           word[close_bracket + 2] == '=') {
-                    explicit_element = true;
-                    element_append = true;
-                    index_expr = word.substr(1, close_bracket - 1);
-                    element_value = word.substr(close_bracket + 3);
-                }
+    for (const ArrayElement& element : elements) {
+        std::optional<long long> index = next;
+        if (element.key) {
+            if (is_array_join_index(*element.key)) {
+                throw std::runtime_error(array_element_text(element) +
+                                         ": cannot assign to non-numeric index");
             }
+            index = trim_ascii_view(*element.key).empty()
+                        ? std::nullopt
+                        : evaluate_array_index_expression(*element.key, &array);
         }
-
-        if (explicit_element) {
-            if (is_array_join_index(index_expr)) {
-                return false;
-            }
-
-            auto index = evaluate_array_index_expression(index_expr, &target_array);
-            if (!index.has_value()) {
-                return false;
-            }
-
-            auto& element = target_array[*index];
-            element = transform_assigned_value(name, frame, element, element_value, element_append);
-            advance_after(*index);
-            continue;
+        if (!index) {
+            throw std::runtime_error(array_element_text(element) + ": bad array subscript");
         }
-
-        if (cursor_exhausted) {
-            return false;
-        }
-        target_array[cursor] = transform_assigned_value(name, frame, {}, word, false);
-        advance_after(cursor);
+        std::string& slot = array[*index];
+        slot = transform_assigned_value(name, frame, slot, element.value, element.append);
+        advance_after(*index);
     }
-
-    return true;
 }
 
 bool VariableManager::is_local_variable(const std::string& name) const {
@@ -1305,55 +1362,49 @@ bool VariableManager::is_current_local_variable(const std::string& name) const {
            find_local_frame(name) == local_variable_stack.size() - 1;
 }
 
-std::vector<std::pair<std::string, std::optional<std::string>>>
-VariableManager::get_current_local_variables() const {
-    std::vector<std::pair<std::string, std::optional<std::string>>> result;
-    if (local_variable_stack.empty()) {
-        return result;
+std::vector<std::string> VariableManager::get_current_local_names() const {
+    std::set<std::string> names;
+    const auto add = [&](const auto& scopes) {
+        for (const auto& entry : scopes.back()) {
+            (void)names.insert(entry.first);
+        }
+    };
+    if (!local_variable_stack.empty()) {
+        add(local_variable_stack);
+        add(local_array_stack);
+        add(local_associative_array_stack);
+        add(local_nameref_stack);
     }
-    const size_t top = local_variable_stack.size() - 1;
-    std::unordered_set<std::string> seen;
-    for (const auto& [name, val] : local_variable_stack[top]) {
-        seen.insert(name);
-        result.emplace_back(name, val);
+    return {names.begin(), names.end()};
+}
+
+void VariableManager::declare_local(const std::string& name, bool inherit) {
+    if (!inherit || local_variable_stack.empty()) {
+        declare_local_unset(name);
+        return;
     }
-    for (const auto& [name, arr] : local_array_stack[top]) {
-        if (seen.insert(name).second) {
-            std::string formatted = "(";
-            bool first = true;
-            for (const auto& [idx, val] : arr) {
-                if (!first) {
-                    formatted.push_back(' ');
-                }
-                first = false;
-                formatted += "[" + std::to_string(idx) + "]=\"" + val + "\"";
-            }
-            formatted.push_back(')');
-            result.emplace_back(name, std::move(formatted));
+    const std::uint8_t attributes = get_variable_attributes(name);
+    const size_t frame = find_local_frame(name);
+    const bool local = frame < local_variable_stack.size();
+    const auto* associative =
+        local ? get_local_associative_array(name) : get_global_associative_array(name);
+    const auto* indexed = local ? get_local_array(name) : get_global_array(name);
+    const auto value = get_variable_if_set(name);
+    if (associative != nullptr) {
+        AssociativeArray copy = *associative;
+        local_associative_array_stack.back().insert_or_assign(name, std::move(copy));
+    } else if (indexed != nullptr) {
+        IndexedArray copy = *indexed;
+        local_array_stack.back().insert_or_assign(name, std::move(copy));
+    } else {
+        declare_local_unset(name);
+        if (value) {
+            set_local_variable(name, *value);
         }
     }
-    for (const auto& [name, arr] : local_associative_array_stack[top]) {
-        if (seen.insert(name).second) {
-            std::string formatted = "(";
-            bool first = true;
-            for (const auto& [k, val] : arr) {
-                if (!first) {
-                    formatted.push_back(' ');
-                }
-                first = false;
-                formatted.push_back('[');
-                formatted.append(k);
-                formatted.append("]=\"");
-                formatted.append(val);
-                formatted.push_back('"');
-            }
-            formatted.push_back(')');
-            result.emplace_back(name, std::move(formatted));
-        }
+    if (attributes != AttrNone) {
+        local_attribute_stack.back()[name] = attributes;
     }
-    std::sort(result.begin(), result.end(),
-              [](const auto& a, const auto& b) { return a.first < b.first; });
-    return result;
 }
 
 bool VariableManager::unset_local_variable(const std::string& name) {
@@ -1404,33 +1455,41 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
     const bool local_scope = is_local_variable(parsed.name);
 
     if (parsed.has_index) {
-        if (is_array_join_index(parsed.index)) {
-            if (local_scope) {
-                bool removed = unset_local_variable(parsed.name);
-                return removed;
-            }
-
-            bool removed = false;
-            if (global_array_variables.erase(parsed.name) > 0) {
-                removed = true;
-            }
-            if (global_associative_array_variables.erase(parsed.name) > 0) {
-                removed = true;
-            }
-            if (has_global_scalar_binding(parsed.name)) {
-                remove_global_scalar_binding(parsed.name);
-                removed = true;
-            }
-            return removed;
-        }
-
+        const bool declared_unset = is_declared_unset(parsed.name, false);
+        set_unassigned_attribute(
+            parsed.name, local_scope ? find_local_frame(parsed.name) : local_variable_stack.size(),
+            false);
+        // An associative array can have the keys @ and *.
         AssociativeArray* associative = local_scope ? get_local_associative_array(parsed.name)
                                                     : get_global_associative_array(parsed.name);
         if (associative != nullptr) {
-            return associative->erase(normalize_associative_key(parsed.index)) > 0;
+            return associative->erase(normalize_associative_key(parsed.index));
         }
         IndexedArray* array =
             local_scope ? get_local_array(parsed.name) : get_global_array(parsed.name);
+        const bool join = is_array_join_index(parsed.index);
+        if (array != nullptr && join) {
+            array->clear();
+            return true;
+        }
+        if (array == nullptr && config::is_bash_mode() &&
+            (variable_is_set(parsed.name) || declared_unset)) {
+            // Element 0 of a scalar is the scalar.
+            if (!join && evaluate_array_index_expression(parsed.index) == 0) {
+                return unset_variable(parsed.name, invalid_subscript);
+            }
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         "unset",
+                         parsed.name + ": not an array variable",
+                         {}});
+            if (invalid_subscript != nullptr) {
+                *invalid_subscript = true;
+            }
+            return false;
+        }
+        if (join) {
+            return unset_variable(parsed.name, invalid_subscript);
+        }
         bool out_of_bounds = false;
         const auto index = evaluate_array_index_expression(parsed.index, array, &out_of_bounds);
         if (out_of_bounds && !config::is_posix_mode()) {
@@ -1450,10 +1509,11 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         return unset_local_variable(parsed.name);
     }
 
-    if (parsed.name == "SECONDS" && !config::is_posix_mode()) {
-        seconds_unset_ = true;
-    }
     bool removed = false;
+    if (is_assignable_dynamic_scalar(parsed.name) || is_line_number(parsed.name)) {
+        (void)unset_dynamic_scalars_.insert(parsed.name);
+        removed = true;
+    }
     if (global_declared_unset.erase(parsed.name) > 0) {
         removed = true;
     }
@@ -1488,14 +1548,53 @@ void VariableManager::mark_local_as_exported(const std::string& name) {
     exported.push_back(name);
 }
 
+size_t VariableManager::saved_export_count() const {
+    return saved_env_stack.empty() ? 0 : saved_env_stack.back().size();
+}
+
+void VariableManager::correct_saved_export(const std::string& name, size_t first,
+                                           const std::optional<std::string>& previous) {
+    for (size_t i = first; i < saved_export_count(); ++i) {
+        auto& [saved_name, saved_value] = saved_env_stack.back()[i];
+        if (saved_name == name) {
+            saved_value = previous;
+            if (const auto value = get_variable_if_set(name)) {
+                (void)cjsh_env::set_process_env(name.c_str(), value->c_str(), 1);
+            }
+        }
+    }
+}
+
+bool VariableManager::is_exported(const std::string& name) const {
+    const size_t frame = find_local_frame(name);
+    if (frame < exported_locals_stack.size()) {
+        const auto& exported = exported_locals_stack[frame];
+        if (std::find(exported.begin(), exported.end(), name) != exported.end()) {
+            return true;
+        }
+    }
+    // Raw getenv here: variable manager mirrors process env.
+    return cjsh_env::is_marked_exported(name) ||
+           (cjsh_env::process_env_may_have(name) && getenv(name.c_str()) != nullptr);
+}
+
+void VariableManager::clear_export(const std::string& name) {
+    const size_t frame = find_local_frame(name);
+    if (frame < exported_locals_stack.size()) {
+        auto& exported = exported_locals_stack[frame];
+        exported.erase(std::remove(exported.begin(), exported.end(), name), exported.end());
+    }
+    cjsh_env::unmark_exported(name);
+}
+
 bool VariableManager::in_function_scope() const {
     return !local_variable_stack.empty();
 }
 
 VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
     const std::string& name) const {
-    if (name == "LINENO" || (name == "RANDOM" && config::is_bash_mode()) ||
-        is_dynamic_bash_scalar(name) || is_dynamic_bash_array(name) || has_any_nameref()) {
+    if (is_line_number(name) || is_dynamic_bash_scalar(name) || is_dynamic_bash_array(name) ||
+        has_any_nameref()) {
         return {};
     }
     for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {
@@ -1509,8 +1608,7 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
         const auto& associative = local_associative_array_stack[frame];
         if (!associative.empty()) {
             if (const auto binding = associative.find(name); binding != associative.end()) {
-                const auto it = binding->second.find("0");
-                return {it == binding->second.end() ? nullptr : &it->second, true};
+                return {binding->second.find("0"), true};
             }
         }
         const auto& arrays = local_array_stack[frame];
@@ -1538,11 +1636,8 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
     }
     if (!global_associative_array_variables.empty()) {
         if (const auto* array = get_global_associative_array(name)) {
-            const auto it = array->find("0");
-            if (it != array->end()) {
-                return {&it->second, true};
-            }
-            return {};
+            const std::string* value = array->find("0");
+            return {value, value != nullptr};
         }
     }
     if (!cjsh_env::process_env_may_have(name)) {
@@ -1652,15 +1747,14 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         return {};
     }
     // LINENO is the line of the command that runs now, as POSIX requires.
-    if (name == "LINENO") {
+    if (is_line_number(name)) {
         return {include_value ? std::to_string(ActiveLineScope::current_line()) : std::string{},
                 true};
     }
-    if (auto dyn_scalar = read_dynamic_bash_scalar(name)) {
-        return {include_value ? std::move(*dyn_scalar) : std::string{}, true};
+    if (is_dynamic_bash_scalar(name)) {
+        return {include_value ? *read_dynamic_bash_scalar(name) : std::string{}, true};
     }
-    if (!has_any_nameref() && is_valid_identifier(name) &&
-        !(name == "RANDOM" && config::is_bash_mode()) && !is_dynamic_bash_array(name)) {
+    if (!has_any_nameref() && is_valid_identifier(name) && !is_dynamic_bash_array(name)) {
         for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {
             const size_t frame = depth - 1;
             const auto& scalars = local_variable_stack[frame];
@@ -1673,8 +1767,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             const auto& associative = local_associative_array_stack[frame];
             if (!associative.empty()) {
                 if (const auto binding = associative.find(name); binding != associative.end()) {
-                    const auto it = binding->second.find("0");
-                    const std::string* val = it == binding->second.end() ? nullptr : &it->second;
+                    const std::string* val = binding->second.find("0");
                     return {include_value && val != nullptr ? *val : std::string{}, val != nullptr};
                 }
             }
@@ -1704,10 +1797,10 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         }
         if (!global_associative_array_variables.empty()) {
             if (const auto* array = get_global_associative_array(name)) {
-                const auto it = array->find("0");
-                const bool found = it != array->end();
+                const std::string* value = array->find("0");
+                const bool found = value != nullptr;
                 if (include_value || found) {
-                    return {include_value && found ? it->second : std::string{}, found};
+                    return {include_value && found ? *value : std::string{}, found};
                 }
             }
         }
@@ -1764,8 +1857,12 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         if (join) {
             return {include_value ? join_associative_values(array) : std::string{}, !array.empty()};
         }
-        const auto it = array.find(indexed ? normalize_associative_key(parsed_index) : "0");
-        return value_result(it == array.end() ? nullptr : &it->second);
+        const std::string* value =
+            array.find(indexed ? normalize_associative_key(parsed_index) : "0");
+        if (value == nullptr && include_value && indexed && parsed_index == "''") {
+            print_error({ErrorType::RUNTIME_ERROR, key, "bad array subscript", {}});
+        }
+        return value_result(value);
     };
     auto scalar_element = [&](VariableLookup result) -> VariableLookup {
         if (!result.is_set || join) {
@@ -1810,7 +1907,13 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     }
 
     if (parameter_utils::is_named_special_parameter_name(key)) {
-        return {include_value ? get_special_variable(key) : std::string{}, true};
+        if (key != "!") {
+            return {include_value ? get_special_variable(key) : std::string{}, true};
+        }
+        // $! has no value before the first background job.
+        std::string pid = get_special_variable(key);
+        const bool is_set = !pid.empty();
+        return {std::move(pid), is_set};
     }
 
     if (!key.empty() && std::all_of(key.begin(), key.end(),
@@ -2059,7 +2162,10 @@ bool VariableManager::parse_array_reference(const std::string& target,
 std::optional<long long> VariableManager::evaluate_array_index_expression(
     std::string_view expr, const IndexedArray* array, bool* out_of_bounds) const {
     const std::string_view trimmed = trim_ascii_view(expr);
-    if (trimmed.empty() || is_array_join_index(trimmed)) {
+    if (trimmed.empty()) {
+        return 0;
+    }
+    if (is_array_join_index(trimmed)) {
         return std::nullopt;
     }
 
@@ -2104,68 +2210,25 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
         }
     }
 
-    auto read_var = [](void* context, std::string_view name_view) -> long long {
-        const auto* self = static_cast<const VariableManager*>(context);
-        const std::string name(name_view);
-        std::string fallback_storage;
-        std::string_view val_view;
-        if (is_valid_identifier(name_view)) {
-            const auto lookup = self->find_plain_scalar_ptr(name);
-            if (lookup.resolved) {
-                if (lookup.value == nullptr || lookup.value->empty()) {
-                    return 0;
-                }
-                val_view = *lookup.value;
-            } else {
-                fallback_storage = self->get_variable_value(name);
-                val_view = fallback_storage;
-            }
-        } else {
-            fallback_storage = self->get_variable_value(name);
-            val_view = fallback_storage;
+    long long result = 0;
+    if (auto* interpreter = shell ? shell->get_interpreter() : nullptr; interpreter != nullptr) {
+        // The executor expands the subscripts of a command. A subscript that a value holds,
+        // as in printf -v 'a[$((i))]', still needs its expansions.
+        result =
+            interpreter->evaluate_subscript(trimmed.find_first_of("$`") == std::string_view::npos
+                                                ? std::string(trimmed)
+                                                : interpreter->expand_subscript(trimmed, true));
+    }
+    if (result < 0 && array != nullptr && !array->empty()) {
+        result = array->rbegin()->first + (result + 1);
+    }
+    if (result < 0) {
+        if (out_of_bounds != nullptr) {
+            *out_of_bounds = true;
         }
-        val_view = trim_ascii_view(val_view);
-        if (val_view.empty()) {
-            return 0;
-        }
-        long long value = 0;
-        const char* begin = val_view.data();
-        const char* end = begin + val_view.size();
-        const auto parsed = std::from_chars(begin, end, value);
-        if (parsed.ec == std::errc{} && parsed.ptr == end) {
-            return value;
-        }
-        try {
-            return std::stoll(std::string(val_view));
-        } catch (const std::exception&) {
-            return 0;
-        }
-    };
-    auto write_var = [](void* context, std::string_view name_view, long long value) {
-        auto* self = static_cast<VariableManager*>(context);
-        const std::string name(name_view);
-        if (!self->writable(name, "arithmetic")) {
-            throw std::runtime_error("parameter expansion error: " + name + ": readonly variable");
-        }
-        (void)self->assign_numeric_variable(name, value);
-    };
-
-    ArithmeticEvaluator evaluator(const_cast<VariableManager*>(this), read_var, write_var);
-    try {
-        long long result = evaluator.evaluate(trimmed);
-        if (result < 0 && array != nullptr && !array->empty()) {
-            result = array->rbegin()->first + (result + 1);
-        }
-        if (result < 0) {
-            if (out_of_bounds != nullptr) {
-                *out_of_bounds = true;
-            }
-            return std::nullopt;
-        }
-        return result;
-    } catch (const std::exception&) {
         return std::nullopt;
     }
+    return result;
 }
 
 std::string VariableManager::join_array_values(const IndexedArray& array) const {
@@ -2205,7 +2268,7 @@ std::string VariableManager::join_array_keys(const IndexedArray& array) const {
 std::string VariableManager::join_associative_values(const AssociativeArray& array) const {
     std::string joined;
     bool first = true;
-    for (const auto& [_, value] : array) {
+    for (const auto& [_, value] : array.entries()) {
         if (!first) {
             joined.push_back(' ');
         }
@@ -2217,7 +2280,7 @@ std::string VariableManager::join_associative_values(const AssociativeArray& arr
 
 std::string VariableManager::join_associative_keys(const AssociativeArray& array) const {
     std::string joined;
-    for (const auto& [key, _] : array) {
+    for (const auto& [key, _] : array.entries()) {
         if (!joined.empty()) {
             joined.push_back(' ');
         }
@@ -2314,9 +2377,8 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
     if (!writable(name)) {
         return false;
     }
-    if (frame >= local_variable_stack.size() && name == "SECONDS" && !config::is_posix_mode() &&
-        !seconds_unset_) {
-        const std::string current = read_dynamic_bash_scalar("SECONDS").value_or("0");
+    if (frame >= local_variable_stack.size() && is_assignable_dynamic_scalar(name)) {
+        const std::string current = append ? *read_dynamic_bash_scalar(name) : std::string{};
         const std::string final_val = transform_assigned_value(name, frame, current, value, append);
         set_environment_variable(name, final_val);
         return true;
@@ -2433,7 +2495,7 @@ VariableManager::IndexedArray& VariableManager::prepare_indexed_array(const std:
         if (keep_existing_values) {
             target.emplace(0, get_global_scalar_value(name));
         }
-        remove_global_scalar_binding(name);
+        replace_global_scalar_with_array(name);
     }
     return target;
 }
@@ -2445,17 +2507,30 @@ bool VariableManager::assign_array_element_value(const std::string& name,
     if (!writable(name)) {
         return false;
     }
-    if (is_array_join_index(index_expr) || (local_scope && local_array_stack.empty())) {
+    if (local_scope && local_array_stack.empty()) {
         return false;
     }
 
+    const auto bad_subscript = [&] {
+        return std::runtime_error(name + "[" + index_expr + "]: bad array subscript");
+    };
+    if (name == "DIRSTACK" && is_dynamic_bash_array(name)) {
+        // An assignment changes an existing entry. Only cd changes entry 0.
+        const auto entries = read_dynamic_bash_array(name);
+        const auto index = evaluate_array_index_expression(index_expr);
+        if (index && *index > 0 && *index < static_cast<long long>(entries.size())) {
+            auto& stack = shell->get_directory_stack();
+            stack[stack.size() - static_cast<size_t>(*index)] = value;
+        }
+        return true;
+    }
     const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
     AssociativeArray* associative =
         local_scope ? get_local_associative_array(name) : get_global_associative_array(name);
     if (associative != nullptr) {
         std::string key = normalize_associative_key(index_expr);
         if (key.empty()) {
-            return false;
+            throw bad_subscript();
         }
         auto& elem = (*associative)[key];
         elem = transform_assigned_value(name, frame, elem, value, append);
@@ -2465,7 +2540,7 @@ bool VariableManager::assign_array_element_value(const std::string& name,
     IndexedArray* array = local_scope ? get_local_array(name) : get_global_array(name);
     auto index = evaluate_array_index_expression(index_expr, array);
     if (!index.has_value()) {
-        return false;
+        throw bad_subscript();
     }
 
     IndexedArray& target =
@@ -2486,13 +2561,6 @@ VariableManager::VariableLookup VariableManager::lookup_global_scalar(const std:
     }
     // Raw getenv here: variable manager mirrors process env.
     const char* value = cjsh_env::process_env_may_have(name) ? getenv(name.c_str()) : nullptr;
-    if (!value && name == "RANDOM" && config::is_bash_mode()) {
-        if (!include_value) {
-            return {{}, true};
-        }
-        static thread_local std::random_device random;
-        return {std::to_string(random() & 32767U), true};
-    }
     return {include_value && value != nullptr ? value : "", value != nullptr};
 }
 
@@ -2516,40 +2584,40 @@ void VariableManager::remove_global_scalar_binding(const std::string& name) {
     cjsh_env::mirror_unset_from_process_env(name);
 }
 
+void VariableManager::replace_global_scalar_with_array(const std::string& name) {
+    // The check of the name set comes first. PIPESTATUS takes this path after each command.
+    const bool exported = cjsh_env::is_marked_exported(name) ||
+                          (cjsh_env::process_env_may_have(name) && getenv(name.c_str()) != nullptr);
+    remove_global_scalar_binding(name);
+    if (exported) {
+        cjsh_env::mark_exported(name);
+    }
+}
+
 std::string VariableManager::normalize_associative_key(std::string_view key) const {
-    std::string_view normalized = trim_ascii_view(key);
-    if (normalized.empty()) {
-        return {};
-    }
-    const char first = normalized.front();
-    if (first != '\'' && first != '"' && first != '$') {
-        return std::string(normalized);
-    }
-    if (normalized.size() >= 2 && first == '\'' && normalized.back() == '\'') {
+    // The executor quotes a key after it expands the key.
+    if (key.size() >= 2 && key.front() == '\'' && key.back() == '\'') {
         std::string literal;
-        literal.reserve(normalized.size() - 2);
-        for (size_t i = 1; i + 1 < normalized.size(); ++i) {
-            if (normalized.compare(i, 4, "'\\''") == 0) {
+        literal.reserve(key.size() - 2);
+        size_t i = 1;
+        for (; i + 1 < key.size(); ++i) {
+            if (key[i] != '\'') {
+                literal += key[i];
+            } else if (key.compare(i, 4, "'\\''") == 0) {
                 literal += '\'';
                 i += 3;
             } else {
-                literal += normalized[i];
+                break;
             }
         }
-        return literal;
+        if (i + 1 == key.size()) {
+            return literal;
+        }
     }
-    if (normalized.size() >= 2 && first == '"' && normalized.back() == '"') {
-        normalized = normalized.substr(1, normalized.size() - 2);
-    }
-    if (normalized.size() >= 3 && normalized.front() == '$' && normalized[1] == '{' &&
-        normalized.back() == '}') {
-        return get_variable_value(std::string(normalized.substr(2, normalized.size() - 3)));
-    }
-    if (normalized.size() >= 2 && normalized.front() == '$' &&
-        is_valid_identifier(normalized.substr(1))) {
-        return get_variable_value(std::string(normalized.substr(1)));
-    }
-    return std::string(normalized);
+    auto* interpreter = shell ? shell->get_interpreter() : nullptr;
+    return interpreter == nullptr || key.find_first_of("$`\\\"'~") == std::string_view::npos
+               ? std::string(key)
+               : interpreter->expand_subscript(key, false);
 }
 
 std::string VariableManager::resolve_nameref_reference(const std::string& reference,
@@ -2590,6 +2658,17 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
         const size_t open = target.find('[');
         if (open != std::string::npos && target.find_first_of("$`", open) != std::string::npos &&
             shell && shell->get_interpreter() != nullptr) {
+            // A subscript can read its own nameref.
+            if (!expanding_namerefs_.insert(parsed.name).second) {
+                break;
+            }
+            struct ExpansionScope {
+                std::unordered_set<std::string>& names;
+                const std::string& name;
+                ~ExpansionScope() {
+                    names.erase(name);
+                }
+            } scope{expanding_namerefs_, parsed.name};
             const std::string name = target.substr(0, open);
             const auto& arrays = is_local_variable(name) ? get_local_associative_array(name)
                                                          : get_global_associative_array(name);
@@ -2610,7 +2689,10 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
                 target += suffix;
             }
         }
-        if (parsed.has_index && target.find('[') == std::string::npos) {
+        if (parsed.has_index && target.find('[') != std::string::npos) {
+            return '[' + target;  // As in Bash, an index after array[0] is not valid.
+        }
+        if (parsed.has_index) {
             target += '[' + parsed.index + ']';
         }
         current = std::move(target);

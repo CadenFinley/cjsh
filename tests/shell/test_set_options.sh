@@ -86,8 +86,10 @@ else
 fi
 
 echo "Test set -v (verbose) option"
-output=$("$CJSH_PATH" -c "set -v; echo test" 2>&1)
-if echo "$output" | grep -q "echo test"; then
+output=$("$CJSH_PATH" -c "set -v
+echo test" 2>&1)
+if [ "$output" = "echo test
+test" ]; then
     pass_test "set -v (verbose) - prints input lines"
 else
     fail_test "set -v (verbose) - should print input lines, got: '$output'"
@@ -350,6 +352,42 @@ if output=$("$CJSH_PATH" --no-config -c 'set -o --pipefail; false | true; echo $
 else
     fail_test "set -o --pipefail returned '$output'"
 fi
+
+# The reference shells show the s flag when the commands come from standard input.
+for dialect in "" --posix "--dialect bash"; do
+    # shellcheck disable=SC2086
+    output=$(echo 'case $- in *s*) echo stdin ;; *) echo none ;; esac' |
+        "$CJSH_PATH" --no-config $dialect 2>&1)
+    # shellcheck disable=SC2086
+    output="$output $(echo 'case $- in *s*) echo option ;; *) echo none ;; esac' |
+        "$CJSH_PATH" --no-config $dialect -s operand 2>&1)"
+    # shellcheck disable=SC2086
+    output="$output $("$CJSH_PATH" --no-config $dialect -c \
+        'case $- in *s*) echo flag ;; *) echo none ;; esac' 2>&1)"
+    if [ "$output" = "stdin option none" ]; then
+        pass_test "\$- has the s flag for commands from standard input (${dialect:-native})"
+    else
+        fail_test "\$- has the s flag for commands from standard input (${dialect:-native}), got: '$output'"
+    fi
+done
+
+# POSIX has no exception for an interactive shell. dash and Bash end that shell too.
+# The cjsh dialect keeps an interactive shell.
+for dialect in --posix "--dialect bash" ""; do
+    # shellcheck disable=SC2086
+    output=$(printf 'trap "echo trap" EXIT\nset -e\n(exit 3)\necho after\n' |
+        "$CJSH_PATH" --no-config $dialect -i 2>/dev/null)
+    status=$?
+    case $dialect in
+        "") expected="after trap 0" ;;
+        *) expected="trap 3" ;;
+    esac
+    if [ "$(echo $output) $status" = "$expected" ]; then
+        pass_test "errexit in an interactive shell (${dialect:-native})"
+    else
+        fail_test "errexit in an interactive shell (${dialect:-native}), got: '$output' status $status"
+    fi
+done
 
 echo ""
 echo "================================"

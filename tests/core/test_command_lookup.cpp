@@ -274,8 +274,9 @@ bool test_builtin_resolution(const fs::path& root) {
                     all_which.output.find((root / "echo").string()) != std::string::npos,
                 "which -a still searches PATH for custom builtins") &&
          ok;
-    ok = expect(run_builtin(type_command, {"type"}).status == 1,
-                "type without operands reports a missing name error") &&
+    const auto bare_type = run_builtin(type_command, {"type"});
+    ok = expect(bare_type.status == 0 && bare_type.output.empty(),
+                "type without a name prints nothing and gives status 0") &&
          ok;
     const fs::path saved_cwd = fs::current_path();
     fs::current_path(root);
@@ -294,21 +295,15 @@ bool test_builtin_resolution(const fs::path& root) {
 
     const bool saved_extglob = config::extglob_enabled;
     config::extglob_enabled = true;
-    ok = expect(double_bracket_predicate({"hello", "==", "h*"}) == 0 &&
-                    double_bracket_predicate({"hello", "!=", "h*"}) == 1 &&
-                    double_bracket_predicate({"hello", "!=", "world"}) == 0 &&
-                    double_bracket_predicate({"aaa", "==", "+(a)"}) == 0 &&
-                    double_bracket_predicate({"a", "==", "@(a|b)"}) == 0 &&
-                    double_bracket_predicate({"b", "==", "!(a)"}) == 0 &&
-                    double_bracket_predicate({"!", ""}) == 0 &&
-                    double_bracket_predicate({"!", "nonempty"}) == 1 &&
-                    double_bracket_predicate({"!", "-z", "x"}) == 0 &&
-                    double_bracket_predicate({"!", "a", "==", "b"}) == 0 &&
-                    double_bracket_predicate({"3", "-lt", "5"}) == 0 &&
-                    double_bracket_predicate({"5", "-lt", "3"}) == 1 &&
-                    double_bracket_predicate({"=="}) == 2 &&
-                    double_bracket_predicate({"a", "=="}) == 2,
-                "double_bracket_predicate handles globs, extglob, negation, and numeric ops") &&
+    ok = expect(evaluate_unary_condition("-z", "") && !evaluate_unary_condition("-z", "x") &&
+                    !evaluate_unary_condition("-o", "nosuch") &&
+                    !evaluate_unary_condition("-R", "nosuch"),
+                "evaluate_unary_condition handles text, options, and references") &&
+         ok;
+    ok = expect(match_regular_expression("abc", "^a(b)c$") == 0 &&
+                    match_regular_expression("abc", "^b") == 1 &&
+                    match_regular_expression("abc", "(") == 2,
+                "match_regular_expression separates a miss from an invalid expression") &&
          ok;
     config::extglob_enabled = saved_extglob;
 

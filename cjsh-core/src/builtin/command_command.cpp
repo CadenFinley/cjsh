@@ -41,7 +41,9 @@
 #include "cjsh_filesystem.h"
 #include "command_lookup.h"
 #include "error_out.h"
+#include "interpreter.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 int command_command(const std::vector<std::string>& args, Shell* shell) {
@@ -84,6 +86,7 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
 
     if (describe_command || verbose_description) {
         int status = 0;
+        bool any_found = false;
         for (size_t i = start_index; i < args.size(); ++i) {
             const std::string& command_name = args[i];
             const auto resolution = command_lookup::resolve_command(command_name, shell);
@@ -93,7 +96,10 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
             } else if (resolution.has_function) {
                 kind = "function";
             } else if (resolution.is_builtin) {
-                kind = "shell builtin";
+                // POSIX requires that the text identifies a special built-in utility.
+                kind = config::is_posix_mode() && is_posix_special_builtin(command_name)
+                           ? "special shell builtin"
+                           : "shell builtin";
             } else if (resolution.is_keyword) {
                 kind = "shell keyword";
             }
@@ -104,6 +110,12 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
                                   << "'\n";
                     } else {
                         std::cout << command_name << " is a " << kind << '\n';
+                        if (resolution.has_function && !config::is_posix_mode()) {
+                            std::cout << shell->get_interpreter()
+                                             ->get_function_definition_text(command_name)
+                                             .value_or("")
+                                      << '\n';
+                        }
                     }
                 } else if (resolution.has_alias) {
                     std::cout << "alias " << command_name << "="
@@ -111,12 +123,18 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
                 } else {
                     std::cout << command_name << '\n';
                 }
+                any_found = true;
                 continue;
             }
 
-            const std::string full_path =
+            std::string full_path =
                 use_default_path ? cjsh_filesystem::find_executable_in_default_path(command_name)
                                  : cjsh_filesystem::find_executable_in_path(command_name);
+            // POSIX requires an absolute pathname. Bash prints a name with a slash as given.
+            if (config::is_bash_mode() && !full_path.empty() &&
+                command_name.find('/') != std::string::npos) {
+                full_path = command_name;
+            }
             if (full_path.empty()) {
                 status = 1;
                 if (verbose_description) {
@@ -128,11 +146,14 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
                 }
             } else if (verbose_description) {
                 std::cout << command_name << " is " << full_path << '\n';
+                any_found = true;
             } else {
                 std::cout << full_path << '\n';
+                any_found = true;
             }
         }
-        return status;
+        // Bash reports success when it found one of the names.
+        return config::is_bash_mode() && any_found ? 0 : status;
     }
 
     if (shell == nullptr) {
@@ -146,5 +167,7 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     cjsh_env::PreparedCommand prepared;
     prepared.args = std::move(exec_args);
     prepared.default_path = use_default_path;
+    // The trace has the line of `command` itself, as in dash and Bash.
+    prepared.traced = true;
     return shell->execute_prepared_command(std::move(prepared));
 }

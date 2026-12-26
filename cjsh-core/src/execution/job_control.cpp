@@ -346,6 +346,18 @@ std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::str
     return ResolvedJob{job->job_id, job};
 }
 
+bool child_trap_stops_wait(int* trapped_signal) {
+    if (trapped_signal == nullptr || !SignalHandler::child_trap_pending()) {
+        return false;
+    }
+    if (config::is_posix_mode()) {
+        *trapped_signal = SIGCHLD;
+        return true;
+    }
+    SignalHandler::run_pending_child_trap();
+    return cjsh_env::exit_requested();
+}
+
 pid_t wait_for_child_event(pid_t target, int* status, int options) {
     static const auto signals = [] {
         std::vector<int> numbers;
@@ -366,6 +378,9 @@ pid_t wait_for_child_event(pid_t target, int* status, int options) {
             if (ready != 0) {
                 waited = ready;
                 wait_error = errno;
+                if (ready > 0) {
+                    SignalHandler::note_child_ended();
+                }
             } else {
                 // Some forked shells use the default SIGCHLD action and need the timeout.
                 const timespec interval{0, 10'000'000};
@@ -407,6 +422,8 @@ std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobMa
     }
 
     const auto dispatch_signals = [&](bool reap_children) {
+        // wait returns first. The trap action then sees the status of wait.
+        const TrapHold hold;
         const SignalProcessingResult pending =
             shell ? shell->process_pending_signals(reap_children) : SignalProcessingResult{};
         if (trapped_signal != nullptr && !pending.trapped_signals.empty()) {
@@ -437,6 +454,9 @@ std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobMa
                 if (auto ready = current_result()) {
                     return ready;
                 }
+                if (child_trap_stops_wait(trapped_signal)) {
+                    return std::nullopt;
+                }
                 continue;
             }
             if (errno == ECHILD) {
@@ -461,6 +481,9 @@ std::optional<int> wait_for_job(const std::shared_ptr<JobControlJob>& job, JobMa
         }
         if (auto ready = current_result()) {
             return ready;
+        }
+        if (child_trap_stops_wait(trapped_signal)) {
+            return std::nullopt;
         }
     }
 }
@@ -572,6 +595,24 @@ void JobControlJob::record_wait_status(pid_t pid, int wait_status) {
 
 // the executor keeps its own record of each job. drop that record too, or the
 // executor table grows by one entry for each finished background job.
+std::string JobManager::job_state_text(const JobControlJob& job) {
+    switch (job.state.load(std::memory_order_relaxed)) {
+        case JobState::RUNNING:
+            return "Running";
+        case JobState::STOPPED:
+            return "Stopped";
+        case JobState::TERMINATED:
+            return wait_status_utils::signal_text(job.termination_signal);
+        case JobState::DONE:
+            break;
+    }
+    if (job.exit_status == 0) {
+        return "Done";
+    }
+    const std::string code = std::to_string(job.exit_status);
+    return config::is_posix_mode() ? "Done(" + code + ")" : "Exit " + code;
+}
+
 void JobManager::remove_finished_job(int job_id) {
     auto it = jobs.find(job_id);
     if (it != jobs.end() && shell && shell->executor) {
@@ -593,7 +634,11 @@ int JobManager::add_job(pid_t pgid, const std::vector<pid_t>& pids, const std::s
 }
 
 int JobManager::add_job(const std::shared_ptr<JobControlJob>& job, const std::string& command) {
-    const int job_id = next_job_id++;
+    // The number after the largest one in use, as in Bash.
+    int job_id = 1;
+    for (const auto& entry : jobs) {
+        job_id = std::max(job_id, entry.first + 1);
+    }
     job->job_id = job_id;
     job->command = command;
     jobs[job_id] = job;
@@ -832,14 +877,9 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
         message << ' ';
     }
 
-    if (state == JobState::TERMINATED) {
-        message << signal_status_message(job->termination_signal);
-    } else if (job->exit_status == 0) {
-        message << "Done";
-    } else {
-        message << "Exit " << job->exit_status;
-    }
-    message << '\t' << job->display_command() << '\n';
+    message << (state == JobState::TERMINATED ? signal_status_message(job->termination_signal)
+                                              : job_state_text(*job))
+            << '\t' << job->display_command() << '\n';
     print_job_notification(message.str());
     job->notified = true;
 }

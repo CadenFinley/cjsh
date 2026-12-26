@@ -31,11 +31,13 @@
 
 #include "builtin_help.h"
 #include "builtin_option_parser.h"
+#include "declare_command.h"
 
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -139,6 +141,9 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
         return 2;
     }
 
+    if (start_index >= args.size() && config::is_bash_mode()) {
+        return declare_command({"declare", "-x"}, shell);
+    }
     if (start_index >= args.size()) {
         for (const auto& name : cjsh_env::exported_variable_names()) {
             if (!cjsh_env::is_valid_env_name(name)) {
@@ -169,22 +174,6 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             name.pop_back();
         }
 
-        // Keep exported arrays in the shell. The process environment holds scalars only.
-        if (!config::is_posix_mode() && operand.has_assignment && operand.value.empty() &&
-            i + 1 < args.size() && args[i + 1] == "(") {
-            const size_t end = find_closing_parenthesis_token(args, i + 1);
-            if (end == std::string::npos) {
-                return 1;
-            }
-            auto& variables = shell->get_interpreter()->get_variable_manager();
-            if (!is_valid_identifier(name) || !variables.writable(name, "export") ||
-                !variables.assign_array_literal(name, {args.begin() + i + 2, args.begin() + end},
-                                                append)) {
-                all_successful = false;
-            }
-            i = end;
-            continue;
-        }
         bool is_readonly = false;
         // export RO without a value exports a readonly variable, as POSIX allows.
         const bool export_readonly =
@@ -221,10 +210,30 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             cjsh_env::unmark_exported(name);
             continue;
         }
+        if (cjsh_env::TemporaryEnvAssignmentScope::keep(
+                name,
+                operand.has_assignment ? std::optional<std::string>(operand.value) : std::nullopt,
+                false)) {
+            continue;
+        }
         if (interpreter == nullptr || !interpreter->is_local_variable(name)) {
             cjsh_env::mark_exported(name);
         }
+        if (interpreter != nullptr) {
+            auto& variables = interpreter->get_variable_manager();
+            // The process environment holds scalars only.
+            if (variables.is_indexed_array(name) || variables.is_associative_array(name)) {
+                interpreter->mark_local_as_exported(name);
+                if (operand.has_assignment) {
+                    (void)variables.assign_variable(name, operand.value, append);
+                }
+                continue;
+            }
+        }
         if (!operand.has_assignment && !cjsh_env::shell_variable_is_set(name)) {
+            if (!config::is_posix_mode() && interpreter != nullptr) {
+                interpreter->get_variable_manager().declare_global_unset(name);
+            }
             continue;
         }
         if (operand.has_assignment) {
@@ -244,6 +253,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             }
 
             (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
+            cjsh_env::variable_changed(name);
         } else {
             std::string var_value;
             bool is_local = false;
@@ -283,30 +293,43 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
     bool nameref_only = false;
     bool functions_only = false;
     bool variables_only = false;
+    bool both_kinds = false;
     size_t operand_start = 1;
-    if (args.size() > 1 && args[1] == "-n") {
-        nameref_only = true;
-        operand_start = 2;
-    } else if (args.size() > 1 && args[1] == "-v") {
-        variables_only = true;
-        operand_start = 2;
-    } else if (args.size() > 1 && args[1] == "--") {
-        operand_start = 2;
-    } else if (args.size() > 1 && args[1] == "-f") {
-        functions_only = true;
-        operand_start = 2;
+    const bool options_ok =
+        builtin_parse_short_options(args, operand_start, "unset", [&](char option) {
+            switch (option) {
+                case 'n':
+                    nameref_only = true;
+                    return true;
+                case 'f':
+                case 'v':
+                    // With -f and -v, dash, ksh, and yash use the last option.
+                    both_kinds = both_kinds || (option == 'f' ? variables_only : functions_only);
+                    functions_only = option == 'f';
+                    variables_only = option == 'v';
+                    return true;
+                default:
+                    return false;
+            }
+        });
+    if (!options_ok) {
+        return 2;
     }
-    if (operand_start < args.size() && args[operand_start] == "--") {
-        ++operand_start;
+    if (both_kinds && !config::is_posix_mode()) {
+        // Bash does not accept the two options together.
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     "unset",
+                     "cannot simultaneously unset a function and a variable",
+                     {}});
+        return 1;
     }
 
     for (size_t i = operand_start; i < args.size(); ++i) {
         const std::string& name = args[i];
         if (functions_only) {
-            if (!cjsh_env::is_valid_env_name(name)) {
-                print_error({ErrorType::INVALID_ARGUMENT, "unset", "invalid name: " + name, {}});
-                success = false;
-            } else if (interpreter && !interpreter->unset_function(name)) {
+            // A function name can have characters that a variable name cannot have. A name
+            // that no function has is not an error, as POSIX requires.
+            if (interpreter && !interpreter->unset_function(name)) {
                 success = false;
             }
             continue;
@@ -315,6 +338,9 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
         bool has_index = false;
 
         if (!parse_unset_target(name, base_name, has_index)) {
+            if (config::is_bash_mode() && !variables_only) {
+                continue;  // The operand can name a function, so Bash reports nothing.
+            }
             print_error({ErrorType::INVALID_ARGUMENT, "unset", "invalid name: " + name, {}});
             success = false;
             continue;
@@ -331,6 +357,11 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
                 (void)interpreter->get_variable_manager().unset_nameref(base_name);
                 continue;
             }
+            if (!has_index && !config::is_posix_mode() &&
+                !interpreter->get_variable_manager().is_local_variable(base_name) &&
+                cjsh_env::TemporaryEnvAssignmentScope::remove(base_name)) {
+                continue;
+            }
             bool invalid_subscript = false;
             removed = interpreter->get_variable_manager().unset_variable(name, &invalid_subscript);
             if (invalid_subscript) {
@@ -338,6 +369,7 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
                 continue;
             }
             if (removed || has_index) {
+                cjsh_env::variable_changed(base_name);
                 continue;
             }
         }
@@ -357,6 +389,8 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
             success = false;
             continue;
         }
+
+        cjsh_env::variable_changed(base_name);
 
         if (!removed && !had_env && !variables_only && config::is_bash_mode() &&
             interpreter != nullptr && interpreter->has_function(base_name) &&

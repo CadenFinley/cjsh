@@ -26,7 +26,6 @@
   SOFTWARE.
 */
 
-#include <fnmatch.h>
 #include <algorithm>
 #include <clocale>
 #include <cstddef>
@@ -58,8 +57,6 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, test_support::Counts& co
         ++counts.skipped;
         return true;
     }
-    const bool libc_retries_bytes = fnmatch("??", u8"\u00e9", 0) == 0;
-
     const std::vector<std::string> patterns = {"",      "*",    "?",    "??",  "?*",   "*?",
                                                "a*",    "*z",   "a?b",  "*/*", "\\?",  "\\*",
                                                "a\\*b", "*\\?", "*\\[", "[",   "\\\\", "a?*?"};
@@ -69,26 +66,10 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, test_support::Counts& co
     for (bool extglob : {false, true}) {
         config::extglob_enabled = extglob;
         for (const auto& pattern : patterns) {
-            // CJSH quotes an unmatched bracket as a literal before calling libc.
-            const std::string libc_pattern = pattern == "[" ? "\\[" : pattern;
             for (const auto& text : texts) {
                 const auto offsets = string_utils::character_offsets(text);
-                const bool needs_libc_fallback =
-                    libc_retries_bytes && std::any_of(text.begin(), text.end(),
-                                                      [](unsigned char ch) { return ch >= 128; });
                 for (bool longest : {false, true}) {
                     const auto endpoints = matcher.match_end_positions(text, pattern, longest);
-                    if (needs_libc_fallback) {
-                        if (!counts.check(!endpoints && matcher.matches_pattern(text, pattern) ==
-                                                            (fnmatch(libc_pattern.c_str(),
-                                                                     text.c_str(), 0) == 0))) {
-                            (void)std::fprintf(stderr,
-                                               "libc byte fallback mismatch: text=%s pattern=%s\n",
-                                               text.c_str(), pattern.c_str());
-                            return false;
-                        }
-                        continue;
-                    }
                     if (!counts.check(endpoints && endpoints->size() == text.size() + 1)) {
                         (void)std::fprintf(stderr, "missing multibyte endpoints: %s\n",
                                            pattern.c_str());
@@ -98,9 +79,8 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, test_support::Counts& co
                         size_t expected = std::string::npos;
                         if (std::binary_search(offsets.begin(), offsets.end(), begin)) {
                             for (size_t end : offsets) {
-                                if (end >= begin &&
-                                    fnmatch(libc_pattern.c_str(),
-                                            text.substr(begin, end - begin).c_str(), 0) == 0) {
+                                if (end >= begin && matcher.matches_pattern(
+                                                        text.substr(begin, end - begin), pattern)) {
                                     expected = end;
                                     if (!longest) {
                                         break;
@@ -127,14 +107,48 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, test_support::Counts& co
         !counts.check(!digit || (digit->size() == 8 && (*digit)[6] == 7))) {
         return false;
     }
-    for (const auto& pattern : {"[[:alpha:]]", "[a-z]", u8"é*", "@(a|b)"}) {
-        if (!counts.check(!matcher.match_end_positions(u8"éa", pattern, true))) {
-            (void)std::fprintf(stderr, "locale-sensitive pattern did not fall back: %s\n", pattern);
+    const struct {
+        const char* text;
+        const char* pattern;
+        bool expected;
+    } characters[] = {
+        {u8"é", "?", true},
+        {u8"é", "??", false},
+        {u8"é", "[[:alpha:]]", true},
+        {u8"é", "[a-z]", false},
+        {u8"é", u8"[à-ü]", true},
+        {u8"é", u8"[!é]", false},
+        {u8"é", u8"[!e]", true},
+        {u8"éa", u8"é*", true},
+        {u8"μ", "@(?)", true},
+        {u8"μ", "!(?)", false},
+        {u8"μμ", "+(?)", true},
+        {u8"μ", "!(a)", true},
+        {u8"aμb", u8"a@(μ|x)b", true},
+        {u8"é", "[[:word:]]", true},
+        {u8"é", "[[:ascii:]]", false},
+        {"_", "[[:word:]]", true},
+        {"-", "[[.hyphen.]]", true},
+        {"a", "[[.nosuch.]a]", true},
+        {"b", "[a\\-c]", false},
+        {"-", "[a\\-c]", true},
+        {"]", "[a\\]]", true},
+        {"[", "[[:alpha]", true},
+        {"5", "[![:nosuch:]]", true},
+        {"b", "[c-ab]", true},
+    };
+    config::extglob_enabled = true;
+    for (const auto& entry : characters) {
+        const std::string text = entry.text;
+        const auto endpoints = matcher.match_end_positions(text, entry.pattern, true);
+        if (!counts.check(matcher.matches_pattern(text, entry.pattern) == entry.expected) ||
+            !counts.check(!endpoints || ((*endpoints)[0] == text.size()) == entry.expected)) {
+            (void)std::fprintf(stderr, "character mismatch: text=%s pattern=%s\n", entry.text,
+                               entry.pattern);
             return false;
         }
     }
-    // Literal ASCII character classes use bitmap matching on ASCII text in UTF-8 locales,
-    // while range classes and multibyte text preserve locale fnmatch semantics.
+    config::extglob_enabled = false;
     if (!counts.check(matcher.matches_pattern("125", "*[05]")) ||
         !counts.check(!matcher.matches_pattern("124", "*[05]")) ||
         !counts.check(
@@ -146,16 +160,21 @@ bool check_multibyte_endpoints(PatternMatcher& matcher, test_support::Counts& co
         (void)std::fprintf(stderr, "multibyte pattern fast-path mismatch\n");
         return false;
     }
-    for (const std::string& text :
-         {std::string("\xC3"), std::string("\xFF"), std::string("a\0b", 3)}) {
-        if (!counts.check(!matcher.match_end_positions(text, "*", true))) {
-            (void)std::fprintf(stderr, "invalid multibyte input did not fall back\n");
-            return false;
-        }
+    // Each byte that is not a character counts as one character.
+    if (!counts.check(matcher.matches_pattern("\xC3", "?")) ||
+        !counts.check(matcher.matches_pattern("\xFFz", "??")) ||
+        !counts.check(!matcher.matches_pattern("\xFF", "\xFE")) ||
+        !counts.check(!matcher.matches_pattern("\xFF", "[\xFE]"))) {
+        (void)std::fprintf(stderr, "invalid multibyte input mismatch\n");
+        return false;
     }
     (void)std::setlocale(LC_ALL, saved_locale.c_str());
-    // A previously unsupported pattern must use the byte matcher again in C.
-    return counts.check(matcher.match_end_positions("abc", "[a-z]*", true).has_value());
+    // The cache must not keep the characters of the previous locale.
+    (void)std::setlocale(LC_ALL, "C");
+    const bool bytes = counts.check(matcher.matches_pattern(u8"é", "??")) &&
+                       counts.check(!matcher.matches_pattern(u8"é", "?"));
+    (void)std::setlocale(LC_ALL, saved_locale.c_str());
+    return bytes;
 }
 
 int run_test(test_support::Counts& counts) {
@@ -213,7 +232,7 @@ int run_test(test_support::Counts& counts) {
     counts.check(test_support::expect(matcher.matches_pattern("a", "[[:alpha:]]") &&
                                           !matcher.matches_pattern("5", "[[:alpha:]]") &&
                                           matcher.matches_pattern("a", "[\\a]"),
-                                      "character class fnmatch fallback works for POSIX classes"));
+                                      "POSIX classes and escapes match in a bracket"));
     for (int d = 0; d < 10; ++d) {
         const std::string pat = "*[" + std::to_string(d) + "]";
         const std::string hit = "num_" + std::to_string(d);

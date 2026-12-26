@@ -61,6 +61,8 @@ class Exec {
     int add_job(const std::shared_ptr<Job>& job);
     void remove_job(int job_id);
     void put_job_in_foreground(int job_id);
+    // True when this shell gives the terminal to a foreground job before the job runs.
+    bool gives_terminal_to_jobs() const;
     void put_job_in_background(int job_id);
     void wait_for_job(int job_id);
     void set_error(const ErrorInfo& error);
@@ -105,6 +107,11 @@ class Exec {
     ~Exec();
 
     int execute_prepared_command_sync(cjsh_env::PreparedCommand command);
+    // Do the redirections of CMD and run ACTION with them. CMD then names the descriptors that
+    // result, so each file opens one time. The caller closes the descriptors in KEPT after the
+    // command starts. INVOKED is false when a redirection failed.
+    int pin_command_redirections(Command& cmd, const std::function<int()>& action,
+                                 std::vector<int>& kept, bool& invoked);
     int execute_pipeline(const std::vector<Command>& commands);
     std::shared_ptr<Job> find_job_by_pid(pid_t pid);
     std::map<int, std::shared_ptr<Job>> get_jobs();
@@ -127,6 +134,9 @@ class Exec {
     bool foreground_job_interrupted() const {
         return last_foreground_sigint;
     }
+
+    // Record how a foreground job ended. SIGINT for the job can end a script too.
+    void note_foreground_job_end(const Job& job);
 };
 
 namespace exec_utils {

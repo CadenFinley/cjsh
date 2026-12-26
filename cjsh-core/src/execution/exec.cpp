@@ -38,6 +38,7 @@
 #if defined(__APPLE__)
 #include <sys/spawn.h>  // POSIX_SPAWN_* flags on macOS
 #endif
+#include <paths.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/stat.h>
@@ -79,7 +80,6 @@
 #include "job_control.h"
 #include "parser.h"
 #include "read_command.h"
-#include "readonly_command.h"
 #include "script_dispatch.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -150,6 +150,18 @@ int report_write_error(const std::string& command_name, int write_error, int sta
                  std::string("write error: ") + std::strerror(write_error),
                  {}});
     return status == 0 ? EXIT_FAILURE : status;
+}
+
+// True when stdout holds no unwritten byte and no error. The check takes no stream lock,
+// because it runs after each builtin.
+bool stdout_is_clean() {
+#if defined(__APPLE__)
+    return stdout->_p == stdout->_bf._base && ferror_unlocked(stdout) == 0;
+#elif defined(__GLIBC__)
+    return __fpending(stdout) == 0 && ferror_unlocked(stdout) == 0;
+#else
+    return false;
+#endif
 }
 
 pid_t fork_command_child(bool background = false) {
@@ -461,9 +473,14 @@ CommandExecutionPlan resolve_command_exec_plan(
     return plan;
 }
 
+// The redirections of the command stay in effect for the EXIT trap of the child, as in Bash.
+// A copy of the replaced descriptors would keep a pipe of the parent open while the child runs.
 [[noreturn]] void finish_shell_child(int status) {
     if (cjsh_env::exit_requested()) {
         status = read_exit_code_or(status);
+    }
+    if (shell && trap_manager_has_active_exit_trap_for_current_pid()) {
+        status = shell->run_exit_trap(status);
     }
     (void)fflush(stdout);
     (void)fflush(stderr);
@@ -538,8 +555,8 @@ std::shared_ptr<Job> make_single_process_job(pid_t pid, const std::string& comma
 // path applies redirections in the child and also runs functions and builtins there.
 bool is_background_command_job(const Command& cmd) {
     std::vector<std::pair<std::string, std::string>> assignments;
-    return cmd.background &&
-           (cmd.tree_action || cmd.collect_env_assignments(assignments) < cmd.args.size());
+    return cmd.background && (cmd.tree_action || cmd.prepare_in_child ||
+                              cmd.collect_env_assignments(assignments) < cmd.args.size());
 }
 
 std::string job_display_text(const Command& cmd) {
@@ -778,11 +795,39 @@ bool should_try_command_not_found_handler(const std::vector<std::string>& args, 
     return args[0].find('/') == std::string::npos;
 }
 
+// True when a directory of PATH holds NAME as a file that is not a directory. Without PATH,
+// execvp searches the default path.
+bool path_holds_file(const std::string& name) {
+    const char* path = getenv("PATH");
+    std::string_view rest = path != nullptr ? path : _PATH_DEFPATH;
+    for (;;) {
+        const size_t colon = rest.find(':');
+        const std::string_view directory = rest.substr(0, colon);
+        const std::string candidate =
+            directory.empty() ? name : std::string(directory).append("/").append(name);
+        struct stat info{};
+        if (stat(candidate.c_str(), &info) == 0 && !S_ISDIR(info.st_mode)) {
+            return true;
+        }
+        if (colon == std::string_view::npos) {
+            return false;
+        }
+        rest.remove_prefix(colon + 1);
+    }
+}
+
 // classify exec failure in the child using errno captured before diagnostics.
 // explicit missing paths are file errors; bare names may use the native handler.
 // all paths terminate here instead of returning into parent-side launch logic.
 [[noreturn]] void report_exec_failure(const std::vector<std::string>& args, int saved_errno) {
     const std::string command_name = args.empty() ? std::string{} : args[0];
+
+    // A directory of PATH with the name of the command is not a command. The search gives
+    // "not found" for it, as in dash, Bash, and yash.
+    if ((saved_errno == EACCES || saved_errno == EISDIR) &&
+        command_name.find('/') == std::string::npos && !path_holds_file(command_name)) {
+        saved_errno = ENOENT;
+    }
 
     if (saved_errno == ENOENT) {
         const bool has_explicit_path = command_name.find('/') != std::string::npos;
@@ -846,8 +891,8 @@ bool should_try_command_not_found_handler(const std::vector<std::string>& args, 
 bool strip_temporary_env_assignments(
     Command& cmd, size_t cmd_start_idx, size_t original_arg_count,
     const std::vector<std::pair<std::string, std::string>>& assignments) {
-    const bool has_temporary_env = !assignments.empty() && cmd_start_idx < original_arg_count;
-    if (has_temporary_env && cmd_start_idx > 0) {
+    const bool has_temporary_env = cmd_start_idx > 0 && cmd_start_idx < original_arg_count;
+    if (has_temporary_env) {
         auto erase_end = cmd.args.begin() +
                          static_cast<std::vector<std::string>::difference_type>(cmd_start_idx);
         (void)cmd.args.erase(cmd.args.begin(), erase_end);
@@ -1004,9 +1049,9 @@ ProcessSubstitutionResources setup_process_substitutions(
 
                 int result = 0;
                 try {
-                    (void)shell->set_job_control_enabled(false);
+                    shell->suspend_job_control();
                     SignalHandler::prepare_substitution_child();
-                    result = read_exit_code_or(substitution.execute());
+                    result = shell->run_exit_trap(read_exit_code_or(substitution.execute()));
                 } catch (...) {
                     exec_utils::exit_child_after_exception();
                 }
@@ -1040,6 +1085,10 @@ ProcessSubstitutionResources setup_process_substitutions(
                 throw std::runtime_error("cjsh: invalid process substitution destination");
             }
             field.replace(slot.byte_offset, slot.spelling.size(), paths[i]);
+        }
+        // The trace shows the path that the command gets, as in Bash.
+        if (!cmd.args.empty() && !cmd.tree_action) {
+            shell->trace_command(cmd.args, cmd.assignment_word_count);
         }
     } catch (...) {
         // roll back helpers already launched before propagating a partial setup
@@ -1195,6 +1244,9 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
         while (child.pid > 0) {
             (void)cancel_if_pending();
             const pid_t waited = waitpid(child.pid, &status, WNOHANG);
+            if (waited == child.pid) {
+                SignalHandler::note_child_ended();
+            }
             if (waited == child.pid || (waited < 0 && errno != EINTR)) {
                 break;
             }
@@ -1314,6 +1366,10 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                 }
                 break;
             case CommandRedirectionType::Duplicate: {
+                // A descriptor onto itself needs no call. Bash and dash accept a closed one.
+                if (redirection.target_fd == redirection.fd) {
+                    break;
+                }
                 auto dup_result = cjsh_filesystem::safe_dup2(redirection.target_fd, redirection.fd);
                 if (dup_result.is_error()) {
                     return fail(ErrorType::RUNTIME_ERROR,
@@ -1621,6 +1677,10 @@ int extract_exit_code(int status) {
 }
 
 int flush_command_output(const std::string& command_name, int status) {
+    // Most builtins write nothing.
+    if (stdout_is_clean() && !std::cout.fail()) {
+        return status;
+    }
     // stderr has no buffer, so only stdout can hold output.
     errno = 0;
     if (fflush(stdout) == 0 && ferror(stdout) == 0 && !std::cout.fail()) {
@@ -1679,11 +1739,7 @@ void signal_substitutions(const std::vector<pid_t>& pids, int signum) {
 
 // retain a terminal descriptor separate from redirected stdin where possible.
 // Shell still decides whether this process has authority to manage that terminal.
-Exec::Exec()
-    : shell_pgid(getpid()),
-      shell_terminal(STDIN_FILENO),
-      shell_is_interactive(false),
-      last_pipeline_statuses(1, 0) {
+Exec::Exec() : shell_pgid(getpid()), shell_terminal(STDIN_FILENO), shell_is_interactive(false) {
     bool requested_interactive = config::interactive_mode || config::force_interactive;
     shell_is_interactive = requested_interactive;
 
@@ -1804,7 +1860,8 @@ bool Exec::can_execute_in_process(const Command& cmd) const {
     return false;
 }
 
-static bool exec_keeps_redirections(const std::vector<std::string>& args) {
+// The index of the name that a sequence of "command" words runs.
+static size_t command_name_index(const std::vector<std::string>& args) {
     size_t i = 0;
     while (i < args.size() && args[i] == "command") {
         ++i;
@@ -1817,6 +1874,11 @@ static bool exec_keeps_redirections(const std::vector<std::string>& args) {
             ++i;
         }
     }
+    return i;
+}
+
+static bool exec_keeps_redirections(const std::vector<std::string>& args) {
+    const size_t i = command_name_index(args);
     return i < args.size() && args[i] == "exec" &&
            (i + 1 == args.size() || (i + 2 == args.size() && args.back() == "--"));
 }
@@ -1860,6 +1922,52 @@ int Exec::execute_builtin_with_redirections(Command cmd) {
     set_error(exit_result.type, command_name, exit_result.message);
     last_exit_code = exit_code;
     return exit_code;
+}
+
+int Exec::pin_command_redirections(Command& cmd, const std::function<int()>& action,
+                                   std::vector<int>& kept, bool& invoked) {
+    std::vector<int> changed;
+    for (const auto& redirection : cmd.redirection_order) {
+        changed.push_back(redirection.destination_fd());
+        if (redirection.type == CommandRedirectionType::BothOutput) {
+            changed.push_back(STDERR_FILENO);
+        }
+    }
+    std::sort(changed.begin(), changed.end());
+    changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
+    // A copy must not take the number of a descriptor that the command names.
+    const int first_copy = std::max(changed.empty() ? 0 : changed.back(), 9) + 1;
+    std::vector<CommandRedirection> pinned;
+    const auto pin_and_run = [&]() -> int {
+        for (const int fd : changed) {
+            if (fd < 0) {
+                continue;
+            }
+            const int copy = fcntl(fd, F_DUPFD_CLOEXEC, first_copy);
+            if (copy >= 0) {
+                kept.push_back(copy);
+                pinned.push_back({CommandRedirectionType::Duplicate, fd, copy, {}});
+            } else if (errno == EBADF) {
+                pinned.push_back({CommandRedirectionType::Close, fd, -1, {}});
+            } else {
+                throw std::runtime_error(std::string("cannot keep file descriptor: ") +
+                                         std::strerror(errno));
+            }
+        }
+        return action();
+    };
+    const std::string command_name = cmd.args.empty() ? std::string() : cmd.args.front();
+    const int status =
+        run_with_command_redirections(cmd, pin_and_run, command_name, false, &invoked);
+    if (!invoked) {
+        last_exit_code = status;
+        if (is_posix_special_builtin(command_name)) {
+            (void)cjsh_env::posix_error_exit(status);
+        }
+        return status;
+    }
+    cmd.redirection_order = std::move(pinned);
+    return status;
 }
 
 void Exec::warn_parent_setpgid_failure() {
@@ -1916,7 +2024,8 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
         exec_external_child(cmd_args_value, cached_exec_path.c_str());
     }
 
-    auto launch_barrier = make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
+    auto launch_barrier =
+        make_launch_barrier(monitor_mode && gives_terminal_to_jobs(), shell_terminal);
 
     pid_t pid = -1;
 #if defined(__APPLE__) || defined(__linux__)
@@ -2152,12 +2261,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         size_t cmd_start_idx = cmd.collect_env_assignments(env_assignments);
         const size_t original_arg_count = cmd.args.size();
 
-        // as in bash and dash, a readonly prefix stops the command in both dialects.
-        for (const auto& [name, value] : env_assignments) {
-            (void)value;
-            if (!readonly_manager_can_assign(name, "assignment")) {
-                return finalize_exit(cjsh_env::posix_error_exit(1));
-            }
+        if (!cjsh_env::remove_readonly_assignments(env_assignments,
+                                                   cmd_start_idx < original_arg_count)) {
+            return finalize_exit(cjsh_env::readonly_assignment_exit());
         }
         if (cmd_start_idx >= original_arg_count) {
             apply_assignments_to_shell_env(env_assignments);
@@ -2174,7 +2280,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
         const bool has_temporary_env = strip_temporary_env_assignments(
             cmd, cmd_start_idx, original_arg_count, env_assignments);
-        const bool assignments_persist = has_temporary_env && !cmd.background &&
+        ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
+        const bool runs_function =
+            interpreter && !cmd.args.empty() && interpreter->resolves_to_function(cmd.args[0]);
+        const bool assignments_persist = has_temporary_env && !cmd.background && !runs_function &&
                                          !cmd.args.empty() && !config::is_bash_mode() &&
                                          is_posix_special_builtin(cmd.args[0]);
 
@@ -2182,7 +2291,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             apply_assignments_to_shell_env(env_assignments);
         }
 
-        if (can_execute_in_process(cmd)) {
+        if (!runs_function && can_execute_in_process(cmd)) {
             int exit_code = 0;
             if (assignments_persist) {
                 exit_code = execute_builtin_or_special_command(cmd.args);
@@ -2194,8 +2303,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             return finalize_exit(exit_code);
         }
 
-        ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
-        if (interpreter && !cmd.args.empty() && interpreter->resolves_to_function(cmd.args[0])) {
+        if (runs_function) {
             auto invoke_function = [&] { return interpreter->invoke_function(cmd.args); };
             int function_exit = 0;
             if (requires_fork(cmd)) {
@@ -2274,7 +2382,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         }
 
         auto launch_barrier =
-            make_launch_barrier(monitor_mode && shell_is_interactive, shell_terminal);
+            make_launch_barrier(monitor_mode && gives_terminal_to_jobs(), shell_terminal);
 
         pid_t pid = -1;
 #if defined(__APPLE__) || defined(__linux__)
@@ -2322,6 +2430,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         }
 
         cjsh_filesystem::safe_close(launch_barrier[0]);
+        if (cmd.rollback_named_fds) {
+            cmd.rollback_named_fds();  // the descriptors belong to the child
+        }
         proc_resources.close_descriptors();
 
         if (!monitor_mode) {
@@ -2500,7 +2611,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     }
 
     auto launch_barrier = make_launch_barrier(
-        monitor_mode && !commands.back().background && shell_is_interactive, shell_terminal);
+        monitor_mode && !commands.back().background && gives_terminal_to_jobs(), shell_terminal);
     const PipelineDescriptors pipeline_descriptors{pipes, launch_barrier, output_pty};
     const bool is_interactive =
         shell_is_interactive || config::interactive_mode || config::force_interactive;
@@ -2634,8 +2745,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 if (!monitor_mode && commands.back().background) {
                     ignore_interrupts_in_async_list();
                 }
+                // POSIX assigns the null input before the redirections, so <&0 reads it too.
                 if (!monitor_mode && commands.back().background && i == 0 &&
-                    job_utils::command_consumes_terminal_stdin(cmd)) {
+                    (config::is_posix_mode() || job_utils::command_consumes_terminal_stdin(cmd))) {
                     int null_fd = open("/dev/null", O_RDONLY);
                     if (null_fd >= 0) {
                         (void)dup2(null_fd, STDIN_FILENO);
@@ -2713,21 +2825,31 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                             ErrorType::INVALID_ARGUMENT, "",
                             "command " + std::to_string(i + 1) + " in pipeline is empty");
                     }
-                    for (const auto& [name, value] : env_assignments) {
-                        (void)value;
-                        if (!readonly_manager_can_assign(name, "assignment")) {
-                            _exit(1);
-                        }
+                    if (!cjsh_env::remove_readonly_assignments(env_assignments, true)) {
+                        _exit(1);
                     }
                     if (has_temporary_env) {
                         cjsh_env::apply_env_assignments(env_assignments);
                     }
+                    ShellScriptInterpreter* interpreter =
+                        shell ? shell->get_interpreter() : nullptr;
+                    // POSIX: the redirections of trap end with the command. The EXIT trap action
+                    // then writes to the descriptors of the subshell, as in dash and yash. trap
+                    // starts no command, so the copies cannot keep a pipe of a caller open.
+                    if (config::is_posix_mode() && !cmd.tree_action &&
+                        !cmd.redirection_order.empty()) {
+                        const size_t name = command_name_index(cmd.args);
+                        if (name < cmd.args.size() && cmd.args[name] == "trap" &&
+                            (name > 0 ||
+                             !(interpreter && interpreter->resolves_to_function("trap")))) {
+                            SignalHandler::enter_subshell();
+                            trap_manager_enter_subshell();
+                            finish_shell_child(execute_builtin_with_redirections(std::move(cmd)));
+                        }
+                    }
                     // explicit redirections override pipeline wiring in source order.
                     // a stage can intentionally read from a file instead of its upstream pipe.
                     apply_child_redirections(cmd);
-
-                    ShellScriptInterpreter* interpreter =
-                        shell ? shell->get_interpreter() : nullptr;
 
                     if (cmd.tree_action) {
                         if (cmd.subshell_stage && interpreter) {
@@ -2797,6 +2919,17 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     if (direct_nonmonitor_pipeline) {
         cjsh_filesystem::safe_close(std::exchange(launch_barrier[1], -1));
+        const std::string job_name =
+            commands[0].args.empty() ? commands[0].original_text : commands[0].args.front();
+        // Register the job before the last stage runs in this process. A wait in that
+        // stage can reap these children, and the job then keeps their statuses.
+        const int foreground_job_id = pids.empty() ? 0 : -pids.back();
+        std::shared_ptr<Job> fg_job;
+        if (!pids.empty()) {
+            fg_job = std::make_shared<Job>(0, pgid, pids, job_name, false, false);
+            std::lock_guard<std::mutex> lock(jobs_mutex);
+            jobs.emplace(foreground_job_id, fg_job);
+        }
         if (lastpipe_command.has_value()) {
             // The last command runs in this shell, so keep this descriptor away from its own.
             const int saved_stdin = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 10);
@@ -2830,29 +2963,30 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 }
                 if (ready) {
                     stage.negate_pipeline = false;
+                    const auto last_argument = stage.tree_action || stage.args.empty()
+                                                   ? std::nullopt
+                                                   : std::optional<std::string>(stage.args.back());
                     last_status = execute_pipeline({std::move(stage)});
+                    if (last_argument) {
+                        cjsh_env::set_underscore_variable(*last_argument);
+                    }
                 }
             } catch (...) {
                 restore_stdin();
+                if (fg_job) {
+                    remove_job(foreground_job_id);
+                }
                 throw;
             }
             restore_stdin();
             stage_statuses.back() = last_status;
         }
         last_foreground_sigint = false;
-        const std::string job_name =
-            commands[0].args.empty() ? commands[0].original_text : commands[0].args.front();
         int last_stage_wait_status = 0;
         bool has_last_stage_wait_status = false;
 
         if (!pids.empty()) {
             ForegroundWait foreground_wait;
-            const int foreground_job_id = -pids.back();
-            auto fg_job = std::make_shared<Job>(0, pgid, pids, job_name, false, false);
-            {
-                std::lock_guard<std::mutex> lock(jobs_mutex);
-                jobs.emplace(foreground_job_id, fg_job);
-            }
             const auto process_wait_signals = [&] {
                 if (shell) {
                     (void)shell->process_pending_signals(false);
@@ -2941,7 +3075,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 ForegroundWait::child_finished(last_stage_wait_status);
                 last_foreground_sigint = WIFSIGNALED(last_stage_wait_status) &&
                                          WTERMSIG(last_stage_wait_status) == SIGINT;
-                set_error_from_wait_status(job_name, last_stage_wait_status);
+                const Command& last = commands.back();
+                set_error_from_wait_status(last.args.empty() ? job_name : last.args.front(),
+                                           last_stage_wait_status);
             }
         }
 
@@ -3041,8 +3177,14 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             }
         }
     };
+    // Bash leaves the descriptor of {name}>file open unless varredir_close is set.
+    const bool close_named =
+        shell != nullptr && shell->get_shell_option(ShellOption::VarredirClose);
     for (const auto& redirection : cmd.redirection_order) {
-        record_fd(redirection.destination_fd(), true);
+        const int fd = redirection.destination_fd();
+        const bool keep = !close_named && std::find(cmd.named_fds.begin(), cmd.named_fds.end(),
+                                                    fd) != cmd.named_fds.end();
+        record_fd(fd, !keep);
         record_fd(redirection.target_fd, false);
         if (redirection.type == CommandRedirectionType::BothOutput) {
             record_fd(STDERR_FILENO, true);
@@ -3114,7 +3256,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             close_backups();
             set_error(ErrorType::RUNTIME_ERROR, command_name,
                       "failed to save original file descriptors", {});
-            return EX_OSERR;
+            return EXIT_FAILURE;
         }
         saved_descriptors.push_back({fd, backup, flags});
     }
@@ -3123,6 +3265,11 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     // The descriptors close before the wait, so a >( ) reader sees the end of its input.
     auto restore_descriptors = [&](bool terminate_process_subs) {
         read_command_flush_buffer();
+        if (terminate_process_subs) {
+            for (const int fd : cmd.named_fds) {
+                cjsh_filesystem::safe_close(fd);
+            }
+        }
         if (!persist_fd_changes) {
             for (const auto& saved : saved_descriptors) {
                 if (saved.backup == -1) {
@@ -3153,17 +3300,31 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         if (!apply_ordered_redirections(cmd, [&](ErrorType type, const std::string& message) {
                 redirection_error = {type, "", message, {}};
             })) {
+            // Report the error while the earlier redirections of the command apply, as Bash
+            // and dash do. A negated pipeline gives status 0, and no later step prints the
+            // error of a status 0.
+            set_error(redirection_error);
+            print_last_error();
             restore_descriptors(true);
             if (cmd.rollback_named_fds) {
                 cmd.rollback_named_fds();
             }
-            set_error(redirection_error);
             return EXIT_FAILURE;  // a failed redirection is status 1, as in bash
         }
         proc_resources.close_descriptors(true);
         proc_resources.pass_argument_descriptors();
 
-        int exit_code = action();
+        int exit_code = 0;
+        try {
+            exit_code = action();
+        } catch (const std::runtime_error& error) {
+            auto* interpreter = shell ? shell->get_interpreter() : nullptr;
+            if (interpreter == nullptr) {
+                throw;
+            }
+            // Report the error here, so the redirections of the command apply to it.
+            exit_code = interpreter->handle_runtime_exception(error);
+        }
         if (action_invoked) {
             *action_invoked = true;
         }

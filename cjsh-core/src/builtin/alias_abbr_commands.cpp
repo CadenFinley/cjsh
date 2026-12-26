@@ -173,9 +173,19 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
         return all_successful ? 0 : 1;
     }
 
-    bool all_successful = assign_or_print_named_entries(
-        args, start_index, aliases, "alias", {}, [](const std::string&) { return true; },
-        posix_format);
+    // A word with one of these characters is not a command name, so no alias has such a name.
+    // Bash also rejects a slash.
+    const auto valid_name = [](const std::string& name) {
+        if (!name.empty() && name.find_first_of(" \t\n|&;()<>\"'\\`$") == std::string::npos &&
+            (!config::is_bash_mode() || name.find('/') == std::string::npos)) {
+            return true;
+        }
+        print_error(
+            {ErrorType::INVALID_ARGUMENT, "alias", "`" + name + "': invalid alias name", {}});
+        return false;
+    };
+    bool all_successful = assign_or_print_named_entries(args, start_index, aliases, "alias", {},
+                                                        valid_name, posix_format);
 
     return all_successful ? 0 : 1;
 }
@@ -206,22 +216,22 @@ int unalias_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (remove_all) {
-        if (start_index < args.size()) {
+        // As in dash and Bash, operands after -a have no effect in POSIX mode and the bash
+        // dialect. The native dialect reports them.
+        if (start_index < args.size() && !config::is_posix_mode() && !config::is_bash_mode()) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "unalias",
                          "unalias -a does not accept additional operands",
                          {"Usage: unalias -a"}});
             return 1;
         }
-
-        auto& aliases = shell->get_aliases();
-        aliases.clear();
+        shell->get_aliases().clear();
         return 0;
     }
 
     if (start_index >= args.size()) {
         print_error({ErrorType::INVALID_ARGUMENT, "unalias", "not enough arguments", {}});
-        return 1;
+        return 2;
     }
 
     auto& aliases = shell->get_aliases();

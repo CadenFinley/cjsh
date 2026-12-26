@@ -348,6 +348,7 @@ class ShellLifecycleTests(unittest.TestCase):
                 self.assertIn("HUP:ignored:0", path.read_text())
 
     def test_traps_during_foreground_wait(self) -> None:
+        """A trap action runs after the foreground command ends, as in Bash and dash."""
         for signum in (signal.SIGHUP, signal.SIGTERM):
             for redirected in (False, True):
                 for exiting in (False, True):
@@ -366,16 +367,18 @@ class ShellLifecycleTests(unittest.TestCase):
                             try:
                                 job_pid = self.track_job(path)
                                 os.kill(process.pid, signum)
+                                time.sleep(.2)
+                                self.assertIsNone(process.poll())
+                                self.assertFalse(handled.exists())
+                                os.kill(job_pid, signal.SIGTERM)
+                                self.assertEqual(process.wait(timeout=3), 43 if exiting else 0)
+                                output.seek(0)
+                                text = output.read()
                                 if exiting:
-                                    self.assertEqual(process.wait(timeout=3), 43)
+                                    self.assertNotIn("continued", text)
                                 else:
-                                    self.wait_file(handled)
-                                    self.assertIsNone(process.poll())
-                                    os.kill(job_pid, 0)
-                                    os.kill(job_pid, signal.SIGTERM)
-                                    self.assertEqual(process.wait(timeout=3), 0)
-                                    output.seek(0)
-                                    self.assertIn("continued", output.read())
+                                    self.assertEqual(handled.read_text(), "handled\n")
+                                    self.assertIn("continued", text)
                             finally:
                                 if process.poll() is None:
                                     process.kill()
@@ -408,6 +411,42 @@ class ShellLifecycleTests(unittest.TestCase):
                             process.kill()
                         process.communicate()
 
+    def test_nonblocking_standard_input(self) -> None:
+        """The shell waits for data on a descriptor that has O_NONBLOCK, as dash and ksh do."""
+        cases = {
+            "commands": ([], "one\ntwo\n", ("", "--posix", "--dialect bash")),
+            "read": (["-c", 'read a; read b; echo "$a"; echo "$b"'], "one\ntwo\n",
+                     ("", "--posix", "--dialect bash")),
+            "mapfile": (["-c", 'mapfile -t lines; printf "%s\\n" "${lines[@]}"'], "one\ntwo\n",
+                        ("", "--dialect bash")),
+        }
+        for name, (args, expected, dialects) in cases.items():
+            for dialect in dialects:
+                with self.subTest(case=name, dialect=dialect):
+                    lines = ["echo one\n", "echo two\n"] if name == "commands" else ["one\n", "two\n"]
+                    read_end, write_end = os.pipe()
+                    os.set_blocking(read_end, False)
+                    process = subprocess.Popen([self.binary, "--no-source", *dialect.split(), *args],
+                                               env=self.env, stdin=read_end, stdout=subprocess.PIPE,
+                                               stderr=subprocess.PIPE, text=True)
+                    os.close(read_end)
+                    try:
+                        # The delay lets the shell read the pipe while the pipe has no data.
+                        for line in lines:
+                            time.sleep(0.2)
+                            os.write(write_end, line.encode())
+                    except BrokenPipeError:
+                        pass
+                    finally:
+                        os.close(write_end)
+                    try:
+                        stdout, stderr = process.communicate(timeout=10)
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+                            process.communicate()
+                    self.assertEqual((process.returncode, stdout, stderr), (0, expected, ""))
+
     def test_terminal_closure_runs_hooks(self) -> None:
         self.install_hooks()
         session = self.session("-l", source=True)
@@ -439,7 +478,9 @@ class ShellLifecycleTests(unittest.TestCase):
         target.mkdir(parents=True)
         link = self.home / "logical"
         link.symlink_to(target, target_is_directory=True)
-        for inherited in (str(link), "/incorrect", "relative", "", None):
+        # POSIX: a value with a dot or dot-dot component is not the logical directory.
+        for inherited in (str(link), f"{link}/.", f"{link}/../logical", "/incorrect", "relative", "",
+                          None):
             for interactive in (False, True):
                 with self.subTest(inherited=inherited, interactive=interactive):
                     if inherited is None:

@@ -1178,7 +1178,7 @@ kill -s|2|-s requires a signal
 kill -n x $$|1|invalid signal number: x
 fg a b|1|too many arguments
 jobname|1|missing job spec or new name
-disown -x|1|invalid option: -x
+disown -x|2|invalid option: -x
 disown -- %42|1|%42: no such job
 disown|1|no current job
 jobname %42 missing-target|1|%42: no such job
@@ -1207,5 +1207,107 @@ if [ "$?" -ne 0 ] || [ "$kill_output" != "INT
     echo "FAIL: kill option terminator or signal translation"
     status=1
 fi
+
+wait_status=$("$CJSH_PATH" --no-config -c 'false & wait %+; echo "$? [$PIPESTATUS]"
+(exit 3) & wait $!; echo "$? [$PIPESTATUS]"')
+if [ "$wait_status" != "1 [1]
+3 [3]" ]; then
+    echo "FAIL: wait sets PIPESTATUS to its own status (got '$wait_status')"
+    status=1
+fi
+
+for dialect in "" --posix "--dialect bash"; do
+    fg_status=$("$CJSH_PATH" --no-config $dialect -c 'set -m; sleep 0.5 & fg >/dev/null
+wait $! 2>/dev/null; echo "$?"')
+    if [ "$fg_status" != 127 ]; then
+        echo "FAIL: fg removes the process from the list that wait knows (${dialect:-native}, got '$fg_status')"
+        status=1
+    fi
+    fg_order=$("$CJSH_PATH" --no-config $dialect -c 'set -m
+sh -c "kill -s STOP \$\$; echo two"
+fg' 2>/dev/null | tail -n 2 | tr '\n' '|')
+    case $fg_order in
+        *'echo two|two|') ;;
+        *)
+            echo "FAIL: fg writes the command before the job continues (${dialect:-native}, got '$fg_order')"
+            status=1
+            ;;
+    esac
+done
+
+for dialect in "" --posix "--dialect bash"; do
+    # A subshell has the job list of its parent. wait without operands ignores those jobs.
+    sub_wait=$("$CJSH_PATH" --no-config $dialect -c 'sleep 0.2 &
+(wait; echo "$?")
+(sleep 0.1 & wait; echo "$?")
+x=$(wait; echo "$?"); echo "$x"
+wait; echo "$?"' 2>&1 | tr '\n' ' ')
+    if [ "$sub_wait" != "0 0 0 0 " ]; then
+        echo "FAIL: wait in a subshell ignores a job of the parent (${dialect:-native}, got '$sub_wait')"
+        status=1
+    fi
+
+    # The text of $(set +o) must restore the monitor option.
+    monitor=$("$CJSH_PATH" --no-config $dialect -c 'set -m
+saved=$(set +o); flags=$(echo "$-"); set +m; eval "$saved"
+case $-/$flags in *m*/*m*) echo kept ;; *) echo "lost $-/$flags" ;; esac' 2>&1)
+    if [ "$monitor" != kept ]; then
+        echo "FAIL: a command substitution reports the monitor option (${dialect:-native}, got '$monitor')"
+        status=1
+    fi
+
+    # A subshell cannot wait for a job of its parent, so fg and bg fail there.
+    sub_fg=$("$CJSH_PATH" --no-config $dialect -c 'set -m; sleep 0.2 &
+(fg) 2>/dev/null; echo "$?"
+(bg) 2>/dev/null; echo "$?"
+fg 2>/dev/null | cat; echo "$?"
+wait' 2>&1 | tr '\n' ' ')
+    if [ "$sub_fg" != "1 1 0 " ]; then
+        echo "FAIL: fg and bg in a subshell refuse a job of the parent (${dialect:-native}, got '$sub_fg')"
+        status=1
+    fi
+
+    # With job control, the terminal sends Ctrl-C to the foreground job only. A script that
+    # does not trap or ignore SIGINT ends too, as in dash, Bash, and ksh.
+    int_output=$("$CJSH_PATH" --no-config $dialect -c 'set -m; trap "echo exit-trap" EXIT
+sh -c "kill -s INT \$\$"; echo continued' 2>/dev/null)
+    int_status=$?
+    if [ "$int_output/$int_status" != "exit-trap/130" ]; then
+        echo "FAIL: a script with job control ends after SIGINT ends its foreground job (${dialect:-native}, got '$int_output/$int_status')"
+        status=1
+    fi
+    int_output=$("$CJSH_PATH" --no-config $dialect -c 'set -m; (sh -c "kill -s INT \$\$")
+echo continued' 2>/dev/null)
+    int_status=$?
+    if [ "$int_output/$int_status" != "/130" ]; then
+        echo "FAIL: a script with job control ends after SIGINT ends its foreground subshell (${dialect:-native}, got '$int_output/$int_status')"
+        status=1
+    fi
+    # The shell did not receive the signal, so a trap action does not run.
+    int_output=$("$CJSH_PATH" --no-config $dialect -c 'set -m; trap "echo trapped" INT
+sh -c "kill -s INT \$\$"; echo "status $?"
+sh -c "sleep 0.2; kill -s INT \$\$" & fg >/dev/null; echo "status $?"' 2>/dev/null | tr '\n' ' ')
+    if [ "$int_output" != "status 130 status 130 " ]; then
+        echo "FAIL: a script that traps SIGINT continues after SIGINT ends its foreground job (${dialect:-native}, got '$int_output')"
+        status=1
+    fi
+    int_output=$("$CJSH_PATH" --no-config $dialect -c 'set -m; trap "echo exit-trap" EXIT
+sh -c "sleep 0.2; kill -s INT \$\$" & fg >/dev/null; echo continued' 2>/dev/null)
+    int_status=$?
+    if [ "$int_output/$int_status" != "exit-trap/130" ]; then
+        echo "FAIL: a script with job control ends after SIGINT ends the job of fg (${dialect:-native}, got '$int_output/$int_status')"
+        status=1
+    fi
+    # A subshell has no job control, so its commands continue.
+    int_output=$("$CJSH_PATH" --no-config $dialect -c 'set -m
+sh -c "kill -s INT \$\$" & wait $!; echo "status $?"
+x=$(sh -c "kill -s INT \$\$"); echo "status $?"
+sh -c "exit 130"; echo "status $?"
+(sh -c "kill -s INT \$\$"; echo "status $?")' 2>/dev/null | tr '\n' ' ')
+    if [ "$int_output" != "status 130 status 130 status 130 status 130 " ]; then
+        echo "FAIL: only a foreground job that SIGINT ended interrupts a script (${dialect:-native}, got '$int_output')"
+        status=1
+    fi
+done
 
 exit $status

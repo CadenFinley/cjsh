@@ -190,8 +190,8 @@ fi
 
 OUT=$("$CJSH_PATH" -c "hash /bin/sh" 2>&1)
 STATUS=$?
-if [ $STATUS -eq 1 ] && echo "$OUT" | grep -q "Only bare command names"; then
-    pass_test "hash rejects names containing '/'"
+if [ $STATUS -eq 0 ] && [ -z "$OUT" ]; then
+    pass_test "hash accepts a name with '/' and stores nothing"
 else
     fail_test "hash slash-name rejection (status=$STATUS, out='$OUT')"
 fi
@@ -206,10 +206,36 @@ fi
 
 OUT=$("$CJSH_PATH" -c "hash sh; hash -r; hash" 2>&1)
 STATUS=$?
-if [ $STATUS -eq 0 ] && echo "$OUT" | grep -q "no cached commands"; then
+if [ $STATUS -eq 0 ] && echo "$OUT" | grep -q "hash table empty"; then
     pass_test "hash -r clears cache entries"
 else
     fail_test "hash -r cache clearing (status=$STATUS, out='$OUT')"
+fi
+
+# Bash runs a remembered path until checkhash is on. The native dialect always searches again.
+STALE_SCRIPT='PATH="$1/one:$1/two:$PATH"; mkdir -p "$1/one" "$1/two"
+printf "echo two\n" > "$1/two/stalecmd"; chmod +x "$1/two/stalecmd"; stalecmd
+printf "echo one\n" > "$1/one/stalecmd"; chmod +x "$1/one/stalecmd"; rm "$1/two/stalecmd"
+stalecmd 2>/dev/null; echo "status=$?"
+shopt -s checkhash 2>/dev/null; stalecmd; echo "status=$?"'
+OUT=$("$CJSH_PATH" --no-config --dialect bash -c "$STALE_SCRIPT" cjsh "$TMP_DIR/stale_bash" 2>&1)
+if [ "$OUT" = "two
+status=127
+one
+status=0" ]; then
+    pass_test "bash dialect runs a stale hash entry until checkhash"
+else
+    fail_test "bash dialect stale hash entry (got '$OUT')"
+fi
+OUT=$("$CJSH_PATH" --no-config -c "$STALE_SCRIPT" cjsh "$TMP_DIR/stale_native" 2>&1)
+if [ "$OUT" = "two
+one
+status=0
+one
+status=0" ]; then
+    pass_test "native dialect searches again for a stale hash entry"
+else
+    fail_test "native dialect stale hash entry (got '$OUT')"
 fi
 
 # A failed PATH search must keep the status and message of execvp. The shell skips

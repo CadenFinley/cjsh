@@ -156,7 +156,7 @@ run_expect_output "a bare local declaration shadows the global value" \
     '<>|outer'
 
 run_expect_output "declare appends associative elements without losing a scalar value" \
-    'a=original; declare -A "a+=" "(" "[key]=added" ")"; printf "%s|%s" "${a[0]}" "${a[key]}"' \
+    'a=original; declare -A a+=([key]=added); printf "%s|%s" "${a[0]}" "${a[key]}"' \
     'original|added'
 
 run_expect_output "a joined associative array preserves empty values" \
@@ -171,14 +171,40 @@ run_expect_contains "declare -p prints declaration format" \
     "declare PRINT_ME=value; declare -p PRINT_ME" \
     "declare"
 
-run_expect_contains "declare -f lists function declarations" \
-    "f_declare_builtin() { :; }; declare -f f_declare_builtin" \
-    "declare -f f_declare_builtin"
+run_expect_output "declare -f prints a definition that the shell can read again" \
+    "f_declare_builtin() { echo a;  echo b; }; eval \"\$(declare -f f_declare_builtin)\"; declare -f f_declare_builtin; f_declare_builtin" \
+    'f_declare_builtin () 
+{ 
+    echo a;
+    echo b
+}
+a
+b'
+
+run_expect_output "declare -fr without a name lists the readonly functions and changes none" \
+    "f_open() { echo one; }; f_ro() { :; }; readonly -f f_ro; declare -Fr; f_open() { echo two; }; f_open" \
+    'declare -fr f_ro
+two'
 
 run_expect_output "declare -fr marks functions readonly" \
     "f_ro() { echo one; }; declare -fr f_ro; f_ro() { echo two; } 2>/dev/null; code=\$?; f_ro; printf 'code:%s' \"\$code\"" \
     "one
 code:1"
+
+# Bash 5.3 prints a named variable with any attributes, and ignores -g with -p.
+run_expect_output "declare -p with a name ignores the attribute filter and -g" \
+    "g=global; f() { local g=local; declare -pr g; declare -pg g; declare -pg | grep '^declare -- g='; }; f" \
+    'declare -- g="local"
+declare -- g="local"
+declare -- g="local"'
+
+run_expect_output "declare -F with a name prints only the name" \
+    "f_named() { :; }; declare -F f_named; declare -F f_named f_missing; printf 'code:%s\\n' \"\$?\"; declare -pF f_named; declare -F | grep f_named" \
+    'f_named
+f_named
+code:1
+declare -f f_named
+declare -f f_named'
 
 echo ""
 echo "Declare Builtin Tests Summary:"

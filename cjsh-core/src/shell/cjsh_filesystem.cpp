@@ -571,6 +571,12 @@ class PathHashCache {
                 }
                 return it->second.path;
             }
+            // Like Bash without checkhash, a command runs from its remembered path, so the
+            // command fails when its file is gone.
+            if (usage == CacheUsage::Execution && config::is_bash_mode() && shell &&
+                !shell->get_shell_option(ShellOption::Checkhash)) {
+                return it->second.path;
+            }
             note_key_change_locked(name);
             (void)entries_.erase(it);
         }
@@ -1141,6 +1147,25 @@ std::vector<std::string> get_path_completion_candidates_with_prefix(std::string_
     return path_hash_cache().completion_candidates_with_prefix(prefix, case_sensitive);
 }
 
+bool names_current_directory(const std::string& path) {
+    if (path.empty() || path[0] != '/') {
+        return false;
+    }
+
+    const char* p = path.c_str();
+    while ((p = std::strstr(p, "/."))) {
+        if (!p[2] || p[2] == '/' || (p[2] == '.' && (!p[3] || p[3] == '/'))) {
+            return false;
+        }
+        p++;
+    }
+
+    struct stat logical{};
+    struct stat actual{};
+    return stat(path.c_str(), &logical) == 0 && stat(".", &actual) == 0 &&
+           logical.st_ino == actual.st_ino && logical.st_dev == actual.st_dev;
+}
+
 // deleted or inaccessible working directories can make getcwd fail. provide a
 // best-effort path for callers, but do not treat the PWD/home fallback as proof of
 // the process's actual filesystem location.
@@ -1368,6 +1393,14 @@ Result<void> write_file_content(const std::string& path, const std::string& cont
 }
 
 }  // namespace
+
+bool retry_blocking_read(int fd) {
+    if (errno != EAGAIN && errno != EWOULDBLOCK) {
+        return false;
+    }
+    const int flags = fcntl(fd, F_GETFL);
+    return flags >= 0 && (flags & O_NONBLOCK) != 0 && fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0;
+}
 
 // advance through partial writes and retry transient failures until all bytes
 // are accepted. no-progress writes and permanent errors return to the caller;
@@ -1775,10 +1808,7 @@ std::string find_executable_in_path(const std::string& name) {
     return resolve_command_with_cache(name, CacheUsage::Query);
 }
 
-std::string find_executable_in_default_path(const std::string& name) {
-    if (!is_cacheable_command(name)) {
-        return resolve_explicit_command(name);
-    }
+const std::string& default_utility_path() {
     static const std::string default_path = [] {
         std::string value(confstr(_CS_PATH, nullptr, 0), '\0');
         if (value.empty() || confstr(_CS_PATH, value.data(), value.size()) == 0) {
@@ -1787,7 +1817,14 @@ std::string find_executable_in_default_path(const std::string& name) {
         value.pop_back();
         return value;
     }();
-    return scan_path_for_command(name, default_path);
+    return default_path;
+}
+
+std::string find_executable_in_default_path(const std::string& name) {
+    if (!is_cacheable_command(name)) {
+        return resolve_explicit_command(name);
+    }
+    return scan_path_for_command(name, default_utility_path());
 }
 
 std::string find_executable_in_path_string(const std::string& name, std::string_view path_value) {

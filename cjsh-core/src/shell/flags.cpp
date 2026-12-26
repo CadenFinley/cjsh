@@ -32,6 +32,8 @@
 #include <unistd.h>
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -529,6 +531,8 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         }
     }
 
+    config::commands_from_stdin = !config::execute_command && !result.script_file;
+
     // --secure wins over options in any order: no history expansion and no
     // interpreter chosen from a file extension.
     if (config::secure_mode) {
@@ -568,6 +572,20 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 return result;
             }
         }
+    }
+    // An exported SHELLOPTS turns its options on. A shell with other privileges than its user
+    // does not trust the environment.
+    if (const char* inherited = std::getenv("SHELLOPTS");
+        inherited != nullptr && !config::is_posix_mode() && !config::secure_mode &&
+        getuid() == geteuid() && getgid() == getegid()) {
+        std::vector<std::pair<std::string, bool>> options;
+        std::istringstream names(inherited);
+        for (std::string name; std::getline(names, name, ':');) {
+            if (parse_shell_option(name)) {
+                options.emplace_back(name, true);
+            }
+        }
+        result.shell_options.insert(result.shell_options.begin(), options.begin(), options.end());
     }
     for (const auto& [name, enabled] : result.shell_options) {
         (void)enabled;

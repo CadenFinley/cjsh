@@ -601,13 +601,25 @@ else
   echo "PASS: direct posix_spawn command substitution matches forked path"
 fi
 
-HASH_ISOLATED=$("$CJSH_PATH" -c 'hash -r; u=$(uname -s); [ -n "$u" ] && [ "$(hash)" = "hash: no cached commands" ] && echo isolated' 2>&1)
+HASH_ISOLATED=$("$CJSH_PATH" -c 'hash -r; u=$(uname -s); [ -n "$u" ] && [ "$(hash)" = "hash: hash table empty" ] && echo isolated' 2>&1)
 if [ "$HASH_ISOLATED" != "isolated" ]; then
   echo "FAIL: external command substitution mutated parent hash table (got: $HASH_ISOLATED)"
   exit 1
 else
   echo "PASS: external command substitution keeps parent hash table isolated"
 fi
+
+# Only the final newlines go. A carriage return stays, as in the other shells.
+for DIALECT in "" --posix "--dialect bash"; do
+  # shellcheck disable=SC2086
+  CR_RESULT=$("$CJSH_PATH" --no-config $DIALECT -c 'a=$(printf "a\r\n"); b=`printf "b\r"`; c=$(printf "c\r\n\r\n"); d=$(printf "d\n\r"); e=$(/usr/bin/printf "e\r\n"); echo "${#a}${#b}${#c}${#d}${#e}"' 2>&1)
+  if [ "$CR_RESULT" != "22432" ]; then
+    echo "FAIL: command substitution keeps a final carriage return ${DIALECT:-native} (got: $CR_RESULT)"
+    exit 1
+  else
+    echo "PASS: command substitution keeps a final carriage return ${DIALECT:-native}"
+  fi
+done
 
 SUB_ERR_CHECK=$("$CJSH_PATH" -c 'out=$(/bin/sh -c "echo out_val; echo err_val >&2"); printf "O:%s\n" "$out"' 2>&1)
 EXPECTED_SUB_ERR="err_val

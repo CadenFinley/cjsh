@@ -233,9 +233,10 @@ expect_output "set -u allows slices of unset arrays" \
     'set -u; unset u; a=(1 2 3); printf "<%s>" "${u[@]:0:1}" "|" "${a[@]:1:1}"; echo " $?"' \
     '<|><2> 0'
 
+# Like Bash, offset 1 selects the first element of an associative array, as offset 0 does.
 expect_output "associative slices use the sorted key order" \
-    'declare -A m=([z]=3 [x]=1 [y]=2); printf "<%s>" "${m[@]:0:1}" "|" "${m[@]:1}" "|" "${m[@]:5}"' \
-    '<1><|><2><3><|>'
+    'declare -A m=([z]=3 [x]=1 [y]=2); printf "<%s>" "${m[@]:0:1}" "|" "${m[@]:1}" "|" "${m[@]:2}" "|" "${m[@]:5}"' \
+    '<1><|><1><2><3><|><2><3><|>'
 
 expect_output "slices through a nameref and of local arrays" \
     'a=(10 20 30 40); declare -n r=a; printf "<%s>" "${r[@]:1:2}" "|" "${r[@]: -1}"; f() { local -a a=(L0 L1 L2 L3); printf "<%s>" "${a[@]:2}" "|" "${a[@]: -3:1}"; }; f; printf "<%s>" "${a[@]:3}"' \

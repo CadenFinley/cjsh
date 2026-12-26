@@ -179,6 +179,69 @@ class PosixInteractiveTests(unittest.TestCase):
                 proc.wait()
             os.close(master)
 
+    def test_dumb_terminal_reads_the_next_lines_of_a_command(self):
+        import pty
+        import select
+        import subprocess
+        import time
+
+        master, slave = pty.openpty()
+        env = os.environ.copy()
+        env.update({"HOME": str(self.home), "TERM": "dumb", "PS1": "$ "})
+        proc = subprocess.Popen(
+            [self.binary, "--posix", "--no-config", "--no-sh-warning", "--no-titleline", "-i"],
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            env=env,
+            close_fds=True,
+        )
+        os.close(slave)
+        output = b""
+
+        def send(line, marker):
+            # Wait for MARKER in the output that follows LINE.
+            nonlocal output
+            start = len(output)
+            if line is not None:
+                os.write(master, line + b"\n")
+            deadline = time.time() + 5.0
+            while marker not in output[start:] and time.time() < deadline:
+                ready, _, _ = select.select([master], [], [], 0.1)
+                if ready:
+                    try:
+                        output += os.read(master, 4096)
+                    except OSError:
+                        break
+            self.assertIn(marker, output[start:])
+
+        try:
+            send(None, b"$ ")
+            send(b"PS2='more> '", b"$ ")
+            # The terminal shows each line that the test sends, so each result has text
+            # that no line has.
+            for line, marker in (
+                (b"if true; then", b"more> "),
+                (b"echo if-$((40 + 2))", b"more> "),
+                (b"fi", b"if-42"),
+                (b"cat <<END", b"more> "),
+                (b"doc-$((1 + 1))", b"more> "),
+                (b"END", b"doc-2"),
+                (b'echo "open', b"more> "),
+                (b'quote-$((2 + 1))"', b"quote-3"),
+                (b"echo pipe-$((3 + 3)) |", b"more> "),
+                (b"cat", b"pipe-6"),
+            ):
+                send(line, marker)
+            os.write(master, b"exit\n")
+            self.assertEqual(proc.wait(timeout=5), 0)
+            self.assertNotIn(b"syntax error", output)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            os.close(master)
+
 
 if __name__ == "__main__":
     PosixInteractiveTests.binary = str(Path(sys.argv[1]).resolve())

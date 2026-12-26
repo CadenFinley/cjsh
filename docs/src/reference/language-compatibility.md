@@ -46,9 +46,9 @@ All dialects enable `hashall` by default. Use `set +h` to disable automatic comm
 | Coprocesses | Supported extension | Simple commands, pipelines, unnamed compound commands, and the recommended `coproc NAME { command; }` form run asynchronously. Descriptors are published in `NAME[0]`/`NAME[1]`, the PID in `NAME_PID`, dynamic descriptor redirection is supported, and `read -u` can consume the output. |
 | Extended globs | Supported, opt-in | Run `shopt -s extglob` to enable `?()`, `*()`, `+()`, `@()`, and `!()` in pathname expansion, `case`, and parameter patterns. Pattern matching in `[[ … ]]` enables extended globs automatically. POSIX mode disables extended globs. |
 | Extended test `[[ … ]]` | Supported extension | Supports `==`, `!=`, `=~` (`BASH_REMATCH`), `-v`, `-o`, tilde expansion, `&&`/`||`, and grouping without word splitting or pathname expansion. Disabled in POSIX mode. |
-| Parameter extensions | Supported extension | Supports substrings `${var:off:len}`, case modification `${var^}`/`${var^^}`/`${var,}`/`${var,,}`, transformations `${var@Q}`, `${var@P}`, `${var@a}`, `${var@u}`, `${var@U}`, `${var@L}`, `${var@E}`, `${var@A}`, `${var@K}`, and `${var@k}`, indirect expansion `${!var}` and `${!prefix@}`/`${!prefix*}`, and array-wide forms. Disabled in POSIX mode. |
+| Parameter extensions | Supported extension | Supports substrings `${var:off:len}`, case modification `${var^}`/`${var^^}`/`${var,}`/`${var,,}`/`${var~}`/`${var~~}`, transformations `${var@Q}`, `${var@P}`, `${var@a}`, `${var@u}`, `${var@U}`, `${var@L}`, `${var@E}`, `${var@A}`, `${var@K}`, and `${var@k}`, indirect expansion `${!var}` and `${!prefix@}`/`${!prefix*}`, and array-wide forms. Disabled in POSIX mode. |
 | Named file descriptors | Supported extension | Supports `{fd}>file`, `{fd}<file`, and `{fd}>&-` to allocate and close descriptors `>= 10` dynamically. Disabled in POSIX mode. |
-| No-fork command substitution | Supported extension | Supports `$(< file)`, `${ cmd; }`, and `${| cmd; }` without forking a subshell. Disabled in POSIX mode. |
+| No-fork command substitution | Supported extension | Supports `$(< file)`, `${ cmd; }`, and `${| cmd; }` without forking a subshell. As in Bash, the `}` closes the substitution where a reserved word can be, also before other text. Disabled in POSIX mode. |
 | `shopt` options | Supported extension | Supports `assoc_expand_once`, `autocd`, `cdspell`, `checkwinsize`, `cmdhist`, `dotglob`, `expand_aliases`, `extdebug`, `extglob`, `failglob`, `globasciiranges`, `globskipdots`, `globstar`, `histappend`, `huponexit`, `inherit_errexit`, `interactive_comments`, `lastpipe`, `nocaseglob`, `nocasematch`, `nullglob`, `patsub_replacement`, `progcomp`, `promptvars`, and `sourcepath`, plus `shopt -o` for `set -o` options. Disabled in POSIX mode. |
 | `DEBUG` and `RETURN` traps | Supported extension | `trap COMMAND DEBUG` runs before commands and `trap COMMAND RETURN` runs after functions or sourced files in native and `bash` modes. Functions inherit `DEBUG` and `RETURN` traps only when `set -T` (`functrace`) is active. With `shopt -s extdebug`, a nonzero `DEBUG` trap skips the next command. Rejected in POSIX mode. |
 | Case continuation | POSIX.1-2024 and extension | `;&` executes the next clause body without testing its pattern and is available in POSIX mode. `;;&` continues testing subsequent patterns and is rejected in POSIX mode. |
@@ -98,8 +98,23 @@ Arithmetic follows the operators, precedence, and integer forms of bash, in both
   for bases 2 to 64.
 - A variable's value is evaluated as an expression, so `x=1+2; echo $((x*2))` prints `6`.
 - `&&`, `||`, and `?:` do not evaluate, or assign in, the operand that they do not use.
-- An invalid digit, operator, or operand is an error with status 2.
+- An invalid digit, operator, or operand is an error with status 1, or 2 in POSIX mode.
+
 In a native array literal, `values=(")" "" "two words")` preserves all three elements.
+
+In native and `bash` modes, `${!name}` uses the value of `name` as the name of another parameter.
+
+- The value can be a name, an array element such as `values[i+1]`, a positional parameter, or a special parameter.
+- Each parameter operator works on the result, as in `${!name^^}`, `${!name:1:2}`, and `${!name-default}`.
+- If `name` does not exist, or its value is not a valid parameter, the expansion is an error.
+
+An indexed array subscript is an arithmetic expression. An associative array subscript is a key.
+A key can contain spaces, a tilde prefix, quoted text, and the value of a parameter.
+`read`, `printf -v`, `unset`, `test -v`, `${!name}`, and namerefs accept a subscript that comes from a value.
+Such a subscript can use parameters and arithmetic. For safety, it cannot run a command, although Bash allows it.
+
+The integer, lowercase, and uppercase attributes apply to each assignment.
+Examples are `read`, `printf -v`, `getopts`, and the variable of a `for` or `select` loop.
 
 Both dialects set `PPID` to the parent process ID at shell startup. A subshell retains that value. In `bash` mode, `PPID` is read-only.
 `$_` holds the last argument of the previous foreground simple command.
@@ -116,7 +131,11 @@ In non-POSIX modes, `declare`, `typeset`, and `local` support `-i` (integer), `-
 Non-POSIX modes also provide `let`, `mapfile`, `readarray`, `caller`, `logout`, `enable`, `bind`, `complete`, `compgen`, and `compopt`.
 `export` supports `-n`, `NAME+=value`, and `NAME=(...)`.
 `readonly` supports `-a`, `-A`, `NAME+=value`, and `NAME=(...)`.
-`dirs` supports `-c`, `-l`, `-p`, `-v`, `+N`, and `-N`. `pushd` and `popd` support `-n`, `+N`, and `-N`.
+`dirs` supports `-c`, `-l`, `-p`, `-v`, `+N`, and `-N`. `pushd` and `popd` support `-n`, `+N`, and `-N`, and print the stack after each change.
+`type` supports `-a`, `-f`, `-p`, `-P`, and `-t`.
+For a command name with a slash, `command -v` prints an absolute path. In the `bash` dialect, it prints the name as given.
+In non-POSIX modes, `declare -p`, `set`, the `@Q`, `@A`, and `@K` transforms, and the `set -x` trace print values in the Bash 5.3 formats.
+In the `bash` dialect, `printf %q` escapes with backslashes. The `cjsh` dialect uses single quotes.
 `history` supports `-c`, `-d OFFSET`, `-a`, `-w`, `-r`, `-n`, `-s`, and `-p`.
 In `bash` mode, `history -d` also accepts a negative offset and a range, such as `-d -1` and `-d 2-4`.
 An interactive shell saves each line at once. There, `-a` and `-n` do not accept a file.
@@ -132,6 +151,14 @@ An interactive shell saves each line at once. There, `-a` and `-n` do not accept
 `set -T` enables `DEBUG` and `RETURN` trap inheritance in functions.
 `set +o` prints reusable commands to restore shell options.
 `GLOBIGNORE` filters pathname expansion matches in non-POSIX modes.
+While `GLOBIGNORE` has a value, a pattern also matches hidden files. The removal of `GLOBIGNORE` turns `dotglob` off.
+The `time` keyword measures a pipeline or a compound command, and `TIMEFORMAT` sets the format of its report.
+In non-POSIX modes, cjsh sets the shell options from `SHELLOPTS` in the environment when it starts.
+When a signal ends a foreground command, cjsh prints the name of the signal on standard error, as Bash and dash do.
+`SIGINT` and `SIGPIPE` give no message.
+cjsh ignores NUL bytes in a script, in standard input, and in a sourced file.
+When the environment has no `PATH`, cjsh sets the shell variable `PATH` to the default path of the system, as bash and dash do.
+cjsh does not export this value. An empty `PATH` from the environment stays empty.
 `PROMPT_DIRTRIM` trims leading path segments in `\w` prompt escapes.
 `shopt -s lastpipe` runs the last stage of a non-job-control pipeline in the current shell.
 
@@ -139,7 +166,9 @@ In both dialects, `eval` and `unset` succeed with no operands. They accept `--` 
 The `shift`, `return`, and `exit` builtins accept `--` before an optional numeric operand.
 Both dialects accept `. -- FILE [ARG ...]`. Native mode also accepts `source -- FILE [ARG ...]`.
 Omitting the filename gives status 2.
-Use `printf -- FORMAT` to end option parsing. The `%c` conversion prints the first character of its operand.
+Use `printf -- FORMAT` to end option parsing. The `%c` conversion writes the first byte of its operand, as POSIX requires. For a multibyte character, `%c` writes only the first byte, as dash, Bash, and zsh do. An empty or absent operand gives a null byte, as in dash, Bash, ksh, and zsh.
+In a `printf` format, `\c` is text, as in Bash and dash. Only a `%b` operand stops the output with `\c`. A `%b` operand keeps `\"` as two characters.
+`type` without a name prints nothing and gives status 0, as in Bash and dash.
 For `%s`, `printf` ignores the `0` flag and pads the field with spaces.
 For numeric conversions, `printf` treats a lone single or double quote as zero.
 Numbered arguments can supply both width and precision. For example, `printf '[%3$*1$.*2$s]' 6 2 abcdef` prints `[    ab]`.
@@ -156,6 +185,19 @@ At end of input, `read` assigns the partial record and returns status 1.
 It discards an unpaired trailing backslash unless `-r` is active.
 
 `set -` disables tracing and verbose mode. Operands after `set -` replace the positional parameters.
+`set -v` writes each line of shell input to standard error when the shell reads the line.
+The lines include comments, blank lines, and the lines of a here-document.
+The shell writes the text of a function or of a compound command one time.
+In the `bash` dialect, the shell also writes the text that `eval` reads and the text of a trap action, as Bash does.
+`set -x` writes one trace line for a command that `command` runs.
+`$-` contains `s` when the shell reads its commands from standard input.
+When standard input has the `O_NONBLOCK` flag, the shell removes the flag and waits for data, as dash, Bash, ksh, yash, and zsh do.
+`read` and `mapfile` do the same for their input descriptor.
+`wait 0` returns status 127, because no process has the ID 0.
+In POSIX mode, `test` and `[` apply the collation order of the locale to the `<` and `>` operators. The other dialects apply the byte order, as Bash does outside POSIX mode.
+`unset -f` accepts each function name. A name that no function has is not an error.
+With `-f` and `-v` together, `unset` applies the last option in POSIX mode. The other dialects report an error with status 1, as Bash does.
+`unset LINENO` removes the special meaning of `LINENO`. A later assignment makes an ordinary variable.
 `kill -l 130` prints `INT`. Use `--` to end option parsing in `kill`.
 `jobs` prints nothing when no jobs exist. `export NAME` can export a readonly variable.
 
@@ -168,14 +210,28 @@ A non-interactive shell stops a script after the errors that stop it in bash 5.3
 In `--posix` mode, it stops after the errors that stop it in dash. These rules apply
 to `-c` strings, script files, and scripts on standard input.
 
+An interactive shell continues after these errors, with one exception.
+In `--posix` mode and in the `bash` dialect, `set -e` also ends an interactive shell after a command fails.
+dash and Bash do the same.
+
 | Error | Native exit status | `--posix` exit status |
 | --- | --- | --- |
 | A command fails while `set -e` (`errexit`) is on | The status of the command | The status of the command |
 | An unset parameter while `set -u` (`nounset`) is on | 127 for `-c`, 1 for files and stdin | 2 |
 | `${name?word}` with an unset `name` | 127 for `-c`, 1 for files and stdin | 2 |
 | A syntax error | 2 | 2 |
+| An error in `$((expression))`, such as a division by zero | The shell skips the rest of the line with status 1. The script continues. | 2 |
+| An invalid `${...}` expression | The shell skips the rest of the line with status 1. The script continues. | 2 |
+| An invalid parameter name in `${!name}` | The shell skips the rest of the line with status 1. The script continues. | Not available |
+| An unknown transformation, such as `${name@Z}` | 1 | Not available |
 | `break` or `continue` with a count that is not a number | 2 | 1 |
 | `break` or `continue` with a count less than 1 | The loops end with status 1. The script continues. | 2 |
+
+In the `bash` dialect, an error that skips the rest of the line gives status 1.
+An arithmetic error in an array subscript, or in a value for an integer variable, also skips the rest of the line.
+Such an error does not run the `ERR` trap. After an arithmetic error, the script continues even with `set -e`.
+An error in `((expression))`, `let`, or `[[ ... ]]` only gives that command status 1.
+In the `bash` dialect, a command runs without a prefix assignment to a readonly variable. In the other dialects, the command does not run.
 
 If `x` is unset, `${x?boom:137}` reports `x: boom:137` in both dialects.
 The colon and digits belong to the error message.
@@ -188,7 +244,30 @@ An interactive POSIX shell ignores untrapped TERM. An interactive native shell e
 When untrapped TERM or HUP terminates the shell, it also cancels active command and process substitutions.
 Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
 With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.
+With job control, the terminal sends Ctrl-C to the foreground job only.
+A script with `set -m` that does not trap or ignore `SIGINT` then ends too, as in dash, Bash, and ksh.
+For a pipeline, the last command counts, as in dash. Bash also ends the script when `SIGINT` ends a different command of the pipeline.
+The same rule applies to a job that `fg` waits for.
+The `SIGINT` trap action does not run in that case, because the shell did not receive the signal.
+After a trapped or ignored `SIGINT`, the commands that follow continue.
+An interactive shell that traps or ignores `SIGINT` runs the rest of the line after Ctrl-C ends the foreground job, as in Bash.
 A trapped signal interrupts `wait`. The status is 128 plus the signal number.
+A signal that arrives while a trap action runs starts its action in that action, as in dash and Bash.
+As in Bash, `WINCH` and `CHLD` do not start their action again in that action.
+dash and Bash crash when trap actions nest without end. cjsh stops the script with an error.
+Pending trap actions run in signal number order, as in dash and Bash.
+A `CHLD` trap action runs one time after one or more child processes end.
+A builtin in a command substitution can run without a child process and then starts no `CHLD` action.
+The shell keeps its `SIGCHLD` handler when a script ignores or resets `CHLD`, so the shell can still wait for child processes.
+In POSIX mode, a pending `CHLD` action stops `wait` with status 128 plus the signal number when `wait` must wait longer, as in dash.
+In the other dialects, the `CHLD` action runs and `wait` continues, as in Bash.
+A directory of `PATH` with the name of a command is not a command. The status is 127, as in dash and Bash.
+`wait` handles its operands in order, and the last operand sets the status.
+Without operands, `wait` in a subshell ignores the jobs of the parent shell and returns status 0.
+`fg` and `bg` in a subshell fail for a job of the parent shell.
+A command substitution reports the `monitor` option of the shell in `$-`, `set -o`, and `set +o`.
+A bad operand gives status 2, or 1 in the `bash` dialect, and `wait` continues with the next operand.
+In POSIX mode, `wait` stops at an operand that is not a number or a job ID.
 
 In both dialects, a non-interactive shell keeps the inherited action for untrapped `SIGTSTP`.
 With the default action, `SIGTSTP` suspends the shell unless its process group is orphaned.
@@ -196,8 +275,8 @@ Use `SIGSTOP` to suspend a shell in an orphaned process group.
 
 The shell reads and runs one complete command at a time, as bash and dash do. A
 complete command ends at a newline that is not inside a quote, a substitution, or a
-compound command. The commands before a syntax error run, and the error then stops
-the script.
+compound command. The complete commands before a syntax error run. No part of the
+complete command that has the error runs, and the error then stops the script.
 
 A command substitution or a subshell stops only itself. An interactive shell does not
 exit after these errors. It stops the current command line and shows a new prompt.
@@ -206,6 +285,17 @@ in `--posix` mode.
 
 `exit` asks for confirmation only in an interactive top-level native or `bash` shell.
 Interactive POSIX shells, scripts, and subshells exit immediately even when background jobs run.
+
+In `--posix` mode, an error in a special builtin ends a non-interactive shell, as in dash.
+A syntax error in `eval`, or in a file that `.` reads, ends the shell with status 2.
+The `command` prefix removes this exit. After `command eval 'if'`, the status is 2 and the script continues.
+In POSIX mode, `set` with an invalid option and `exit` with more than one operand give status 2.
+An invalid `trap` option also ends a non-interactive POSIX shell with status 2. The shell continues after an action without a condition (status 2), as dash does, and after an invalid condition name (status 1).
+In POSIX mode, a pattern removal such as `${@%pattern}` applies to each positional parameter, as in Bash, ksh, and yash.
+In POSIX mode, a command with a name does its redirections before the shell expands its prefix assignments, as in dash, ksh, yash, and zsh. A command substitution in an assignment sees the files and the descriptors of those redirections. The error for a readonly name goes to the error stream that those redirections set. Bash and the other dialects expand the assignments first.
+An assignment to a readonly variable also ends a non-interactive POSIX shell with status 2, as in dash and yash.
+In POSIX mode, `hash` without operands prints one path name on each line, as dash and yash do. An empty table prints nothing.
+In POSIX mode, `read` gives status 1 only for the end of input. An invalid name or a readonly variable gives status 2.
 
 When you invoke a `.cjsh` script as a command, CJSH passes the command arguments
 to a new shell. The script can exit without ending the caller. The command name must
@@ -219,6 +309,7 @@ In non-POSIX modes, its explicit `-c` and `--command` forms remain available in 
 POSIX mode rejects `-c` and `--command`.
 A negative history number counts back from the current entry. Use `fc -e -` to replay without an editor.
 `command -v` reports functions, aliases, builtins, keywords, and executable paths.
+In POSIX mode, `command -V` identifies a special builtin as a `special shell builtin`.
 In POSIX mode, special builtins such as `eval` take precedence over functions with the same name.
 In native mode, the function takes precedence. Both modes prefer functions over regular builtins.
 `cjsh --posix -n` rejects function definitions that use a special builtin name.
@@ -233,14 +324,67 @@ In both dialects, `cd` uses the current value of `HOME` when you omit the direct
 `cd ""` rejects the empty directory operand and normally returns status 1.
 With `cd -Pe`, status 1 means the directory changed but cjsh could not determine its physical pathname.
 Other errors under `cd -Pe` return status 2. The last `-L` or `-P` option selects the directory mode.
+`pwd` prints the directory that `cd` set. An assignment to `PWD` does not change the output.
+At startup, the shell takes `PWD` from the environment only when the value is an absolute path of the current directory without a `.` or `..` component. For each other value, the shell sets `PWD` to the physical path, as POSIX requires.
 In both dialects, `command exec >file` redirects subsequent commands in the same shell.
+
+In non-POSIX modes, cjsh expands a redirection target as Bash does, with word splitting and globs.
+The result must be one word. Another count gives `WORD: ambiguous redirect` and status 1.
+In the `cjsh` dialect, a glob that matches more than one path stays as text, and the pattern is the file name.
+A descriptor that a redirection duplicates onto itself, such as `3>&3`, stays as it is. This is not an error for a closed descriptor.
+A here-string does not split its text or expand globs in it.
+POSIX mode does not split a redirection target or expand globs in it.
+
+Pathname expansion keeps the slashes of the pattern, as dash and zsh do. The pattern `d//e*` gives `d//e1`.
+The last component of a pattern needs only read permission for its directory.
+A last component without a pattern character, or a slash after the last component, needs the file to exist.
+A symbolic link whose target does not exist is a match. With a slash after the link, it is not a match.
+With `globstar`, `**` does not go below a symbolic link to a directory.
+After a directory prefix, the link itself is a match, as in bash.
+
+In POSIX mode and the `bash` dialect, cjsh expands aliases in the text of each complete command before it parses the command.
+An alias value can supply a reserved word such as `do` or `in`, the end of a `case` item, or the start of a here-document.
+A value that ends in a blank makes cjsh check the next word for an alias.
+cjsh does not replace a `case` pattern or a number before a redirection operator, and it keeps the lines of a here-document.
+That expansion does not include the body of a command substitution.
+cjsh reads the body again when the body runs, and the aliases of that time apply.
+Bash in default mode, ksh, and yash in POSIX mode do the same. dash and Bash in POSIX mode expand the aliases of a body with its command.
+A function body thus keeps the aliases of the function definition, but its command substitutions do not.
+POSIX finds the end of a command substitution in double quotes without alias replacement. cjsh does this for each command substitution.
+The native dialect expands the aliases of a pipeline, with its command substitutions, when the pipeline runs. An alias value cannot start a here-document there.
+
+An alias value can start with another alias in each dialect.
+A reserved word in its position is not an alias in any dialect. Bash in default mode replaces it.
+An alias does not apply in its own value. In the native dialect, this rule includes the command substitutions of the value.
+In POSIX mode and the `bash` dialect, an alias can run again in a command substitution of its own value. Bash, ksh, and yash start processes without end there.
+cjsh stops after 128 levels and reports `alias: maximum nesting depth exceeded`.
+
+`alias` rejects a name that has a blank, a quote character, `$`, a backquote, a backslash, or an operator character.
+The `bash` dialect also rejects `/`, as Bash does.
+In POSIX mode and the `bash` dialect, `unalias -a` ignores its operands, as in dash and Bash. The native dialect reports them.
+
 A command substitution in a downstream pipeline stage can read the output of the preceding stage.
 For example, `printf hello | printf '%s' "$(cat)"` prints `hello`.
+A command substitution removes only the final newlines of the output. A final carriage return stays.
+A backslash at the end of the input is a literal backslash, as in Bash and dash.
 
 In both dialects, a pipeline stage that runs `exit N` supplies status N to the pipeline.
 For example, `true | exit 7` returns 7 and the surrounding shell can continue.
 In POSIX mode, `case` expands a leading unquoted tilde in the subject and each tested pattern.
 Pattern characters from the home directory match literally.
+In an assignment value, a tilde starts a tilde prefix only at the start of the value or after an unquoted colon.
+A tilde that follows an expansion stays a tilde, also when the expansion gives no text: `a=${empty}~` assigns `~`.
+The native dialect ends a tilde prefix at an escaped slash, so `~\/x` is a path below the home directory. POSIX mode and the `bash` dialect keep `~/x`.
+
+`export`, `readonly`, `local`, `declare`, and `typeset` expand each `NAME=value` operand as an assignment.
+The value gets no field splitting and no pathname expansion, and a tilde expands after the `=` and after each colon.
+`alias` expands its `NAME=value` operands in the same way, as dash and Bash do.
+`command` keeps these rules for the utility that it runs. In the `bash` dialect, the name of the utility must be the first word, as in Bash.
+An operand of an ordinary utility gets field splitting: `command printf '%s\n' a=$v` prints one line for each field.
+
+`cd` keeps exactly two leading slashes of a logical path, as POSIX requires. `cd //usr` sets `PWD` to `//usr`, and `cd ///usr` sets it to `/usr`.
+A quoted `~` operand of `cd` names a directory with that name. In POSIX mode and the `bash` dialect, `cd -- -/sub` names the directory `-/sub`. In the native dialect, `-/sub` is a path below the previous directory.
+`umask` accepts an octal mode of one to four digits. The `bash` dialect prints the new mask for `umask -S MODE`, as Bash does.
 
 History expansion uses the shell grammar inside backquotes.
 In `` echo `ls # it's` !! ``, the apostrophe belongs to the comment, and cjsh expands the final `!!`.

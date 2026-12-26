@@ -15,6 +15,7 @@ alias#258	Syntax error after expansion
 alias#265	Loop split across alias and arg works
 alias#275	Loop split across alias in another way
 alias#28	Basic alias
+alias#287	Loop split across both iterative and recursive aliases
 alias#306	Alias with a quote in the middle is a syntax error
 alias#314	Alias with internal newlines
 alias#327	Alias trailing newline
@@ -39,6 +40,7 @@ alias#76	alias not defined
 alias#87	unalias not defined
 append#134	Try to append list to element
 arith#1002	s[0] with string 42
+arith#137	Integer constant validation
 arith#179	Newline in the middle of expression
 arith#184	Ternary operator
 arith#190	Preincrement
@@ -127,6 +129,7 @@ assign#611	redirect after command sub (like case above but without assignment bu
 assign#620	redirect after bare assignment
 assign-deferred#81	'command' prefix is allowed on assignments
 assign-extended#808	syntax error in array assignment
+assign-extended#95	declare -F with shopt -s extdebug and main file
 background#113	Builtin in background
 background#118	External command in background
 background#123	Start background pipeline, wait $pid
@@ -138,11 +141,13 @@ background#236	Wait on background process PID
 background#250	Wait on multiple specific IDs returns last status
 background#261	wait -n
 background#276	Async for loop
+background#289	Background process doesn't affect parent
 background#302	Background process and then a singleton pipeline
 background#348	No stderr spew when shell is not interactive
 background#48	wait -n with nothing to wait for
 background#55	wait with jobspec syntax %nonexistent
 background#60	wait with invalid PID
+background#64	wait with invalid arg
 background#71	wait for N parallel jobs
 background#85	wait for N parallel jobs and check failure
 blog-other1#10	Blog Post Example
@@ -225,6 +230,7 @@ builtin-bracket#370	test -b -c -S (block, character, socket)
 builtin-bracket#4	zero args: [ ]
 builtin-bracket#407	test -p named pipe
 builtin-bracket#420	-G and -O for effective user ID and group ID
+builtin-bracket#441	-u for setuid, -g too
 builtin-bracket#47	two args: -z with = ! ( ]
 builtin-bracket#529	-nt -ot
 builtin-bracket#534	-ef
@@ -243,6 +249,10 @@ builtin-cd#10	cd BAD/..
 builtin-cd#101	pwd
 builtin-cd#108	pwd after cd ..
 builtin-cd#120	pwd with symlink and -P
+builtin-cd#140	setting $PWD doesn't affect the value of 'pwd' builtin
+builtin-cd#155	unset PWD; then pwd
+builtin-cd#170	'unset PWD; pwd' before any cd (tickles a rare corner case)
+builtin-cd#182	lie about PWD; pwd before any cd
 builtin-cd#194	remove pwd dir
 builtin-cd#215	pwd in symlinked dir on shell initialization
 builtin-cd#236	Test the current directory after 'cd ..' involving symlinks
@@ -258,6 +268,7 @@ builtin-cd#343	CDPATH is respected
 builtin-cd#5	cd and $PWD
 builtin-cd#511	arguments to pwd
 builtin-cd#63	cd - without OLDPWD
+builtin-cd#81	$OLDPWD
 builtin-dirs#245	pushd does not take more than one argument
 builtin-dirs#253	dirs does not take arguments
 builtin-echo#304	echo to redirected directory is an error
@@ -281,7 +292,9 @@ builtin-getopts#111	getopts missing required argument
 builtin-getopts#124	getopts doesn't look for flags after args
 builtin-getopts#138	getopts with explicit args
 builtin-getopts#155	OPTIND
+builtin-getopts#159	OPTIND after multiple getopts with same spec
 builtin-getopts#18	getopts three invocations
+builtin-getopts#192	OPTIND after multiple getopts with different spec
 builtin-getopts#276	Getopts parses the function's arguments
 builtin-getopts#292	Local OPTIND
 builtin-getopts#304	two flags: -ab
@@ -300,6 +313,7 @@ builtin-getopts#440	getopts normal mode - missing required argument (compare wit
 builtin-getopts#448	getopts handles '--' #2579
 builtin-getopts#468	getopts leaves all args after '--' as operands #2579
 builtin-getopts#60	Basic getopts invocation
+builtin-getopts#74	getopts with invalid variable name
 builtin-getopts#82	getopts with invalid flag
 builtin-getopts#95	getopts with with -
 builtin-kill#102	kill HUP pid gives the correct error
@@ -335,6 +349,7 @@ builtin-meta-assign#207	Dynamic $c readonly - bash and dash change behavior, mks
 builtin-meta-assign#38	command export,readonly
 builtin-misc#142	shift
 builtin-misc#154	Shifting too far
+builtin-misc#160	Invalid shift argument
 builtin-printf#1047	Regression for 'printf x y'
 builtin-printf#1270	printf %b does backslash escaping
 builtin-printf#1306	printf %b unicode escapes
@@ -347,6 +362,7 @@ builtin-printf#156	printf with too few arguments
 builtin-printf#162	printf with too many arguments
 builtin-printf#170	printf width strings
 builtin-printf#178	printf integer
+builtin-printf#18	printf with no args
 builtin-printf#198	printf %6.4d -- "precision" does padding for integers
 builtin-printf#216	printf %6.4x X o
 builtin-printf#242	%06d zero padding vs. %6.6d
@@ -386,13 +402,17 @@ builtin-process#166	ulimit too many args
 builtin-process#17	exec builtin with here doc
 builtin-process#186	ulimit negative flag
 builtin-process#203	ulimit negative arg
+builtin-process#226	ulimit -a doesn't take arg
 builtin-process#27	exec builtin accepts --
 builtin-process#306	ulimit accepts 'unlimited'
 builtin-process#331	ulimit of 2**32, 2**31 (int overflow)
 builtin-process#35	exec -- 2>&1
+builtin-process#358	ulimit that is 64 bits
 builtin-process#386	arg that would overflow 64 bits is detected
 builtin-process#46	Exit out of function
 builtin-process#561	Changing resource limit is denied
+builtin-process#59	Exit builtin with too many args
+builtin-process#603	ulimit -n limits file descriptors
 builtin-process#7	exec builtin
 builtin-read#1010	IFS='x ' incomplete backslash
 builtin-read#1021	IFS='\ ' and backslash escaping
@@ -440,11 +460,14 @@ builtin-set#38	set -u -- x y z
 builtin-set#384	set -o allexport (long form)
 builtin-set#395	variables set before set -a are not exported
 builtin-set#44	set -u with undefined variable exits the interpreter
+builtin-set#65	set -u with undefined var in interactive shell does NOT exit the interpreter
 builtin-set#99	set -u error can break out of nested evals
 builtin-special#106	Which shells allow special builtins to be redefined?
 builtin-special#130	Special builtins can't be redefined as shell functions (set -o posix)
 builtin-special#160	Non-special builtins CAN be redefined as functions
+builtin-special#229	bash 'type' gets confused - says 'function', but runs builtin
 builtin-special#30	Prefix assignments persist after special builtins, like : (set -o posix)
+builtin-special#4	true is not special; prefix assignments don't persist, it can be redefined
 builtin-trap#100	trap without args prints traps
 builtin-trap#168	Remove multiple handlers with trap -
 builtin-trap#242	trap 1 is equivalent to SIGHUP; HUP is equivalent to SIGHUP
@@ -464,6 +487,7 @@ builtin-trap#479	trap USR1, sleep, SIGINT: non-interactively
 builtin-trap#488	trap INT, sleep, SIGINT: non-interactively
 builtin-trap#51	trap accepts/ignores --
 builtin-trap#512	trap EXIT, sleep, SIGINT: non-interactively
+builtin-trap#521	Remove trap with an unsigned integer
 builtin-trap#59	Register invalid trap, remove invalid trap
 builtin-trap#75	trap foo gives non-zero error
 builtin-trap#86	SIGINT and INT are aliases
@@ -472,13 +496,17 @@ builtin-trap-bash#20	trap -p
 builtin-trap-err#275	trap ERR doesn't run with &
 builtin-trap-err#312	trap ERR not active in shell functions in (bash behavior)
 builtin-trap-err#72	trap ERR and if statement
+builtin-type#109	special builtins are called out
 builtin-type#4	type -> keyword builtin
+builtin-type#52	type of relative path
 builtin-type#79	type -> not found
 builtin-type-bash#10	type -t -> alias
 builtin-type-bash#121	type -p builtin -> not found
 builtin-type-bash#132	type -P builtin -> not found
 builtin-type-bash#160	type -f builtin -> not found
 builtin-type-bash#164	type -f builtin -> function and file exists
+builtin-type-bash#207	type -ap -> function
+builtin-type-bash#220	type -ap -> alias
 builtin-type-bash#236	type -a -> keyword
 builtin-type-bash#335	type -a -> executable not in PATH
 builtin-type-bash#38	type -t control flow
@@ -542,6 +570,7 @@ command-sub#7	case in subshell
 command-sub#76	Command Sub and exit code
 command_#11	Permission denied
 command_#133	Non-executable on $PATH
+command_#154	hash without args prints the cache
 command_#16	Not a dir
 command_#171	hash with args
 command_#197	Executing command with same name as directory in PATH (#2429)
@@ -555,6 +584,8 @@ command_#70	filling $PATH cache, then insert the same command earlier in cache
 comments#10	not a comment without leading space x
 comments#6	comment
 dbracket#175	[[ with op variable (compare with test-builtin.test.sh)
+dbracket#188	[[ at runtime doesn't work
+dbracket#193	[[ with env prefix doesn't work
 dbracket#207	Argument that looks like a real operator
 dbracket#286	[[ '(' foo ]] is syntax error
 dbracket#297	[[ -z ]] is syntax error
@@ -679,6 +710,7 @@ here-doc#77	< redirect and here doc -- last one wins
 here-doc#86	Here doc with var sub, command sub, arith sub
 here-doc#99	Here doc in middle.  And redirects in the middle.
 if_#3	If
+if_#42	if break corner case
 if_#9	else
 loop#110	break
 loop#123	while in while condition
@@ -734,7 +766,9 @@ parse-errors#211	echo =word is allowed
 parse-errors#26	$% is not a parse error
 parse-errors#30	Bad braced var sub -- not allowed
 parse-errors#35	Bad var sub caught at parse time
+parse-errors#44	Incomplete while
 parse-errors#51	Incomplete for
+parse-errors#58	Incomplete if
 parse-errors#65	do unexpected
 parse-errors#71	} is a parse error
 parse-errors#78	{ is its own word, needs a space
@@ -797,6 +831,7 @@ redir-order#3	echo `cat OSCFLAGS` "world" > OSCFLAGS (from Alpine imap)
 redir-order#36	case word + redirect order
 redirect#107	Double digit fd (20> file)
 redirect#115	: 9> fdleak (OSH regression)
+redirect#121	: 3>&3 (OSH regression)
 redirect#133	: 3>&3-
 redirect#141	3>&- << EOF (OSH regression: fail to restore fds)
 redirect#153	Open file on descriptor 3 and write to it many times
@@ -819,6 +854,7 @@ redirect#465	echo foo >&N where N is first unused fd
 redirect#49	Nonexistent file
 redirect#521	Parsing of x=1> and related cases
 redirect#55	Descriptor redirect with spaces
+redirect#597	xtrace not affected by redirects
 redirect#69	Filename redirect with spaces
 redirect#76	Quoted filename redirect with spaces
 redirect-command#103	< file in pipeline and subshell doesn't work
@@ -846,6 +882,7 @@ redirect-multi#94	Redirect to ''
 regex#116	Regex with == and not =~ is parse error, different lexer mode required
 regex#126	Malformed regex
 regex#187	Unquoted { is a regex parse error
+regex#433	unquoted [a  b] as pattern, [a  b|c]
 regex#550	Quotes '' "" $'' $"" in pattern
 regex#584	Unicode in pattern
 regex#596	Parse error with 2 words
@@ -870,6 +907,8 @@ sh-options#58	pass shopt options like sh -O nullglob
 sh-options#69	set -o vi/emacs
 sh-options#748	no-ops not shown by shopt -p
 sh-options-bash#58	SHELLOPTS reflects flags like sh -x
+sh-options-bash#66	export SHELLOPTS does cross-process tracing
+sh-options-bash#83	export SHELLOPTS does cross-process tracing with bash
 shell-grammar#106	If with then on same line
 shell-grammar#11	Simple command
 shell-grammar#113	If with then on same line missing semicolon
@@ -920,6 +959,7 @@ smoke#92	$@ $*
 subshell#3	Subshell exit code
 subshell#9	Subshell with redirects
 temp-binding#156	FOO=bar $unset - temp binding, then empty argv from unquoted unset var (#2411)
+tilde#137	x=${undef-~:~}
 tilde#18	No ~ expansion in dynamic assignment
 tilde#25	No tilde expansion in word that looks like assignment but isn't
 tilde#3	~ expansion in assignment
@@ -930,6 +970,7 @@ tilde#9	~ expansion in readonly assignment
 toysh#48	extglob $IFS 2
 toysh#59	char class / extglob
 toysh-posix#107	no shebang
+toysh-posix#12	setting readonly var (bash is only one where it's non-fatal)
 toysh-posix#140	shift is fatal at top level?
 toysh-posix#154	var and func - http://landley.net/notes.html#19-03-2020
 toysh-posix#167	IFS - http://landley.net/notes.html#05-03-2020
@@ -937,6 +978,7 @@ toysh-posix#202	IFS=x and '' and unquoted $@ - reduction of case above - copied 
 toysh-posix#231	for loop parsing - http://landley.net/notes.html#04-03-2020
 toysh-posix#252	Parsing $(( ))
 toysh-posix#258	IFS - http://landley.net/notes.html#15-02-2020 (TODO: osh)
+toysh-posix#26	readonly with temp binding
 toysh-posix#282	IFS 2 - copied into spec/word-split
 toysh-posix#295	IFS 3
 toysh-posix#349	IFS 5
@@ -954,6 +996,7 @@ var-num#38	$@ with filename
 var-num#8	Normal and braced
 var-op-bash#270	undef and @P @Q @a
 var-op-bash#287	argv array and @P @Q @a
+var-op-bash#303	assoc array and @P @Q @a
 var-op-bash#324	${!var[@]@X}
 var-op-bash#341	${#var@X} is a parse error
 var-op-len#12	Unicode string length (UTF-8)
@@ -962,12 +1005,14 @@ var-op-len#19	Unicode string length (spec/testdata/utf8-chars.txt)
 var-op-len#198	Length operator can't be followed by test operator
 var-op-len#223	${#s} respects LC_ALL - length in bytes or code points
 var-op-len#7	String length
+var-op-slice#361	${array[@]:} vs ${array[@]: }  - bash and zsh inconsistent
 var-op-strip#118	Bug fix: Test that you can remove everything with glob
 var-op-strip#125	Test that you can remove everything with const
 var-op-strip#158	strip unquoted and quoted [
 var-op-strip#180	strip unquoted and quoted []
 var-op-strip#201	strip unquoted and quoted ?
 var-op-strip#214	strip unquoted and quoted [a]
+var-op-strip#22	Remove const suffix is vectorized on $@ array
 var-op-strip#227	Nested % and # operators (bug reported by Crestwave)
 var-op-strip#253	strip * (bug regression)
 var-op-strip#272	strip ?
@@ -1047,6 +1092,7 @@ var-sub-quote#94	Multiple words: outer double quotes, inner single quotes
 var-sub-quote#99	Mixed inner quotes
 vars-bash#4	$SHELL is set to what is in /etc/passwd
 vars-special#17	$PWD is set
+vars-special#209	HOSTNAME OSTYPE can be changed
 vars-special#234	$1 .. $9 are scoped, while $0 is not
 vars-special#25	$PWD is not only set, but exported
 vars-special#257	$?
@@ -1121,6 +1167,7 @@ word-split#881	Regression: ${!v} should be split
 word-split#892	Regression: "${v:-AxBxC}"x should not be split
 word-split#90	Word elision with non-whitespace IFS
 xtrace#115	xtrace with paths
+xtrace#183	xtrace written before command executes
 xtrace#203	Assignments and assign builtins
 xtrace#28	set -o verbose prints unevaluated code
 xtrace#296	xtrace with variables in PS4

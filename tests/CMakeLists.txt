@@ -314,8 +314,12 @@ if(Python3_Interpreter_FOUND)
         NAME shell_isolation_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_shell_isolation.py"
     )
+    cjsh_add_test(
+        NAME oils_runner_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_oils_runner.py"
+    )
     set_tests_properties(ci_workflow_tests lint_tooling_tests release_notice_tests
-                         release_version_tests shell_isolation_tests
+                         release_version_tests shell_isolation_tests oils_runner_tests
                          PROPERTIES LABELS "tooling")
 
     cjsh_add_test(NAME bash.differential

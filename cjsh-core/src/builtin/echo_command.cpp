@@ -37,6 +37,8 @@
 #include <vector>
 
 #include "parser_utils.h"
+#include "shell.h"
+#include "shell_dialect.h"
 
 namespace {
 
@@ -139,6 +141,9 @@ bool append_with_escapes(std::string& out, const std::string& input) {
             case 'e':
                 out += '\x1B';
                 break;
+            case 'E':
+                out += config::is_posix_mode() ? "\\E" : "\x1B";
+                break;
             case 'f':
                 out += '\f';
                 break;
@@ -206,6 +211,12 @@ bool append_with_escapes(std::string& out, const std::string& input) {
             case '5':
             case '6':
             case '7': {
+                if (!config::is_posix_mode()) {
+                    // Bash and zsh accept an octal value only after a zero.
+                    out += '\\';
+                    out += static_cast<char>(c);
+                    break;
+                }
                 unsigned int value =
                     consume_octal_digits(input, i, static_cast<unsigned int>(c - '0'), 2);
                 out += static_cast<char>(static_cast<unsigned char>(value));
@@ -233,7 +244,12 @@ int echo_command(const std::vector<std::string>& args) {
     bool append_newline = true;
     bool interpret_escapes = false;
     bool posixly_correct = cjsh_env::shell_variable_is_set(kPosixlyCorrect);
-    bool allow_options = !posixly_correct || (args.size() > 1 && args[1] == "-n");
+    if (shell && shell->get_shell_option(ShellOption::XpgEcho)) {
+        interpret_escapes = true;
+    }
+    const bool escapes_only = interpret_escapes && (posixly_correct || config::is_posix_mode());
+    bool allow_options =
+        !escapes_only && (!posixly_correct || (args.size() > 1 && args[1] == "-n"));
 
     const size_t args_end = args.size();
 

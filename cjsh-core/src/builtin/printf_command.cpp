@@ -281,7 +281,9 @@ static int print_esc(const char* escstart, bool octal_0) {
             esc_value = esc_value * 8 + from_octal(*p);
         }
         printf_putchar(esc_value);
-    } else if (*p && strchr("\"\\abcefnrtv", *p)) {
+    } else if (*p != '\0' && (strchr("\\abefnrtv", *p) != nullptr || *p == (octal_0 ? 'c' : '"'))) {
+        // Only a %b operand stops the output with \c, as in Bash and dash. Only the format
+        // reads \" as a quote, as in Bash.
         print_esc_char(*p++);
     } else if (*p == 'u' || *p == 'U') {
         char esc_char = *p;
@@ -330,6 +332,9 @@ static void print_esc_string(const char* str) {
 }
 
 static std::string shell_escape(const std::string& str) {
+    if (config::is_bash_mode()) {
+        return cjsh_env::quote_backslash_value(str);
+    }
     bool needs_quotes = false;
 
     for (char c : str) {
@@ -498,20 +503,19 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
             break;
         }
         case 'c': {
-            // POSIX: %c prints the first character of its operand, not a character code.
-            std::string first;
-            if (argument != nullptr && argument[0] != '\0') {
-                const auto lead = static_cast<unsigned char>(argument[0]);
-                const size_t length = lead >= 0xF0 && lead <= 0xF4   ? 4
-                                      : lead >= 0xE0 && lead <= 0xEF ? 3
-                                      : lead >= 0xC2 && lead <= 0xDF ? 2
-                                                                     : 1;
-                size_t available = 1;
-                while (available < length &&
-                       (static_cast<unsigned char>(argument[available]) & 0xC0) == 0x80) {
-                    ++available;
-                }
-                first.assign(argument, available == length ? length : 1);
+            // POSIX: %c writes the first byte of its operand, also for a multibyte character.
+            // The operand is not a character code. dash, Bash, and zsh do the same.
+            const std::string first(argument != nullptr ? argument : "", 0, 1);
+            if (first.empty()) {
+                // dash, Bash, ksh, and zsh print a null byte for an empty or absent operand.
+                const int width = field_width.value_or(0);
+                const bool left = width < 0 || flags.find('-') != std::string_view::npos;
+                const std::string padding(static_cast<size_t>(std::max(std::abs(width) - 1, 0)),
+                                          ' ');
+                printf_write(left ? std::string_view() : padding);
+                printf_putchar('\0');
+                printf_write(left ? padding : std::string_view());
+                break;
             }
             printf_value(fmt_ptr, first.c_str());
             break;
@@ -861,7 +865,6 @@ int printf_command(const std::vector<std::string>& args) {
              "  \\\\       backslash",
              "  \\a       alert (BEL)",
              "  \\b       backspace",
-             "  \\c       produce no further output",
              "  \\e       escape",
              "  \\f       form feed",
              "  \\n       new line",
@@ -875,6 +878,7 @@ int printf_command(const std::vector<std::string>& args) {
              "",
              "  %%       a single %",
              "  %b       ARGUMENT as a string with '\\' escapes interpreted",
+             "           In ARGUMENT, \\c stops the output and \\\" is not a sequence.",
              "  %q       ARGUMENT is printed in shell-quoted format",
              "",
              "All C format specifications ending with diouxXfeEgGaAcs are supported,",
@@ -911,10 +915,13 @@ int printf_command(const std::vector<std::string>& args) {
         format_index = args.size() > 3 && args[3] == "--" ? 4 : 3;
     } else if (args.size() > 1 && args[1] == "--") {
         format_index = 2;
+    } else if (args.size() > 1 && args[1].size() > 1 && args[1][0] == '-') {
+        print_error({ErrorType::INVALID_ARGUMENT, "printf", "invalid option: " + args[1], {}});
+        return 2;
     }
     if (args.size() <= format_index) {
         print_error({ErrorType::INVALID_ARGUMENT, "printf", "missing operand", {}});
-        return config::is_bash_mode() ? 2 : 1;
+        return 2;
     }
 
     const auto format_output = [&] {

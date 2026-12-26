@@ -1378,7 +1378,23 @@ std::string render_prompt_eol_mark() {
 }
 
 std::string render_trace_prompt() {
-    return expand_prompt_string(get_ps("PS4", ""), PromptContext::Trace);
+    std::string text = expand_prompt_string(get_ps("PS4", ""), PromptContext::Trace);
+    const size_t depth = config::is_bash_mode() && shell && shell->get_interpreter()
+                             ? shell->get_interpreter()->trace_indirection_depth()
+                             : 0;
+    if (depth == 0 || text.empty()) {
+        return text;
+    }
+    // Repeat the first character, which can have more than one byte.
+    size_t length = 1;
+    while (length < text.size() && (static_cast<unsigned char>(text[length]) & 0xC0) == 0x80) {
+        ++length;
+    }
+    const std::string first = text.substr(0, length);
+    for (size_t i = 0; i < depth; ++i) {
+        (void)text.insert(0, first);
+    }
+    return text;
 }
 
 void write_trace_line(std::string_view text) {
