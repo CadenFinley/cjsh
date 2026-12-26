@@ -500,8 +500,9 @@ int main(void) {
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); ++i) {
         (void)unlink(files[i]);
     }
-    (void)chdir("..");
-    (void)rmdir(directory);
+    if (chdir("..") == 0) {
+        (void)rmdir(directory);
+    }
     // The standard output is the test terminal.
     (void)fprintf(stderr, "CJSH_TEST_COUNTS passed=%d failed=%d skipped=0\n", runs - failures,
                   failures);
