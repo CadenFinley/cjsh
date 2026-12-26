@@ -72,10 +72,6 @@ static void custom_menu_render_item(ic_env_t* env, editor_t* eb, stringbuf_t* di
                                     const ic_menu_item_t* item,
                                     const command_palette_match_t* match, bool is_filtered,
                                     bool is_selected) {
-    if (env == NULL || eb == NULL || display_buffer == NULL || item == NULL || match == NULL) {
-        return;
-    }
-
     sbuf_clear(display_buffer);
     (void)sbuf_append(display_buffer, item->label);
     if (item->description != NULL && item->description[0] != '\0') {
@@ -113,11 +109,6 @@ static bool custom_menu_mouse_select(ic_env_t* env, editor_t* eb, ssize_t item_c
                                      ssize_t scroll_offset, ssize_t display_count,
                                      ssize_t selected_idx, ssize_t selected_preview_limit,
                                      ssize_t* new_selected_idx, bool* accept_selection) {
-    if (env == NULL || eb == NULL || env->tty == NULL || new_selected_idx == NULL ||
-        accept_selection == NULL) {
-        return false;
-    }
-
     *accept_selection = false;
     tty_mouse_event_t mouse_event;
     if (!tty_get_last_mouse_event(env->tty, &mouse_event) ||

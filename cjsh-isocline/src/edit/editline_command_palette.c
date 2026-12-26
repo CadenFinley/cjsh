@@ -159,10 +159,6 @@ static int command_palette_token_bonus(const command_palette_action_entry_t* ent
 static bool command_palette_score_action(const command_palette_action_entry_t* entry,
                                          const char* query, bool case_sensitive, int* score_out,
                                          ssize_t* match_pos_out, ssize_t* match_len_out) {
-    if (entry == NULL || score_out == NULL || match_pos_out == NULL || match_len_out == NULL) {
-        return false;
-    }
-
     *score_out = 0;
     *match_pos_out = -1;
     *match_len_out = 0;

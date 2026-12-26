@@ -932,9 +932,6 @@ ic_private bool history_snapshot_refresh(history_t* h, history_snapshot_t* snap,
 }
 
 ic_private void history_snapshot_free(history_t* h, history_snapshot_t* snap) {
-    if (snap == NULL) {
-        return;
-    }
     if (h != NULL) {
         mem_free(h->mem, snap->filtered_indices);
         mem_free(h->mem, snap->pending_entry.command);
@@ -971,9 +968,6 @@ ic_private const history_entry_t* history_snapshot_get(const history_snapshot_t*
 }
 
 ic_private ssize_t history_snapshot_count(const history_snapshot_t* snap) {
-    if (snap == NULL) {
-        return 0;
-    }
     return snap->count;
 }
 
@@ -1035,9 +1029,6 @@ static ssize_t history_entry_trim(const char* entry, ssize_t len, ssize_t* start
 }
 
 static char* history_entry_dup_trimmed(alloc_t* mem, const char* entry) {
-    if (entry == NULL) {
-        return NULL;
-    }
     ssize_t start = 0;
     const ssize_t len = history_entry_trim(entry, ic_strlen(entry), &start);
     return mem_strndup(mem, entry + start, len);
@@ -1112,9 +1103,6 @@ ic_private bool history_enable_duplicates(history_t* h, bool enable) {
 }
 
 ic_private bool history_set_fuzzy_case_sensitive(history_t* h, bool enable) {
-    if (h == NULL) {
-        return true;
-    }
     bool prev = h->fuzzy_case_sensitive;
     h->fuzzy_case_sensitive = enable;
     return prev;
@@ -1160,9 +1148,6 @@ ic_private bool history_directory_subdirs_is_enabled(const history_t* h) {
 }
 
 ic_private bool history_enable_directory_parents(history_t* h, bool enable) {
-    if (h == NULL) {
-        return false;
-    }
     bool previous = h->directory_parents;
     if (previous != enable) {
         h->directory_parents = enable;
@@ -1423,9 +1408,6 @@ static bool history_remove_at_unlocked(history_t* h, ssize_t n, ssize_t count) {
 }
 
 static void history_clear_unlocked(history_t* h) {
-    if (h == NULL) {
-        return;
-    }
     if (h->fname == NULL || history_is_disabled(h)) {
         return;
     }

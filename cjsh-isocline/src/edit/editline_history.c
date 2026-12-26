@@ -108,10 +108,6 @@ static const char k_history_search_exit_code_key[] = "code";
 static const char k_history_search_exit_code_legacy_key[] = "exit_code";
 
 static const char* history_search_entry_exit_code(const history_entry_t* entry) {
-    if (entry == NULL) {
-        return NULL;
-    }
-
     const char* exit_code = history_entry_get_metadata(entry, k_history_search_exit_code_key);
     if (exit_code == NULL || exit_code[0] == '\0') {
         exit_code = history_entry_get_metadata(entry, k_history_search_exit_code_legacy_key);
@@ -678,9 +674,6 @@ static bool history_search_sort_choices_append(ic_env_t* env,
                                                ssize_t* choice_count, ssize_t* choice_capacity,
                                                ic_history_search_sort_t sort,
                                                const char* metadata_key) {
-    if (env == NULL || choices == NULL || choice_count == NULL || choice_capacity == NULL) {
-        return false;
-    }
     if (*choice_count >= *choice_capacity) {
         ssize_t new_capacity = (*choice_capacity == 0 ? 8 : *choice_capacity * 2);
         history_search_sort_choice_t* resized =
@@ -736,10 +729,6 @@ static bool history_search_sort_choices_add_entry_metadata(ic_env_t* env,
 
 static bool history_search_set_session_sort_key(ic_env_t* env, char** sort_key,
                                                 const char* metadata_key) {
-    if (env == NULL || sort_key == NULL) {
-        return false;
-    }
-
     char* key_copy = NULL;
     if (metadata_key != NULL && metadata_key[0] != '\0') {
         key_copy = mem_strdup(env->mem, metadata_key);
@@ -756,10 +745,6 @@ static bool history_search_set_session_sort_key(ic_env_t* env, char** sort_key,
 static bool history_search_cycle_sort(ic_env_t* env, const history_snapshot_t* snap,
                                       const history_match_t* matches, ssize_t match_count,
                                       ic_history_search_sort_t* sort, char** sort_key) {
-    if (env == NULL || snap == NULL || sort == NULL || sort_key == NULL) {
-        return false;
-    }
-
     history_search_sort_choice_t* choices = NULL;
     ssize_t choice_count = 0;
     ssize_t choice_capacity = 0;

@@ -216,9 +216,6 @@ static bool sbuf_ends_with_newline(stringbuf_t* sbuf) {
 }
 
 static ssize_t logical_line_at_pos(stringbuf_t* sbuf, ssize_t pos) {
-    if (sbuf == NULL) {
-        return 0;
-    }
     ssize_t len = sbuf_len(sbuf);
     if (len <= 0) {
         return 0;

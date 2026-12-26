@@ -173,10 +173,6 @@ static bool edit_menu_mouse_prepare_key(ic_env_t* env, editor_t* eb, code_t key,
 static void edit_menu_mouse_finish(ic_env_t* env, editor_t* eb, bool want_scroll,
                                    bool* scroll_enabled, bool* suspended,
                                    bool* focus_reporting_added) {
-    if (scroll_enabled == NULL || suspended == NULL || focus_reporting_added == NULL) {
-        return;
-    }
-
     edit_menu_mouse_resume(env, eb, want_scroll, scroll_enabled, suspended);
     edit_disable_menu_mouse_scroll(env, *scroll_enabled);
     *scroll_enabled = false;
@@ -421,9 +417,6 @@ static void edit_menu_append_attr_slice(stringbuf_t* sb, const char* text, ssize
 
 static char* edit_menu_plain_text(alloc_t* mem, bbcode_t* bbcode, const char* text, ssize_t len,
                                   bool parse_bbcode) {
-    if (mem == NULL || text == NULL) {
-        return NULL;
-    }
     if (len < 0) {
         len = ic_strlen(text);
     }

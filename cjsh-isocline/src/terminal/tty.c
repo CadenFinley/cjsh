@@ -835,9 +835,6 @@ ic_private bool tty_lost_terminal(const tty_t* tty) {
 }
 
 ic_private bool tty_term_resize_event(tty_t* tty) {
-    if (tty == NULL) {
-        return true;
-    }
     if (tty->has_term_resize_event) {
         if (!tty->term_resize_event) {
             return false;

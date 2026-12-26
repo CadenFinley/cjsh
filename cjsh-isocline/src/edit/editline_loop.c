@@ -233,10 +233,6 @@ static void edit_flush_deferred_refresh(ic_env_t* env, editor_t* eb) {
 }
 
 static bool edit_should_submit_current_buffer(ic_env_t* env, editor_t* eb) {
-    if (env == NULL || eb == NULL) {
-        return true;
-    }
-
     ic_check_for_continuation_or_return_fun_t* callback = env->continuation_check_callback;
     if (callback == NULL) {
         return true;
@@ -264,9 +260,6 @@ static bool edit_prepare_submission(ic_env_t* env, editor_t* eb) {
 }
 
 static void edit_release_editor(ic_env_t* env, editor_t* eb) {
-    if (env == NULL || eb == NULL) {
-        return;
-    }
     editstate_done(env->mem, &eb->undo);
     editstate_done(env->mem, &eb->redo);
     attrbuf_free(eb->attrs);

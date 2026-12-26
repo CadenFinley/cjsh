@@ -32,9 +32,6 @@
 #define IC_VI_MAX_COUNT (10000)
 
 static void edit_vi_reset_pending(editor_t* eb) {
-    if (eb == NULL) {
-        return;
-    }
     eb->vi_count = 0;
     eb->vi_op_count = 0;
     eb->vi_pending_op = 0;
@@ -57,9 +54,6 @@ static int edit_vi_effective_count(const editor_t* eb) {
 }
 
 static void edit_vi_clamp_normal_cursor(editor_t* eb) {
-    if (eb == NULL || eb->input == NULL) {
-        return;
-    }
     ssize_t line_start = 0;
     ssize_t line_end = 0;
     if (!edit_get_line_bounds(eb, &line_start, &line_end)) {
@@ -103,9 +97,6 @@ static void edit_vi_enter_normal(ic_env_t* env, editor_t* eb) {
 }
 
 static void edit_vi_store_yank(ic_env_t* env, const char* text, ssize_t len, bool linewise) {
-    if (env == NULL) {
-        return;
-    }
     if (len < 0) {
         len = 0;
     }

@@ -102,10 +102,6 @@ static ssize_t edit_get_rowcol(ic_env_t* env, editor_t* eb, rowcol_t* rc) {
 }
 
 static ssize_t edit_available_terminal_rows(ic_env_t* env, const editor_t* eb) {
-    if (env == NULL || env->term == NULL) {
-        return 1;
-    }
-
     ssize_t available_rows = term_get_height(env->term);
     if (eb != NULL && eb->prompt_prefix_lines > 0) {
         available_rows -= eb->prompt_prefix_lines;
@@ -241,10 +237,6 @@ static bool edit_mouse_event_to_target_rowcol(ic_env_t* env, editor_t* eb,
 }
 
 static bool edit_handle_mouse_click(ic_env_t* env, editor_t* eb, const char* rendered_hint) {
-    if (env == NULL || eb == NULL || env->tty == NULL || env->term == NULL) {
-        return false;
-    }
-
     tty_mouse_event_t mouse_event;
     if (!tty_get_last_mouse_event(env->tty, &mouse_event)) {
         return false;

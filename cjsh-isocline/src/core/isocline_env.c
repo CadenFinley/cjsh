@@ -78,9 +78,6 @@ ic_private bool ic_env_apply_line_wrap_marker(ic_env_t* env, const char* marker)
 
 ic_private void ic_env_apply_prompt_markers(ic_env_t* env, const char* prompt_marker,
                                             const char* continuation_prompt_marker) {
-    if (env == NULL) {
-        return;
-    }
     if (prompt_marker == NULL) {
         prompt_marker = "> ";
     }
@@ -94,9 +91,6 @@ ic_private void ic_env_apply_prompt_markers(ic_env_t* env, const char* prompt_ma
 }
 
 ic_private void ic_env_apply_history_search_prompt(ic_env_t* env, const char* prompt_text) {
-    if (env == NULL) {
-        return;
-    }
     if (prompt_text == NULL) {
         prompt_text = ic_default_history_search_prompt;
     }
@@ -105,9 +99,6 @@ ic_private void ic_env_apply_history_search_prompt(ic_env_t* env, const char* pr
 }
 
 ic_private void ic_env_apply_command_palette_prompt(ic_env_t* env, const char* prompt_text) {
-    if (env == NULL) {
-        return;
-    }
     if (prompt_text == NULL) {
         prompt_text = ic_default_command_palette_prompt;
     }
@@ -358,9 +349,6 @@ ic_private const char* ic_env_get_whitespace_marker(ic_env_t* env) {
 
 ic_private void ic_env_set_initial_input(ic_env_t* env, const char* initial_input,
                                          size_t cursor_pos, bool cursor_pos_set) {
-    if (env == NULL) {
-        return;
-    }
     mem_free(env->mem, (void*)env->initial_input);
     env->initial_input = NULL;
     if (initial_input != NULL) {
@@ -371,9 +359,6 @@ ic_private void ic_env_set_initial_input(ic_env_t* env, const char* initial_inpu
 }
 
 ic_private void ic_env_clear_initial_input(ic_env_t* env) {
-    if (env == NULL) {
-        return;
-    }
     mem_free(env->mem, (void*)env->initial_input);
     env->initial_input = NULL;
     env->initial_cursor_pos = 0;
