@@ -9899,3 +9899,348 @@ sleep 9 & jobs %-; echo $?; kill %-; wait %- 2>/dev/null; echo $?
 [1]+  Running                    sleep 9 &
 0
 143
+=== echo options that are operands
+echo -nq a; echo -en 'a\tb'; echo; echo -nE 'c\td'; echo; echo -neE 'x\ty'; echo; echo - -n; echo -n; echo -
+--- 0
+-nq a
+a	b
+c\td
+x\ty
+- -n
+-
+=== test integer forms
+[ 1234567890123456789012 -gt 5 ]; echo $?; [ 5 -lt 12345678901234567890 ]; echo $?; [ +5 -eq 5 ]; echo $?; [ -5 -lt -4 ]; echo $?; [ - -eq 0 ] 2>/dev/null; echo $?; [ 08 -eq 8 ]; echo $?; [ ' 7 ' -eq 7 ]; echo $?
+--- 0
+2
+2
+0
+0
+2
+0
+0
+=== test operands that split
+IFS=1; x=15; [ $x -eq 5 ] 2>/dev/null; echo $?; [ "$x" -eq 15 ]; echo $?; unset IFS; y='a b'; [ $y = a ] 2>/dev/null; echo $?; z=; [ $z -eq 0 ] 2>/dev/null; echo $?; [ $z ]; echo $?; [ -n $z ]; echo $?; [ $z = a ] 2>/dev/null; echo $?
+--- 0
+2
+0
+2
+2
+1
+0
+2
+=== test operands with patterns
+touch ab ac; x='a?'; [ $x = ab ] 2>/dev/null; echo $?; x='ab*'; [ $x = ab ]; echo $?; [ "$x" = ab ]; echo $?; [ [a]b = ab ]; echo $?; [ ab = a? ] 2>/dev/null; echo $?
+--- 0
+2
+0
+1
+0
+2
+=== nounset in test
+set -u; [ $undefined1 -eq 1 ]; echo no
+--- 127
+=== nounset in expansions
+set -u; ( [ "$undefined1" = a ]; echo no ) 2>/dev/null; echo $?; ( x=$undefined2; echo no ) 2>/dev/null; echo $?; ( echo "a$undefined3" ) 2>/dev/null; echo $?; ( : ${undefined4#a} ) 2>/dev/null; echo $?; p=a; ( echo ${undefined5//$p} ) 2>/dev/null; echo $?; echo "${undefined6-ok}"
+--- 0
+1
+1
+1
+1
+1
+ok
+=== remove one character from a value
+p=a; unset v; echo "<${v//$p/}>"; v=; echo "<${v//$p/}>"; v=banana; echo "<${v//$p/}>" "<${v//$p}>"; v=xyz; echo "<${v//$p/}>"; p='?'; echo "<${v//$p/}>"; p=; echo "<${v//$p/}>"
+--- 0
+<>
+<>
+<bnn> <bnn>
+<xyz>
+<>
+<xyz>
+=== close of a readonly descriptor name
+readonly fd; exec {fd}>/dev/null; echo $?; echo next
+--- 0
+1
+next
+=== descriptor name with a failed target
+exec {fd}>${missing?bad}; echo no
+--- 127
+=== named descriptor of a group
+fd=9; { echo hi; } {fd}>file; cat file; echo $((fd > 9)); exec {fd}>&-; echo $?; echo x >&$fd; echo $?
+--- 0
+hi
+1
+0
+1
+=== assignment of values with pattern characters
+x='*'; touch f1; a=($x); echo ${#a[@]}; y=$x; echo "$y"; z=a$x; echo "$z"; b='f[1]'; echo $b; c='\f1'; echo $c; d='f1 g'; echo $d
+--- 0
+1
+*
+a*
+f1
+\f1
+f1 g
+=== failed expansion in for words
+for i in ${missing?gone}; do echo no; done; echo no
+--- 127
+=== failed expansion in a case word
+case ${missing?gone} in a) echo no;; esac; echo no
+--- 127
+=== failed expansion in a case pattern
+case a in ${missing?gone}) echo no;; esac; echo no
+--- 127
+=== failed expansion in an arithmetic for
+for ((i=${missing?gone};i<3;i++)); do echo $i; done; echo no
+--- 127
+=== arithmetic for with expansions
+n=3; for ((i=0;i<${n};i++)); do printf '%s ' $i; done; echo; for ((i=\
+0;i<\
+2;i++)); do printf '%s ' $i; done; echo; for ((;;)); do echo once; break; done; for ((i=$(echo 1); i<=$((1+1)); i+=1)); do echo $i; done
+--- 0
+0 1 2 
+0 1 
+once
+1
+2
+=== failed expansion in an arithmetic command
+(( ${missing?gone} )); echo no
+--- 127
+=== arithmetic command errors
+(( 1 / 0 )); echo $?; (( 0 )); echo $?; (( 2 ** -1 )); echo $?; (( x = 5, x-- )); echo $? $x; (( 1 +  )); echo $?
+--- 0
+1
+1
+1
+0 4
+1
+=== trace of loop heads
+set -x; for ((i=0;i<2;i++)); do :; done; (( i > 1 )); case a in b) ;; esac; [[ a == b ]]
+--- 1
+=== null bytes in a substitution
+printf 'a\0b\0' > f; x=$(cat f); echo "$x" ${#x}; y=$(printf 'c\0d'); echo "$y"; z=`printf '\0e'`; echo "$z"
+--- 0
+ab 2
+cd
+e
+=== extended patterns with expansions
+shopt -s extglob
+x=a; y=@($x|b); echo "$y"; touch a b c; echo @($x|b); echo +($x$x|$x); v='a|b'; echo @($v); case c in !($x|b)) echo m;; esac; z=c; echo ?($z)
+--- 0
+@(a|b)
+a b
+a
+a b
+m
+c
+=== arithmetic assignment limits
+x=$((9223372036854775807)); echo $x; x=$((9223372036854775807+1)); echo $x; y=a$((1+1))b; echo $y; readonly r=1; r=$((2)); echo no
+--- 1
+9223372036854775807
+-9223372036854775808
+a2b
+=== arithmetic assignment that fails
+r=$((1/0)); echo no
+--- 1
+=== arithmetic assignment with attributes
+unset q; q=$((q+1)); echo $q; declare -i n; n=$((3))+1; echo $n; declare -u up; up=$((1))a; echo $up; false; w=$(( $(echo 4; exit 3) )); echo $? $w
+--- 0
+1
+4
+1A
+3 4
+=== append of a failed expansion
+x=a; x+=${missing?gone}; echo no
+--- 127
+=== append to a scalar
+x=a; x+=b; echo $x; x+=$(echo c; exit 4); echo $? $x; readonly x; x+=d; echo no
+--- 1
+ab
+4 abc
+=== trace of appends and arrays
+set -x; x=a; x+=b; x+=; e=; e+=; y=("q r" s); y+=(t); declare -A m; m=([k]=v [l]="a b")
+--- 0
+=== associative keys from expansions
+declare -A m; m[a]=1; m[$(echo b)]=2; k='c d'; m[$k]=3; m["$k"]+=4; echo "${m[a]}${m[b]}" "${m[c d]}"; m[]=5; echo $?; echo next
+--- 1
+12 34
+=== array subscripts from expansions
+i=1; a[$i]=x; a[i+1]=y; a[$((i+2))]=z; echo "${!a[@]}" "${a[@]}"; a[${missing?gone}]=1; echo no
+--- 127
+1 2 3 x y z
+=== empty array subscript
+a=(1 2); a[]=5; echo $?; echo next
+--- 1
+=== empty subscript from an expansion
+e=; a[$e]=5; echo $? "${a[0]}"; echo next
+--- 0
+0 5
+next
+=== array literal status
+a=($(echo x y; exit 6)); echo $? ${#a[@]}; a+=($(exit 7)); echo $? ${#a[@]}; readonly a; a=(1); echo no
+--- 1
+6 2
+7 2
+=== array literal with a failed expansion
+a=(1 ${missing?gone} 3); echo no
+--- 127
+=== marker bytes in names
+touch $'q\177w' $'q\001w'; for f in q$'\177'*; do echo ${#f}; done; for f in q$'\001'*; do echo ${#f}; done; for f in q[$'\177']w; do echo ${#f}; done; x=$'\177'; echo ${#x}
+--- 0
+3
+3
+3
+1
+=== tilde in assignments
+h=$HOME; a=~:~/x:b; [ "$a" = "$h:$h/x:b" ]; echo $?; b=x:~"a":~; [ "$b" = "x:~a:$h" ]; echo $?; c=~nosuchuser:~; [ "$c" = "~nosuchuser:$h" ]; echo $?; d=~/"q":~/$a; [ "$d" = "$h/q:$h/$a" ]; echo $?; e=p~:~; [ "$e" = "p~:$h" ]; echo $?; export f=~:~/z; [ "$f" = "$h:$h/z" ]; echo $?
+--- 0
+0
+0
+0
+0
+0
+0
+=== tilde after a quoted key
+declare -A m; m['a]b']=~/x; m["c]d"]=~/y; m[e\]f]=~/z; for k in 'a]b' 'c]d' 'e]f'; do echo "${m[$k]#"$HOME"}"; done
+--- 0
+/x
+/y
+/z
+=== array text for declare
+declare -a "a=(1 2 [5]=3)"; declare -p a; v='(x y)'; declare -a b=$v; declare -p b; declare -a "c[2]=5"; declare -p c
+--- 0
+declare -a a=([0]="1" [1]="2" [5]="3")
+declare -a b=([0]="x" [1]="y")
+declare -a c=([2]="5")
+=== scalar text for declare
+declare "a=(1 2)"; echo "$a"; declare -a "a=(1 ; echo no)" 2>/dev/null; echo $?; declare -a "a=1 2"; declare -p a; declare 'a[1]=(1 2)' 2>/dev/null; echo $?
+--- 1
+(1 2)
+=== slices of the parameters
+set -- p q r; echo "${@:1:1}" "${@: -1}" "${@:2}"; echo "${*:2:1}"; unset x; echo "${@:4}" "${@:9:2}."; set -- "${@:0:3}"; echo $# "$2"; set -- "${@:0}"; echo $#
+--- 0
+p r q r
+q
+.
+3 p
+4
+=== error for an unset array
+unset a; echo "${a[@]?none}"; echo no
+--- 127
+=== default error text for an unset array
+unset a; echo "${a[*]:?}"; echo no
+--- 127
+=== errors for arrays without elements
+a=(); ( : "${@:=x}" ) 2>/dev/null; echo $?; ( : "${a[@]?}" ) 2>/dev/null; echo $?; ( : "${*?m}" ) 2>/dev/null; echo $?; ( : "${a[@]:-d}" ); echo "${a[@]:-d}" "${a[*]:+e}" "${a[@]-f}"
+--- 0
+1
+1
+1
+d  f
+=== indirect names that are unset
+unset n; ( echo ${!n} ) 2>/dev/null; echo $?; declare d; echo "<${!d}>"; ( echo "${!n[@]}" ); a=(x y); echo ${!a} 2>/dev/null; r='a[1]'; echo ${!r} ${!r#y} ${!r/y/z}; s='a[@]'; echo ${!s}; s='none[@]'; echo "<${!s}>"; ( echo ${!r=q} ) ; e=; ( echo ${!e} ) 2>/dev/null; echo $?
+--- 0
+1
+<>
+
+
+y z
+x y
+<>
+y
+1
+=== indirect names that select nothing
+r='nope[@]'; echo "${!r}."; t=nope; echo "${!t}." "${!t-def}" "${!t+set}"; ( : ${!t:=v}; echo $nope ); t='1x'; ( echo ${!t} ) 2>/dev/null; echo $?; t=; ( : ${!t=v} ) 2>/dev/null; echo $?; set -- a b; t=2; echo ${!t} ${!#}; t=@; echo "${!t}"; t=-; [ "${!t}" = "$-" ]; echo $?
+--- 0
+.
+. def 
+v
+1
+1
+b b
+a b
+0
+=== arithmetic results and separators
+IFS=-; x=$((0-12)); echo $x; echo $((0-34)); set -- $((0-56)); echo $# "$1"; IFS=5; set -- $((151)); echo $#; for i in $((252)); do echo "$i"; done; IFS=' '; set -- a$((1+1)) $((3)); echo $#
+--- 0
+ 12
+ 34
+2 
+2
+2
+2
+2
+=== errexit and a missing command
+x=1; { echo a; false; } && echo no; ! { false; } && echo yes; { nosuchcommand1; } 2>/dev/null; echo $?; set -e; nosuchcommand2 2>/dev/null; echo no
+--- 127
+a
+yes
+127
+=== errexit exceptions for a missing command
+set -e; { nosuchcommand; } 2>/dev/null || echo or; if nosuchcommand 2>/dev/null; then :; fi; echo ok; (nosuchcommand 2>/dev/null; echo no); echo no
+--- 127
+or
+ok
+=== expansions in a here-document
+x=5; cat <<A
+$x ${x} $((x+1)) `echo b` $(echo c) \$x \\ "q" ${x#5} ${missing-"d e"} ${missing-'f'}
+A
+cat <<'A'
+$x \$
+A
+cat <<<"$x ${missing-y}"; cat <<<$((x))
+--- 0
+5 5 6 b c $x \ "q"  d e 'f'
+$x \$
+5 y
+5
+=== assignment order
+a=1 b=$a; echo $b; a=2 b=$a c=${b}3 ; echo $a $b $c; PATH=/nowhere y=1; echo $y; a=${missing?gone} b=2; echo no
+--- 127
+1
+2 2 23
+1
+=== temporary assignments
+a=1; a=2 true; echo $a; f() { echo "in $a"; }; a=3 f; echo $a; a=4 eval 'echo $a'; echo $a; readonly z=1; z=2 true; echo $?
+--- 0
+1
+in 3
+1
+4
+1
+0
+=== substitution that ends the shell
+x=$(echo a; kill -s TERM $$ 2>/dev/null; echo b); echo no
+--- -15
+=== trap in expansions
+trap 'echo usr1' USR1; x=$(kill -s USR1 $$; echo v); echo $x; y=(1 $(kill -s USR1 $$)); echo ${y[@]}; for i in 1 $(kill -s USR1 $$) 2; do echo $i; done; case $(kill -s USR1 $$; echo q) in q) echo m;; esac
+--- 0
+usr1
+v
+usr1
+1
+usr1
+1
+2
+usr1
+m
+=== signal in an append
+trap 'echo term; exit 3' TERM; x=1; x+=$(kill -s TERM $$; echo v); echo no
+--- 3
+term
+=== signal in an arithmetic for
+trap 'echo term; exit 4' TERM; for ((i=$(kill -s TERM $$; echo 1);i<3;i++)); do echo $i; done; echo no
+--- 4
+term
+=== signal in a loop condition
+trap 'echo term; exit 5' TERM; while kill -s TERM $$; do echo no; done; echo no
+--- 5
+term
+=== signal in an array literal
+trap 'echo term; exit 6' TERM; a=([1]=$(kill -s TERM $$; echo 1)); echo no
+--- 6
+term
+=== signal in an arithmetic assignment
+trap 'echo term; exit 7' TERM; n=$(( $(kill -s TERM $$; echo 1) + 1 )); echo no
+--- 7
+term
