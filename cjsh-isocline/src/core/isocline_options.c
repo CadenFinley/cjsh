@@ -176,18 +176,12 @@ ic_public bool ic_enable_beep(bool enable) {
     if (env == NULL) {
         return false;
     }
-    if (env->term == NULL) {
-        return false;
-    }
     return term_enable_beep(env->term, enable);
 }
 
 ic_public bool ic_enable_color(bool enable) {
     ic_env_t* env = ic_get_env();
     if (env == NULL) {
-        return false;
-    }
-    if (env->term == NULL) {
         return false;
     }
     return term_enable_color(env->term, enable);

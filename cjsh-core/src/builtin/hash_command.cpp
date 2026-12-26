@@ -100,6 +100,11 @@ int hash_command(const std::vector<std::string>& args) {
         return 0;
     }
 
+    if (!config::is_posix_mode() && !shell->get_shell_option(ShellOption::Hashall)) {
+        print_error({ErrorType::RUNTIME_ERROR, "hash", "hashing disabled", {}});
+        return 1;
+    }
+
     bool reset_cache = false;
     bool delete_entries = false;
     bool reusable_format = false;
@@ -165,6 +170,10 @@ int hash_command(const std::vector<std::string>& args) {
                      {}});
         return 1;
     }
+    if (targets.empty() && manual_path.has_value()) {
+        print_error({ErrorType::INVALID_ARGUMENT, "hash", "-p requires a command name", {}});
+        return 2;
+    }
 
     if (print_targets) {
         int status = 0;
@@ -174,6 +183,8 @@ int hash_command(const std::vector<std::string>& args) {
             if (!found.has_value()) {
                 print_error({ErrorType::UNKNOWN_ERROR, "hash", name + ": not found", {}});
                 status = 1;
+            } else if (reusable_format) {
+                std::cout << "builtin hash -p " << *found << ' ' << name << '\n';
             } else if (show_names) {
                 std::cout << name << '\t' << *found << '\n';
             } else {
@@ -212,16 +223,6 @@ int hash_command(const std::vector<std::string>& args) {
 
     int status = 0;
     for (const auto& name : targets) {
-        if (reusable_format) {
-            auto found = cjsh_filesystem::get_path_hash_entry(name);
-            if (found.has_value()) {
-                std::cout << "builtin hash -p " << *found << ' ' << name << '\n';
-            } else {
-                print_error({ErrorType::UNKNOWN_ERROR, "hash", name + ": not found", {}});
-                status = 1;
-            }
-            continue;
-        }
         // A path, a function, and a builtin need no search in PATH.
         if (name.find('/') != std::string::npos || runs_without_search(name)) {
             continue;

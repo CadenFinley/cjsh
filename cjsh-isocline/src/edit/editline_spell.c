@@ -265,9 +265,6 @@ static bool edit_try_spell_correct(ic_env_t* env, editor_t* eb) {
 }
 
 static bool edit_try_spell_correct_on_enter(ic_env_t* env, editor_t* eb) {
-    if (env == NULL || eb == NULL) {
-        return false;
-    }
     if (!env->spell_correct || !env->spell_correct_on_enter) {
         return false;
     }

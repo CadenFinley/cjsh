@@ -434,16 +434,16 @@ bool path_is_executable(const std::filesystem::path& candidate) {
 }  // namespace
 
 namespace {
+// POSIX: an empty PATH entry is the working directory. An empty string has no entries.
 template <typename Callback>
 bool for_each_path_segment(std::string_view path_str, Callback&& callback) {
-    size_t start = 0;
-    while (start < path_str.size()) {
-        size_t pos = path_str.find(':', start);
-        size_t end = (pos != std::string::npos) ? pos : path_str.size();
-        if (callback(path_str.substr(start, end - start))) {
+    for (size_t begin = 0; !path_str.empty() && begin <= path_str.size();) {
+        const size_t end = std::min(path_str.find(':', begin), path_str.size());
+        const std::string_view segment = path_str.substr(begin, end - begin);
+        if (callback(segment.empty() ? std::string_view(".") : segment)) {
             return true;
         }
-        start = (pos != std::string::npos) ? pos + 1 : path_str.size();
+        begin = end + 1;
     }
     return false;
 }
@@ -482,46 +482,28 @@ struct CachedExecutable {
     bool manually_added{false};
 };
 
+// The result is empty only when PATH is unset. The value "" names the working directory.
 std::string current_path_env_value() {
-    return cjsh_env::get_shell_variable_value("PATH");
+    std::string value = cjsh_env::get_shell_variable_value("PATH");
+    return value.empty() && cjsh_env::shell_variable_is_set("PATH") ? "." : value;
 }
 
 bool is_cacheable_command(const std::string& name) {
     return !name.empty() && name.find('/') == std::string::npos;
 }
 
+// A command name with a slash is its own path. The program gets this name in $0.
 std::string resolve_explicit_command(const std::string& name) {
-    if (name.empty()) {
-        return {};
-    }
-
-    if (name.front() == '/' && name.find("//") == std::string::npos &&
-        name.find("/.") == std::string::npos) {
-        struct stat st{};
-        if (::stat(name.c_str(), &st) == 0 && !S_ISDIR(st.st_mode) &&
-            ::access(name.c_str(), X_OK) == 0) {
-            return name;
-        }
-        return {};
-    }
-
-    std::filesystem::path candidate(name);
-    if (!candidate.is_absolute()) {
-        candidate = std::filesystem::path(safe_current_directory()) / candidate;
-    }
-    candidate = candidate.lexically_normal();
-
-    return path_is_executable(candidate) ? candidate.string() : std::string{};
+    struct stat st{};
+    const bool executable =
+        ::stat(name.c_str(), &st) == 0 && !S_ISDIR(st.st_mode) && ::access(name.c_str(), X_OK) == 0;
+    return executable ? name : std::string{};
 }
 
-// preserve PATH order and stop at the first executable candidate. this lookup
-// skips empty components; it does not reinterpret them as the current directory.
+// preserve PATH order and stop at the first executable candidate.
 std::string scan_path_for_command(const std::string& name, std::string_view path_value) {
     std::string resolved;
     (void)for_each_path_segment(path_value, [&](std::string_view raw_segment) {
-        if (raw_segment.empty()) {
-            return false;
-        }
         std::filesystem::path directory_path(raw_segment);
         std::filesystem::path candidate = directory_path / name;
         if (path_is_executable(candidate)) {
@@ -939,7 +921,7 @@ class PathHashCache {
             interactive_entries_.reserve(1536);
             interactive_hash_table_.assign(4096, kInvalidNameIdx);
             (void)for_each_path_segment(path_value, [&](std::string_view raw_segment) {
-                if (raw_segment.empty() || !visited.emplace(raw_segment).second) {
+                if (!visited.emplace(raw_segment).second) {
                     return false;
                 }
                 std::string dir_str(raw_segment);
@@ -990,12 +972,12 @@ class PathHashCache {
     }
 
     // PATH changes invalidate every lookup layer. cwd matters only when a
-    // nonempty relative PATH component can resolve to a different directory.
+    // relative PATH component can resolve to a different directory.
     void ensure_snapshot_locked(const std::string& current_path) {
         if (current_path != path_snapshot_) {
             relative_path_ = false;
             (void)for_each_path_segment(current_path, [&](std::string_view segment) {
-                relative_path_ = !segment.empty() && segment.front() != '/';
+                relative_path_ = segment.front() != '/';
                 return relative_path_;
             });
         }
@@ -1015,10 +997,6 @@ class PathHashCache {
         }
 
         (void)for_each_path_segment(path_value, [&](std::string_view raw_segment) {
-            if (raw_segment.empty()) {
-                return false;
-            }
-
             std::filesystem::path directory_path(raw_segment);
             if (!path_is_directory(directory_path)) {
                 return false;
@@ -1466,6 +1444,8 @@ Result<void> setup_here_document_stdin(std::string_view content, int target_fd) 
         ScopedFd reader(pipe_fds[0]);
         ScopedFd writer(pipe_fds[1]);
         auto written = write_all(writer.get(), content);
+        // The target can be the number of the writer, which must not close it later.
+        safe_close(writer.release());
         return written.is_error() ? written : install_here_input(reader, target_fd);
     }
 
@@ -1808,6 +1788,13 @@ std::string find_executable_in_path(const std::string& name) {
     return resolve_command_with_cache(name, CacheUsage::Query);
 }
 
+std::string absolute_command_path(const std::string& path) {
+    if (path.empty() || path.front() == '/') {
+        return path;
+    }
+    return (std::filesystem::path(safe_current_directory()) / path).lexically_normal().string();
+}
+
 const std::string& default_utility_path() {
     static const std::string default_path = [] {
         std::string value(confstr(_CS_PATH, nullptr, 0), '\0');
@@ -1831,17 +1818,7 @@ std::string find_executable_in_path_string(const std::string& name, std::string_
     if (!is_cacheable_command(name)) {
         return resolve_explicit_command(name);
     }
-    // POSIX: an empty PATH entry is the working directory.
-    for (size_t begin = 0; begin <= path_value.size();) {
-        const size_t end = std::min(path_value.find(':', begin), path_value.size());
-        const std::string_view entry = path_value.substr(begin, end - begin);
-        std::string resolved = scan_path_for_command(name, entry.empty() ? "." : entry);
-        if (!resolved.empty()) {
-            return resolved;
-        }
-        begin = end + 1;
-    }
-    return {};
+    return scan_path_for_command(name, path_value.empty() ? "." : path_value);
 }
 
 std::string resolve_executable_for_execution(const std::string& name) {

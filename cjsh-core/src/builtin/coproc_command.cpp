@@ -133,6 +133,10 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
         if (child_input < 0 || child_output < 0 ||
             cjsh_filesystem::move_fd(child_input, STDIN_FILENO).is_error() ||
             cjsh_filesystem::move_fd(child_output, STDOUT_FILENO).is_error()) {
+            print_error({ErrorType::RUNTIME_ERROR,
+                         "coproc",
+                         "failed to connect pipes: " + std::string(std::strerror(errno)),
+                         {}});
             _exit(1);
         }
         int status = 0;
@@ -172,16 +176,12 @@ int launch_coprocess(const std::string& variable_name, const std::string& comman
     return 0;
 }
 
-bool check_coprocess_support(Shell* shell) {
+bool check_coprocess_support() {
     if (config::is_posix_mode()) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "coproc",
                      "'coproc' is not available in POSIX mode",
                      {"Run without --posix to use coprocesses"}});
-        return false;
-    }
-    if (shell == nullptr || shell->get_interpreter() == nullptr) {
-        print_error({ErrorType::RUNTIME_ERROR, "coproc", "shell interpreter not available", {}});
         return false;
     }
     return true;
@@ -191,11 +191,11 @@ bool check_coprocess_support(Shell* shell) {
 
 int run_coprocess(const std::string& name, const std::string& display, Shell* shell,
                   const std::function<int()>& child) {
-    return check_coprocess_support(shell) ? launch_coprocess(name, display, shell, child) : 1;
+    return check_coprocess_support() ? launch_coprocess(name, display, shell, child) : 1;
 }
 
 int coproc_command(const std::vector<std::string>& args, Shell* shell) {
-    if (!check_coprocess_support(shell)) {
+    if (!check_coprocess_support()) {
         return 1;
     }
     if (builtin_handle_help(

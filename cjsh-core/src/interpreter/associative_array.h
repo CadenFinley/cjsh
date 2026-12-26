@@ -42,7 +42,6 @@ class AssociativeArray {
     // Return the value of KEY. Insert an empty value if there is none.
     std::string& operator[](const std::string& key);
     const std::string* find(const std::string& key) const;
-    std::string* find(const std::string& key);
     bool erase(const std::string& key);
     void clear() {
         items_.clear();

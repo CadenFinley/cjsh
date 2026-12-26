@@ -91,11 +91,6 @@ const std::string* AssociativeArray::find(const std::string& key) const {
     return item == items_.end() ? nullptr : &item->second.value;
 }
 
-std::string* AssociativeArray::find(const std::string& key) {
-    const auto item = items_.find(key);
-    return item == items_.end() ? nullptr : &item->second.value;
-}
-
 bool AssociativeArray::erase(const std::string& key) {
     return items_.erase(key) > 0;
 }

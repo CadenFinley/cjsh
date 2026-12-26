@@ -158,7 +158,7 @@ EOF
         fail_test "declare -fx child bash execution (status=$status, out=$out)"
     fi
 fi
-run_expect_fail "declare function mode rejects -g combination" "declare -fg fn" "incompatible option combination for function mode"
+run_expect_output_contains "declare function mode accepts -g" "fn() { :; }; declare -fg fn" "fn ()"
 
 run_expect_fail "declare rejects invalid assignment identifier" "declare 1bad=value" "invalid variable name"
 run_expect_fail "declare rejects invalid bare identifier" "declare bad-name" "invalid variable name"

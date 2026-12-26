@@ -467,15 +467,16 @@ constexpr std::array<BuiltinEntry, 78> kBuiltins = {{
      kFlagPosixRestricted},
 }};
 
-constexpr bool builtins_are_sorted() {
-    for (size_t i = 1; i < kBuiltins.size(); ++i) {
-        if (kBuiltins[i - 1].name >= kBuiltins[i].name) {
-            return false;
+static_assert(
+    [] {
+        for (size_t i = 1; i < kBuiltins.size(); ++i) {
+            if (kBuiltins[i - 1].name >= kBuiltins[i].name) {
+                return false;
+            }
         }
-    }
-    return true;
-}
-static_assert(builtins_are_sorted(), "kBuiltins must stay sorted by name");
+        return true;
+    }(),
+    "kBuiltins must stay sorted by name");
 
 struct FirstCharRange {
     std::uint8_t begin = 0;

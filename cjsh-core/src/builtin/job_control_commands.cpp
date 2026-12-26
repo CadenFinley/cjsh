@@ -213,7 +213,7 @@ int bg_command(const std::vector<std::string>& args) {
                          "bg",
                          std::to_string(job_id) + ": job already running",
                          {"Use 'jobs' to list job states"}});
-            had_error = true;
+            had_error |= job->state.load(std::memory_order_relaxed) != JobState::RUNNING;
             continue;
         }
 
@@ -493,43 +493,19 @@ int wait_command(const std::vector<std::string>& args) {
     bool force_completion = false;
     std::string result_variable;
     size_t operand_index = 1;
-    for (; operand_index < args.size(); ++operand_index) {
-        const std::string& arg = args[operand_index];
-        if (arg == "--") {
-            ++operand_index;
-            break;
+    std::vector<BuiltinParsedShortOption> options;
+    if (!builtin_parse_short_options_ex(
+            args, operand_index, "wait",
+            [](char option) { return option == 'n' || option == 'f' || option == 'p'; },
+            [](char option) { return option == 'p'; }, options)) {
+        return 2;
+    }
+    for (const auto& option : options) {
+        wait_next = wait_next || option.option == 'n';
+        force_completion = force_completion || option.option == 'f';
+        if (option.option == 'p') {
+            result_variable = option.value.value_or("");
         }
-        if (arg == "-n") {
-            wait_next = true;
-            continue;
-        }
-        if (arg == "-f") {
-            force_completion = true;
-            continue;
-        }
-        if (arg == "-p" || arg.rfind("-p", 0) == 0) {
-            if (arg == "-p") {
-                if (++operand_index >= args.size()) {
-                    print_error({ErrorType::INVALID_ARGUMENT,
-                                 "wait",
-                                 "-p requires a variable name",
-                                 {"Usage: wait [-fn] [-p VARNAME] [ID ...]"}});
-                    return 2;
-                }
-                result_variable = args[operand_index];
-            } else {
-                result_variable = arg.substr(2);
-            }
-            continue;
-        }
-        if (!arg.empty() && arg[0] == '-') {
-            print_error({ErrorType::INVALID_ARGUMENT,
-                         "wait",
-                         "invalid option: " + arg,
-                         {"Usage: wait [-fn] [-p VARNAME] [ID ...]"}});
-            return 2;
-        }
-        break;
     }
 
     if (!result_variable.empty()) {
@@ -1002,7 +978,8 @@ std::string kill_signal_list_text() {
     return out.str();
 }
 
-// The numbered table of Bash, with five signals per line.
+}  // namespace
+
 std::string kill_signal_table_text() {
     const auto names = SignalHandler::trap_signal_names();
     const std::map<int, std::string> signals(names.begin(), names.end());
@@ -1018,8 +995,6 @@ std::string kill_signal_table_text() {
     }
     return out.str();
 }
-
-}  // namespace
 
 int jobname_command(const std::vector<std::string>& args) {
     if (builtin_handle_help(
@@ -1193,46 +1168,14 @@ int kill_command(const std::vector<std::string>& args) {
         auto& job_manager = JobManager::instance();
         job_manager.update_job_statuses();
 
-        auto is_stop_signal = [](int sig) {
-            switch (sig) {
-#ifdef SIGSTOP
-                case SIGSTOP:
-                    return true;
-#endif
-#ifdef SIGTSTP
-                case SIGTSTP:
-                    return true;
-#endif
-#ifdef SIGTTIN
-                case SIGTTIN:
-                    return true;
-#endif
-#ifdef SIGTTOU
-                case SIGTTOU:
-                    return true;
-#endif
-                default:
-                    return false;
-            }
-        };
-
-        auto is_continue_signal = [](int sig) {
-#ifdef SIGCONT
-            return sig == SIGCONT;
-#else
-            (void)sig;
-            return false;
-#endif
-        };
-
         auto update_job_state_after_signal = [&](const std::shared_ptr<JobControlJob>& job) {
             if (!job) {
                 return;
             }
-            if (is_stop_signal(signal)) {
+            if (signal == SIGSTOP || signal == SIGTSTP || signal == SIGTTIN || signal == SIGTTOU) {
                 job->state.store(JobState::STOPPED, std::memory_order_relaxed);
                 job->stop_signal = signal;
-            } else if (is_continue_signal(signal)) {
+            } else if (signal == SIGCONT) {
                 job->mark_running();
             }
         };

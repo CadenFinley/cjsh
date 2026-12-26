@@ -50,7 +50,7 @@ check 'shortest and longest prefix' 'ba|a' 'v=aba; printf "%s|%s" "${v#@(a|ab)}"
 check 'shortest and longest suffix' 'ab|a' 'v=aba; printf "%s|%s" "${v%@(a|ba)}" "${v%%@(a|ba)}"'
 check 'continuation after group' 'X' 'v=ab; printf "%s" "${v/@(a|ab)b/X}"'
 check 'nested optional groups' 'XXX' 'v=aba; printf "%s" "${v//@(a|?(b))/X}"'
-check 'empty optional match advances' 'XbXbX' 'v=bb; printf "%s" "${v//?(a)/X}"'
+check 'empty optional match advances' 'XbXb' 'v=bb; printf "%s" "${v//?(a)/X}"'
 check 'anchored replacement' 'Xc|cX' 'v=abc; w=cab; printf "%s|%s" "${v/#@(a|ab)/X}" "${w/%@(b|ab)/X}"'
 check 'repetition fallback' 'Xc' 'v=abbac; printf "%s" "${v/+(a|b)/X}"'
 check 'disabled extended globs stay literal' 'a|X' 'shopt -u extglob > /dev/null; v=a; w="@(a|b)"; printf "%s|%s" "${v//@(a|b)/X}" "${w//@(a|b)/X}"'

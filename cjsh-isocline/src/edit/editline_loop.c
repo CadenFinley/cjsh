@@ -212,8 +212,7 @@ static bool edit_update_status_message(ic_env_t* env, editor_t* eb) {
 
 // Text keys and backspace only edit the buffer. A burst of them can share one redraw.
 static bool edit_key_is_burst_edit(code_t c) {
-    unicode_t u = 0;
-    return c == KEY_BACKSP || (code_is_unicode(c, &u) && ((u >= ' ' && u < 0x7F) || u >= 0xA0));
+    return c == KEY_BACKSP || code_is_unicode(c, NULL);
 }
 
 // Do the hint, status, and redraw that typed-ahead keys postponed.
@@ -233,10 +232,6 @@ static void edit_flush_deferred_refresh(ic_env_t* env, editor_t* eb) {
 }
 
 static bool edit_should_submit_current_buffer(ic_env_t* env, editor_t* eb) {
-    if (env == NULL || eb == NULL) {
-        return true;
-    }
-
     ic_check_for_continuation_or_return_fun_t* callback = env->continuation_check_callback;
     if (callback == NULL) {
         return true;
@@ -264,9 +259,6 @@ static bool edit_prepare_submission(ic_env_t* env, editor_t* eb) {
 }
 
 static void edit_release_editor(ic_env_t* env, editor_t* eb) {
-    if (env == NULL || eb == NULL) {
-        return;
-    }
     editstate_done(env->mem, &eb->undo);
     editstate_done(env->mem, &eb->redo);
     attrbuf_free(eb->attrs);
@@ -294,8 +286,6 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     memset(&eb, 0, sizeof(eb));
     eb.mem = env->mem;
     eb.input = sbuf_new(env->mem);
-    // Show control bytes in the input as "^[" so they never reach the terminal raw.
-    sbuf_set_caret_controls(eb.input, true);
     eb.extra = sbuf_new(env->mem);
     eb.status = sbuf_new(env->mem);
     eb.status_shortcuts = sbuf_new(env->mem);
@@ -303,6 +293,14 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     eb.hint = sbuf_new(env->mem);
     eb.hint_help = sbuf_new(env->mem);
     eb.history_prefix = sbuf_new(env->mem);
+    if (eb.input == NULL || eb.extra == NULL || eb.status == NULL || eb.status_shortcuts == NULL ||
+        eb.mouse_status == NULL || eb.hint == NULL || eb.hint_help == NULL ||
+        eb.history_prefix == NULL) {
+        edit_release_editor(env, &eb);
+        return NULL;
+    }
+    // Show control bytes in the input as "^[" so they never reach the terminal raw.
+    sbuf_set_caret_controls(eb.input, true);
     // A foreground command can receive SIGWINCH while the editor is inactive.
     (void)term_update_dim(env->term);
     eb.termw = term_get_width(env->term);
@@ -407,14 +405,6 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
         }
     } else {
         seeded_multiline_lines = apply_default_multiline_start_lines(env, &eb);
-    }
-
-    if (eb.input == NULL || eb.extra == NULL || eb.status == NULL || eb.status_shortcuts == NULL ||
-        eb.mouse_status == NULL || eb.hint == NULL || eb.hint_help == NULL ||
-        eb.history_prefix == NULL) {
-        env->current_editor = NULL;
-        edit_release_editor(env, &eb);
-        return NULL;
     }
 
     if (!(env->no_highlight && env->no_bracematch)) {
@@ -644,8 +634,7 @@ edit_loop_entry:
                 unicode_t uchr = 0;
                 if (c == KEY_TAB || (c == KEY_LINEFEED && !env->singleline_only)) {
                     edit_insert_unicode(env, &eb, c == KEY_TAB ? '\t' : '\n');
-                } else if (code_is_unicode(c, &uchr) &&
-                           ((uchr >= ' ' && uchr < 0x7F) || uchr >= 0xA0)) {
+                } else if (code_is_unicode(c, &uchr)) {
                     edit_insert_unicode(env, &eb, uchr);
                 }
                 continue;

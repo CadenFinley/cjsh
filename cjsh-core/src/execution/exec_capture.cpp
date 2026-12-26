@@ -58,6 +58,7 @@
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
+#include "error_out.h"
 #include "exec_internal.h"
 #include "job_control.h"
 #include "parser.h"
@@ -141,10 +142,16 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         shell->mark_terminal_dirty();
     }
     CommandOutput result{"", -1, false};
+    const auto report_failure = [&](const std::string& message) {
+        if (!suppress_stderr) {
+            print_error({ErrorType::RUNTIME_ERROR, "command substitution", message, {}});
+        }
+    };
 
     int pipefd[2];
     auto pipe_result = cjsh_filesystem::create_pipe_cloexec(pipefd);
     if (pipe_result.is_error()) {
+        report_failure(pipe_result.error());
         return result;
     }
     int stderr_pipefd[2] = {-1, -1};
@@ -161,6 +168,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
     const pid_t parent_pid = getpid();
     pid_t pid = SignalHandler::fork_substitution_member();
     if (pid == -1) {
+        report_failure("failed to fork process: " + std::string(std::strerror(errno)));
         cjsh_filesystem::close_pipe(pipefd);
         cjsh_filesystem::close_pipe(stderr_pipefd);
         return result;
@@ -183,6 +191,7 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         // a closed stdout or stderr in the parent can make a pipe end use that number.
         auto dup_result = cjsh_filesystem::move_fd(pipefd[1], STDOUT_FILENO);
         if (dup_result.is_error()) {
+            report_failure(dup_result.error());
             _exit(127);
         }
 

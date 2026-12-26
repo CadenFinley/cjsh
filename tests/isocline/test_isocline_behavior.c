@@ -3289,16 +3289,10 @@ static bool test_prompt_refresh_setting(void) {
 
 static bool test_beep_toggle_roundtrip(void) {
     ic_env_t* env = ensure_env();
-    if (env == NULL || env->term == NULL) {
+    if (env == NULL) {
         return false;
     }
 
-    term_t* saved = env->term;
-    env->term = NULL;
-    const bool beep = ic_enable_beep(true);
-    const bool color = ic_enable_color(true);
-    env->term = saved;
-    EXPECT_FALSE(beep || color, "beep and color require a terminal backend");
     const bool previous = ic_enable_beep(false);
     const bool was_disabled = ic_enable_beep(true);
     const bool was_enabled = ic_enable_beep(previous);

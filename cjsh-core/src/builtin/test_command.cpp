@@ -27,11 +27,9 @@
 */
 
 #include "test_command.h"
+#include "double_bracket_command.h"
 #include "error_out.h"
-#include "interpreter.h"
-#include "shell.h"
 #include "shell_dialect.h"
-#include "shell_env.h"
 #include "test_expression_utils.h"
 
 #include <unistd.h>
@@ -129,19 +127,7 @@ bool evaluate_unary_op(const std::string& op, const std::string& arg) {
         return isatty(static_cast<int>(fd)) != 0;
     }
     if (!config::is_posix_mode()) {
-        if (op == "-v") {
-            if (shell != nullptr && shell->get_interpreter() != nullptr) {
-                return shell->get_interpreter()->get_variable_manager().variable_is_set(arg);
-            }
-            return cjsh_env::shell_variable_is_set(arg);
-        }
-        if (op == "-o") {
-            if (arg == "history") {
-                return config::interactive_mode && config::history_enabled;
-            }
-            const auto option = parse_shell_option(arg);
-            return option.has_value() && shell != nullptr && shell->get_shell_option(*option);
-        }
+        return evaluate_unary_condition(op, arg);
     }
     return test_expression_utils::evaluate_unary_operator(op, arg);
 }
@@ -245,7 +231,7 @@ bool is_binary_op(const std::string& s) {
 }
 
 bool is_unary_op(const std::string& s) {
-    if (!config::is_posix_mode() && (s == "-v" || s == "-o")) {
+    if (!config::is_posix_mode() && (s == "-v" || s == "-o" || s == "-R")) {
         return true;
     }
     return test_expression_utils::is_unary_operator(s);

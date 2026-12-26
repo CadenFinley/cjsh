@@ -28,9 +28,6 @@
 
 #include "interpreter_utils.h"
 
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <cctype>
 #include <csignal>
@@ -122,15 +119,6 @@ std::string strip_inline_comment(const std::string& s) {
         comment_start = find_inline_comment_start(result, newline + 1, std::string::npos);
     }
     return result;
-}
-
-std::string process_line_for_validation(const std::string& line) {
-    return trim(strip_inline_comment(line));
-}
-
-bool is_readable_file(const std::string& path) {
-    struct stat st{};
-    return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && access(path.c_str(), R_OK) == 0;
 }
 
 // run the ERR trap for a failed command in a context where errexit would apply.

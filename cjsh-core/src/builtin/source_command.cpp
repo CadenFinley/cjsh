@@ -43,6 +43,7 @@
 #include "builtin_option_parser.h"
 #include "error_out.h"
 #include "flags.h"
+#include "interpreter.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -131,6 +132,10 @@ int source_command(const std::vector<std::string>& args) {
         flags::ScopedPositionalParameters positional_params(
             std::vector<std::string>(args.begin() + file_index + 1, args.end()));
         status = shell->execute_script_file(target_path);
+        // As in Bash, "set" in the file changes the parameters of the shell, but not of a function.
+        if (!shell->get_interpreter()->in_function_scope()) {
+            positional_params.keep_assignment();
+        }
     }
     if (trap_manager_has_active_return_trap()) {
         trap_manager_execute_return_trap(status, true);

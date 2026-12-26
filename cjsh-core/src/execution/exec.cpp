@@ -1683,6 +1683,15 @@ void flush_standard_streams_before_fork() {
     }
     script_dispatch::exec_command_file(args, cached_path);
     int saved_errno = errno;
+    // As in bash, a script whose interpreter does not exist is found but cannot start.
+    if (saved_errno == ENOENT && !config::is_posix_mode() && cached_path != nullptr &&
+        access(cached_path, F_OK) == 0) {
+        print_error({ErrorType::RUNTIME_ERROR,
+                     args[0],
+                     std::string("bad interpreter: ") + strerror(saved_errno),
+                     {}});
+        _exit(126);
+    }
     report_exec_failure(args, saved_errno);
 }
 
@@ -2790,10 +2799,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     const size_t prefix = cmd.collect_env_assignments(env_assignments);
                     const bool has_temporary_env = strip_temporary_env_assignments(
                         cmd, prefix, cmd.args.size(), env_assignments);
-                    if (cmd.args.empty() && !cmd.tree_action) {
-                        child_exit_with_error(
-                            ErrorType::INVALID_ARGUMENT, "",
-                            "command " + std::to_string(i + 1) + " in pipeline is empty");
+                    if (!cmd.tree_action && !has_temporary_env && prefix == cmd.args.size()) {
+                        // The words expand to nothing. The redirections still apply.
+                        cmd.args.clear();
+                        cmd.tree_action = [status = cmd.empty_command_status] { return status; };
                     }
                     if (!cjsh_env::remove_readonly_assignments(env_assignments, true)) {
                         _exit(1);

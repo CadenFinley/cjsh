@@ -215,7 +215,7 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
 
     if (opts.function_mode && (opts.array_action == AttributeAction::Set ||
                                opts.associative_action == AttributeAction::Set ||
-                               opts.nameref_action == AttributeAction::Set || opts.global_scope)) {
+                               opts.nameref_action == AttributeAction::Set)) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      command_name,
                      "incompatible option combination for function mode",
@@ -333,15 +333,8 @@ int handle_function_mode(const std::vector<std::string>& args, size_t operand_st
     return success ? 0 : 1;
 }
 
-std::vector<std::string> collect_printable_variable_names(ShellScriptInterpreter* interpreter,
-                                                          bool global_only) {
-    std::vector<std::string> names;
-    if (interpreter == nullptr) {
-        return names;
-    }
-
-    names = global_only ? interpreter->get_variable_manager().get_global_variable_names()
-                        : interpreter->get_variable_manager().get_variable_names();
+std::vector<std::string> collect_printable_variable_names(ShellScriptInterpreter* interpreter) {
+    std::vector<std::string> names = interpreter->get_variable_manager().get_variable_names();
     (void)names.erase(
         std::remove_if(names.begin(), names.end(),
                        [](const std::string& name) { return !is_valid_identifier(name); }),
@@ -356,34 +349,20 @@ bool variable_matches_print_filter(const std::string& name, const DeclareOptions
         return false;
     }
 
-    if (opts.export_action == AttributeAction::Set &&
-        !interpreter->get_variable_manager().is_exported(name)) {
+    const auto& variables = interpreter->get_variable_manager();
+    if (opts.export_action == AttributeAction::Set && !variables.is_exported(name)) {
         return false;
     }
-
-    auto* variable_manager =
-        interpreter == nullptr ? nullptr : &interpreter->get_variable_manager();
-    const bool global_only = opts.global_scope;
-    if (opts.nameref_action == AttributeAction::Set &&
-        (variable_manager == nullptr || !(global_only ? variable_manager->is_global_nameref(name)
-                                                      : variable_manager->is_nameref(name)))) {
+    if (opts.nameref_action == AttributeAction::Set && !variables.is_nameref(name)) {
         return false;
     }
-    if (opts.array_action == AttributeAction::Set &&
-        (variable_manager == nullptr ||
-         !(global_only ? variable_manager->is_global_indexed_array(name)
-                       : variable_manager->is_indexed_array(name)))) {
+    if (opts.array_action == AttributeAction::Set && !variables.is_indexed_array(name)) {
         return false;
     }
-    if (opts.associative_action == AttributeAction::Set &&
-        (variable_manager == nullptr ||
-         !(global_only ? variable_manager->is_global_associative_array(name)
-                       : variable_manager->is_associative_array(name)))) {
+    if (opts.associative_action == AttributeAction::Set && !variables.is_associative_array(name)) {
         return false;
     }
-    const std::uint8_t var_attrs =
-        variable_manager != nullptr ? variable_manager->get_variable_attributes(name, global_only)
-                                    : VariableManager::AttrNone;
+    const std::uint8_t var_attrs = variables.get_variable_attributes(name);
     if (opts.integer_action == AttributeAction::Set &&
         (var_attrs & VariableManager::AttrInteger) == 0) {
         return false;
@@ -404,23 +383,13 @@ bool variable_matches_print_filter(const std::string& name, const DeclareOptions
     return true;
 }
 
-void print_variable_declaration(const std::string& name, ShellScriptInterpreter* interpreter,
-                                bool global_only) {
+void print_variable_declaration(const std::string& name, ShellScriptInterpreter* interpreter) {
     std::string attrs;
-    auto* variable_manager =
-        interpreter == nullptr ? nullptr : &interpreter->get_variable_manager();
-    const bool is_nameref =
-        variable_manager != nullptr && (global_only ? variable_manager->is_global_nameref(name)
-                                                    : variable_manager->is_nameref(name));
-    const bool is_associative = !is_nameref && variable_manager != nullptr &&
-                                (global_only ? variable_manager->is_global_associative_array(name)
-                                             : variable_manager->is_associative_array(name));
-    const bool is_indexed = !is_nameref && variable_manager != nullptr &&
-                            (global_only ? variable_manager->is_global_indexed_array(name)
-                                         : variable_manager->is_indexed_array(name));
-    const std::uint8_t var_attrs =
-        variable_manager != nullptr ? variable_manager->get_variable_attributes(name, global_only)
-                                    : VariableManager::AttrNone;
+    const auto& variables = interpreter->get_variable_manager();
+    const bool is_nameref = variables.is_nameref(name);
+    const bool is_associative = !is_nameref && variables.is_associative_array(name);
+    const bool is_indexed = !is_nameref && variables.is_indexed_array(name);
+    const std::uint8_t var_attrs = variables.get_variable_attributes(name);
     // Bash prints the attribute letters in this order.
     if (is_associative) {
         attrs.push_back('A');
@@ -436,8 +405,7 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     if (readonly_manager_is(name)) {
         attrs.push_back('r');
     }
-    if (variable_manager != nullptr ? variable_manager->is_exported(name)
-                                    : std::getenv(name.c_str()) != nullptr) {
+    if (variables.is_exported(name)) {
         attrs.push_back('x');
     }
     if ((var_attrs & VariableManager::AttrLowercase) != 0) {
@@ -455,27 +423,20 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     std::string value;
     bool has_value = false;
     if (is_nameref) {
-        value = global_only ? variable_manager->get_global_nameref_target(name)
-                            : variable_manager->get_nameref_target(name);
+        value = variables.get_nameref_target(name);
         has_value = !value.empty();
-    } else if ((is_associative || is_indexed) && variable_manager != nullptr) {
-        const auto entries = global_only ? variable_manager->get_global_array_entries(name)
-                                         : variable_manager->get_array_entries(name);
+    } else if (is_associative || is_indexed) {
+        const auto entries = variables.get_array_entries(name);
         std::cout << ' ' << name;
         if (!entries.empty() || (var_attrs & VariableManager::AttrUnassigned) == 0) {
             std::cout << '=' << cjsh_env::format_array_assignment(entries, is_associative);
         }
         std::cout << '\n';
         return;
-    } else if (global_only && variable_manager != nullptr) {
-        if (variable_manager->has_global_value(name)) {
-            value = variable_manager->get_global_value(name);
-            has_value = true;
-        }
-    } else if (variable_manager != nullptr && variable_manager->variable_is_set(name)) {
-        value = variable_manager->get_variable_value(name);
+    } else if (variables.variable_is_set(name)) {
+        value = variables.get_variable_value(name);
         has_value = true;
-    } else if (!global_only && interpreter != nullptr && !interpreter->is_local_variable(name)) {
+    } else if (!interpreter->is_local_variable(name)) {
         if (const char* env_val = std::getenv(name.c_str()); env_val != nullptr) {
             value = env_val;
             has_value = true;
@@ -493,14 +454,11 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
 int handle_print_mode(const std::vector<std::string>& args, size_t operand_start,
                       const DeclareOptions& opts, const std::string& command_name,
                       ShellScriptInterpreter* interpreter) {
-    // Like Bash, -g does not change which variables -p prints.
-    const bool global_only = false;
     std::vector<std::string> all_names =
         command_name == "local" ? interpreter->get_variable_manager().get_current_local_names()
-                                : collect_printable_variable_names(interpreter, global_only);
+                                : collect_printable_variable_names(interpreter);
     std::unordered_set<std::string> all_name_set(all_names.begin(), all_names.end());
-    auto* variable_manager =
-        interpreter == nullptr ? nullptr : &interpreter->get_variable_manager();
+    const auto& variables = interpreter->get_variable_manager();
 
     bool success = true;
 
@@ -511,7 +469,7 @@ int handle_print_mode(const std::vector<std::string>& args, size_t operand_start
                 !variable_matches_print_filter(name, opts, interpreter)) {
                 continue;
             }
-            print_variable_declaration(name, interpreter, global_only);
+            print_variable_declaration(name, interpreter);
         }
         return 0;
     }
@@ -525,18 +483,13 @@ int handle_print_mode(const std::vector<std::string>& args, size_t operand_start
             continue;
         }
 
+        // Like Bash, -g does not change which variables -p prints.
         const bool exists =
             all_name_set.find(name) != all_name_set.end() ||
-            (command_name != "local" && variable_manager != nullptr &&
-             (global_only ? (variable_manager->has_global_value(name) ||
-                             variable_manager->is_declared_unset(name, true) ||
-                             variable_manager->is_global_indexed_array(name) ||
-                             variable_manager->is_global_associative_array(name))
-                          : (variable_manager->variable_is_set(name) ||
-                             variable_manager->is_declared_unset(name, false) ||
-                             variable_manager->is_indexed_array(name) ||
-                             variable_manager->is_associative_array(name)))) ||
-            (command_name != "local" && !global_only && std::getenv(name.c_str()) != nullptr);
+            (command_name != "local" &&
+             (variables.variable_is_set(name) || variables.is_declared_unset(name, false) ||
+              variables.is_indexed_array(name) || variables.is_associative_array(name) ||
+              std::getenv(name.c_str()) != nullptr));
         if (!exists) {
             print_error({ErrorType::INVALID_ARGUMENT, command_name, name + ": not found", {}});
             success = false;
@@ -544,7 +497,7 @@ int handle_print_mode(const std::vector<std::string>& args, size_t operand_start
         }
 
         // Like Bash, a name operand prints with any attributes.
-        print_variable_declaration(name, interpreter, global_only);
+        print_variable_declaration(name, interpreter);
     }
 
     return success ? 0 : 1;
@@ -619,13 +572,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    if (shell == nullptr || shell->get_interpreter() == nullptr) {
-        print_error(
-            {ErrorType::RUNTIME_ERROR, command_name, "shell interpreter not available", {}});
-        return 1;
-    }
-
-    if (args.size() == 1 && command_name != "local" && config::is_bash_mode()) {
+    const bool without_filter = std::all_of(args.begin() + 1, args.end(),
+                                            [](const std::string& arg) { return arg == "-g"; });
+    if (without_filter && command_name != "local" && config::is_bash_mode()) {
         return set_command({"set"}, shell);
     }
 
@@ -676,9 +625,12 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         }
 
         const bool associative = opts.associative_action == AttributeAction::Set;
-        // Like Bash, name[index] without a value declares the array.
+        // Like Bash, name[index] declares the array. An assignment keeps a global value and
+        // an associative array.
         const bool indexed = opts.array_action == AttributeAction::Set ||
-                             (!operand.has_assignment && target_has_index(normalized_target));
+                             (target_has_index(normalized_target) &&
+                              (!operand.has_assignment ||
+                               (local_scope && !variable_manager.is_associative_array(base_name))));
 
         // a readonly name keeps its value and type, and a function cannot shadow it.
         if (readonly_manager_is_declared(base_name) &&

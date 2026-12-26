@@ -513,17 +513,20 @@ class Printer {
             case WordPartKind::Parameter:
                 parts(value.parts(), value.span, text, quoted);
                 return;
-            case WordPartKind::DollarSingleQuoted: {
-                size_t end = 0;
-                std::string decoded;
-                if (!quoted &&
-                    decode_dollar_single_quote(source_, value.span.begin, end, decoded) &&
-                    end == value.span.end) {
-                    text += decoded;
+            case WordPartKind::DollarSingleQuoted:
+                if (!quoted) {
+                    text += '\'';
+                    for (const char byte : decode_ansi_c_escapes(
+                             source_.substr(value.span.begin + 2,
+                                            value.span.end - value.span.begin - 3),
+                             true)) {
+                        text +=
+                            byte == '\'' ? std::string_view("'\\''") : std::string_view(&byte, 1);
+                    }
+                    text += '\'';
                     return;
                 }
                 break;
-            }
             case WordPartKind::CommandSubstitution:
             case WordPartKind::ProcessSubstitution:
                 substitution(value, text);

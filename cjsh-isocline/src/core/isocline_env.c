@@ -78,9 +78,6 @@ ic_private bool ic_env_apply_line_wrap_marker(ic_env_t* env, const char* marker)
 
 ic_private void ic_env_apply_prompt_markers(ic_env_t* env, const char* prompt_marker,
                                             const char* continuation_prompt_marker) {
-    if (env == NULL) {
-        return;
-    }
     if (prompt_marker == NULL) {
         prompt_marker = "> ";
     }
@@ -94,9 +91,6 @@ ic_private void ic_env_apply_prompt_markers(ic_env_t* env, const char* prompt_ma
 }
 
 ic_private void ic_env_apply_history_search_prompt(ic_env_t* env, const char* prompt_text) {
-    if (env == NULL) {
-        return;
-    }
     if (prompt_text == NULL) {
         prompt_text = ic_default_history_search_prompt;
     }
@@ -105,9 +99,6 @@ ic_private void ic_env_apply_history_search_prompt(ic_env_t* env, const char* pr
 }
 
 ic_private void ic_env_apply_command_palette_prompt(ic_env_t* env, const char* prompt_text) {
-    if (env == NULL) {
-        return;
-    }
     if (prompt_text == NULL) {
         prompt_text = ic_default_command_palette_prompt;
     }
@@ -142,6 +133,8 @@ ic_private void ic_emit_continuation_indent(ic_env_t* env, const char* prompt_te
     }
 }
 
+static void ic_env_free(ic_env_t* env);
+
 static ic_env_t* ic_env_create(void) {
     const alloc_t allocator = ic_default_allocator();
     alloc_t* mem = allocator.malloc(sizeof(*mem));
@@ -164,6 +157,12 @@ static ic_env_t* ic_env_create(void) {
     env->bbcode = bbcode_new(env->mem, env->term);
     env->typeahead_input_buffer = sbuf_new(env->mem);
     env->typeahead_pending_raw_bytes = sbuf_new(env->mem);
+    if (env->term == NULL || env->history == NULL || env->completions == NULL ||
+        env->bbcode == NULL || env->typeahead_input_buffer == NULL ||
+        env->typeahead_pending_raw_bytes == NULL) {
+        ic_env_free(env);
+        return NULL;
+    }
 
     env->hint_delay = 0;                        // hint delay (0)
     env->idle_timeout = 0;                      // idle timeout disabled
@@ -213,11 +212,8 @@ static ic_env_t* ic_env_create(void) {
     env->terminal_region_marking_enabled = false;  // callers opt in to OSC 133 shell integration
     env->terminal_region_state = 0;
 
-    if (env->tty == NULL || env->term == NULL || env->completions == NULL || env->history == NULL ||
-        env->bbcode == NULL || env->typeahead_input_buffer == NULL ||
-        env->typeahead_pending_raw_bytes == NULL || !term_is_interactive(env->term)) {
-        env->noedit = true;
-    }
+    // The standard input can be something other than a terminal.
+    env->noedit = env->tty == NULL || !term_is_interactive(env->term);
     env->multiline_eol = '\\';
 
     bbcode_style_def(env->bbcode, "ic-prompt", "ansi-white");
@@ -353,9 +349,6 @@ ic_private const char* ic_env_get_whitespace_marker(ic_env_t* env) {
 
 ic_private void ic_env_set_initial_input(ic_env_t* env, const char* initial_input,
                                          size_t cursor_pos, bool cursor_pos_set) {
-    if (env == NULL) {
-        return;
-    }
     mem_free(env->mem, (void*)env->initial_input);
     env->initial_input = NULL;
     if (initial_input != NULL) {
@@ -366,9 +359,6 @@ ic_private void ic_env_set_initial_input(ic_env_t* env, const char* initial_inpu
 }
 
 ic_private void ic_env_clear_initial_input(ic_env_t* env) {
-    if (env == NULL) {
-        return;
-    }
     mem_free(env->mem, (void*)env->initial_input);
     env->initial_input = NULL;
     env->initial_cursor_pos = 0;

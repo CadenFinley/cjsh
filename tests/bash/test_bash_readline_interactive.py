@@ -431,6 +431,28 @@ def run_interactive_suite(binary: str, home: Path) -> tuple[int, int]:
         check_expand_text(
             "echo !zzzq $x", "14|echo !zzzq a b", None, "", "shell-expand-line history error"
         )
+        # Bash 5.3 gives these results.
+        for line, expanded in (
+            ("echo 'a' 'b", "echo a "),
+            ("echo \"a\\", "echo a"),
+            ("echo $'a b", "echo $a b"),
+            ("echo $'a' 'b", "echo a "),
+            ("echo $\"ab $x", "echo $ab a   b"),
+            ("echo a\\", "echo a"),
+            ("echo `echo hi`x", "echo hix"),
+            ("echo \"$x\" \"", "echo a   b "),
+            ("echo <(:) y", "echo /dev/fd/63 y"),
+            ("echo a\nb", "echo a\nb"),
+            ("echo ((1+2)) $((1+2))", "echo ((1+2)) 3"),
+            ("echo [[ a ]] a=(1 $x)", "echo [[ a ]] a=(1 a b)"),
+            ("echo # $x 'b", "echo # a b "),
+            ("ll 'a", "echo LL "),
+            ("for i in $x; do :; done", "for i in a b; do :; done"),
+            ("x=$x y=\"$x\"", "x=a b y=a   b"),
+        ):
+            check_expand_text(line, f"{len(expanded)}|{expanded}", None, "", f"shell-expand-line {line!r}")
+        for line in ("echo `echo hi", 'echo "$(echo hi', 'echo "${x', 'echo "`echo', "echo <(echo", "echo $((1+2"):
+            check_expand_text(line, "0|", "1", "syntax error", f"shell-expand-line {line!r}")
         session.run_command(b"exec 2>&7 7>&-")
 
         # 20. Real-world fzf --bash integration (when fzf is available).

@@ -592,9 +592,6 @@ static bool edit_run_prompt_refresh(ic_env_t* env, editor_t* eb) {
 static void edit_process_readline_event(ic_env_t* env);
 
 static bool edit_menu_read_key(ic_env_t* env, editor_t* eb, code_t* code) {
-    if (env->tty == NULL) {
-        return false;
-    }
     // A nested menu owns its redraws. The main loop rules for deferral and status stop here.
     eb->main_key_dispatch = false;
     while (true) {

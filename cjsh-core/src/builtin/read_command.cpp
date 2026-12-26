@@ -785,12 +785,6 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    if (shell == nullptr) {
-        print_error(
-            {ErrorType::FATAL_ERROR, kReadCommandName, "shell not initialized properly", {}});
-        return 1;
-    }
-
     // POSIX keeps status 1 for the end of input. An error gives a greater status.
     const int error_status = config::is_posix_mode() ? 2 : 1;
     clear_input_stream_state();

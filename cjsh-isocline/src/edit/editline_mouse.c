@@ -259,10 +259,6 @@ static bool edit_enable_mouse_tracking(ic_env_t* env, editor_t* eb) {
 }
 
 static void edit_force_mouse_tracking_disabled(ic_env_t* env, editor_t* eb) {
-    if (eb == NULL) {
-        return;
-    }
-
     edit_scrollbar_release(env, eb, &eb->input_scrollbar);
     eb->mouse_capture_depth = 0;
     eb->mouse_left_button_down = false;
@@ -313,18 +309,10 @@ static void edit_set_mouse_reporting_enabled(ic_env_t* env, editor_t* eb, bool e
 }
 
 static void edit_apply_mouse_reporting_policy(ic_env_t* env, editor_t* eb) {
-    if (eb == NULL) {
-        return;
-    }
-
     edit_set_mouse_reporting_enabled(env, eb, edit_mouse_capture_should_be_enabled(eb));
 }
 
 static void edit_set_mouse_manual_enabled(ic_env_t* env, editor_t* eb, bool enabled) {
-    if (eb == NULL) {
-        return;
-    }
-
     if (!edit_mouse_mode_supports_editing_capture(eb->mouse_reporting_mode)) {
         enabled = false;
     }
@@ -340,10 +328,6 @@ static void edit_set_mouse_manual_enabled(ic_env_t* env, editor_t* eb, bool enab
 
 static void edit_set_mouse_auto_suspended(ic_env_t* env, editor_t* eb, bool suspended,
                                           bool terminal_selection) {
-    if (eb == NULL) {
-        return;
-    }
-
     if (eb->mouse_reporting_mode != IC_MOUSE_CLICKING_SMART ||
         !eb->mouse_reporting_manual_enabled) {
         suspended = false;
@@ -407,10 +391,6 @@ static bool edit_binding_specs_include_key(const char* specs, code_t key) {
 }
 
 static bool edit_key_is_action_binding(const ic_env_t* env, code_t key, ic_key_action_t action) {
-    if (env == NULL) {
-        return false;
-    }
-
     ic_key_action_t bound_action = IC_KEY_ACTION__MAX;
     if (key_binding_lookup_action(env, key, &bound_action)) {
         return (bound_action == action);
@@ -448,10 +428,6 @@ static bool edit_mouse_auto_resume_triggered_by_key(code_t key) {
 // Returns true when a selection event was consumed and must not position the
 // editing cursor or accept an item in a menu.
 static bool edit_maybe_resume_smart_mouse_reporting(ic_env_t* env, editor_t* eb, code_t key) {
-    if (env == NULL || eb == NULL) {
-        return false;
-    }
-
     const code_t key_no_mods = KEY_NO_MODS(key);
     if (key_no_mods != KEY_EVENT_MOUSE_OTHER && key_no_mods != KEY_NONE) {
         eb->mouse_left_button_down = false;
@@ -530,10 +506,6 @@ static bool edit_mouse_event_is_drag(editor_t* eb, const tty_mouse_event_t* even
 }
 
 static bool edit_mouse_event_starts_terminal_selection(ic_env_t* env, editor_t* eb) {
-    if (env == NULL || eb == NULL || env->tty == NULL) {
-        return false;
-    }
-
     tty_mouse_event_t mouse_event;
     if (!tty_get_last_mouse_event(env->tty, &mouse_event)) {
         return false;
@@ -639,10 +611,6 @@ static bool edit_should_auto_suspend_mouse_reporting(ic_env_t* env, editor_t* eb
     if (terminal_selection != NULL) {
         *terminal_selection = false;
     }
-    if (env == NULL || eb == NULL) {
-        return false;
-    }
-
     if (eb->mouse_reporting_mode != IC_MOUSE_CLICKING_SMART || !eb->mouse_reporting_enabled ||
         !eb->mouse_reporting_manual_enabled || eb->mouse_reporting_auto_suspended) {
         return false;
@@ -678,10 +646,6 @@ static void edit_toggle_mouse_reporting(ic_env_t* env, editor_t* eb) {
 }
 
 static void edit_reset_mouse_reporting_session(ic_env_t* env, editor_t* eb, bool apply_default) {
-    if (eb == NULL) {
-        return;
-    }
-
     eb->mouse_left_button_down = false;
 
     if (env != NULL && env->tty != NULL) {
@@ -736,8 +700,5 @@ static bool edit_enable_menu_mouse_scroll(ic_env_t* env) {
 }
 
 static void edit_disable_menu_mouse_scroll(ic_env_t* env, bool enabled) {
-    if (env == NULL) {
-        return;
-    }
     edit_disable_mouse_tracking(env, env->current_editor, enabled);
 }

@@ -463,9 +463,6 @@ bool execute_readline_shell_command(const std::string& command, Shell* shell) {
 
 // As in bash, expand history and aliases, and then expand the line as one word.
 bool execute_shell_expand_line(Shell* shell) {
-    if (shell == nullptr || shell->get_interpreter() == nullptr) {
-        return false;
-    }
     const char* buffer = ic_get_buffer();
     if (buffer == nullptr || buffer[0] == '\0') {
         return true;

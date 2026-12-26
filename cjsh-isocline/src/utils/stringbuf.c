@@ -274,7 +274,7 @@ ic_private ssize_t str_prev_ofs(const char* s, ssize_t pos, ssize_t* width) {
         }
     }
     if (width != NULL) {
-        *width = char_column_width(s + (pos - ofs), ofs);
+        *width = (ofs > 0 ? char_column_width(s + (pos - ofs), ofs) : 0);
     }
     return ofs;
 }
@@ -1092,9 +1092,6 @@ ic_private ssize_t sbuf_get_wrapped_rc_at_pos(stringbuf_t* sbuf, ssize_t termw, 
 ic_private ssize_t sbuf_for_each_row(stringbuf_t* sbuf, ssize_t termw, ssize_t promptw,
                                      ssize_t cpromptw, ssize_t wrap_marker_width, row_fun_t* fun,
                                      void* arg, void* res) {
-    if (sbuf == NULL) {
-        return 0;
-    }
     return str_for_each_row(sbuf->buf, sbuf->count, termw, promptw, cpromptw, wrap_marker_width,
                             fun, arg, res);
 }

@@ -2286,8 +2286,15 @@ def assert_bound_editor_actions(binary: str) -> None:
         ("undo", b"Z", b"", "abc\ndef ghi"),
         ("redo", b"Z\x1f", b"", "abc\ndef ghiZ"),
         ("clear-screen", b"", b"", "abc\ndef ghi"),
+        ("command-palette", b"", b"zqxj\x1b[27uX", "abc\ndef ghiX"),
     ):
         assert_case(binary, action, "key_action_" + action, before + F3 + after + b"\r", expected)
+
+    for action, message in (("show-help", "jump to matching brace"),
+                            ("toggle-mouse-reporting", "Mouse clicking is enabled")):
+        result, output = run_case(binary, "key_action_" + action, F3 + b"X\r", capture_output=True)
+        if result != "abc\ndef ghiX" or message not in output:
+            raise AssertionError(f"{action}: {result!r} {output!r}")
 
     for action in ("delete-line-start", "delete-line-end"):
         assert_case(
@@ -2308,6 +2315,13 @@ def assert_contextual_completion_menu(binary: str) -> None:
              ("send", DOWN + b"\r\r")],
             "say world suffix", initial_cols=100,
         )
+        long_result, long_output = run_case(
+            binary, "contextual_completion_menu_long", LEFT * 7 + b"\t" + DOWN + b"\r\r",
+            capture_output=True, initial_rows=60, initial_cols=100,
+        )
+        if (long_result.lstrip() != "say world suffix" or "\x1b[91mworld" not in long_output
+                or "\x1b[32mwhale [label]" not in long_output):
+            raise AssertionError(f"long completion lost its colors: {long_result!r} {long_output!r}")
         style_result, style_output = run_case(
             binary, "contextual_completion_menu",
             HOME + RIGHT * 5 + b"\t" + DOWN * 2 + b"\r\r", capture_output=True,
@@ -2317,6 +2331,14 @@ def assert_contextual_completion_menu(binary: str) -> None:
     styled_runs = "\x1b[3mwide\x1b[4m\x1b[23mn [styled]"
     if styled_runs not in style_output:
         raise AssertionError(f"completion styles did not apply to expected text: {style_output!r}")
+
+
+def assert_page_down_in_a_full_completion_list(binary: str) -> None:
+    # The menu holds 10000 completions. Page Down must page as in a shorter list.
+    result, output = run_case(
+        binary, "many_completions", b"\t" + PAGEDOWN * 2 + b"\r\r", capture_output=True)
+    if "(more available)" not in output or result <= "w00005":
+        raise AssertionError(f"Page Down did not move in a full list: {result!r}")
 
 
 def assert_current_loop_advance_prompt(binary: str) -> None:
@@ -2800,6 +2822,7 @@ def _part_2(binary: str) -> None:
     assert_menu_dismissal(binary)
     assert_bound_editor_actions(binary)
     assert_contextual_completion_menu(binary)
+    assert_page_down_in_a_full_completion_list(binary)
     assert_current_loop_advance_prompt(binary)
     assert_help_lists_custom_binding(binary)
     assert_public_readline_apis(binary)

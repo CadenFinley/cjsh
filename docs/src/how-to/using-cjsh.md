@@ -164,7 +164,7 @@ The editor suppresses duplicate entries by default. Set `HISTCONTROL` to change 
 ### Fuzzy search
 
 Press `Ctrl+R` or `Ctrl+S` to open fuzzy history search. Type to filter, use `Up`/`Down` to select,
-then press `Enter` to run the command or `Tab` to load it for editing. `Esc` cancels.
+then press `Enter` to run the command or `Tab` to load it for editing. `Ctrl+U` clears the query. `Esc` cancels.
 
 Use `tag::ci` to match entries whose `tag` metadata equals `ci`.
 While you type `tag::`, history search continues to match the other words in your query.

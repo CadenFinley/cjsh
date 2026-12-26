@@ -60,26 +60,10 @@ void append_utf8(std::string& out, std::uint32_t code_point) {
     }
 }
 
-bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end,
-                                std::string& quoted) {
+std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote) {
     std::string value;
-    for (size_t i = start + 2; i < text.size(); ++i) {
+    for (size_t i = 0; i < text.size(); ++i) {
         char c = text[i];
-        if (c == '\'') {
-            end = i + 1;
-            quoted = "'";
-            for (char byte : value) {
-                if (byte == '\'') {
-                    quoted += "'\\''";
-                } else if (byte != '\0') {
-                    quoted += byte;
-                } else {
-                    break;  // Shell words cannot carry NUL bytes.
-                }
-            }
-            quoted += '\'';
-            return true;
-        }
         if (c == '\\' && i + 1 < text.size()) {
             c = text[++i];
             switch (c) {
@@ -114,14 +98,15 @@ bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end
                 case '?':
                     break;
                 case 'c':
-                    if (i + 1 < text.size()) {
-                        c = text[++i];
-                        if (c == '\\' && i + 1 < text.size() && text[i + 1] == '\\') {
-                            ++i;
-                        }
-                        c = c == '?' ? '\x7f'
-                                     : static_cast<char>(static_cast<unsigned char>(c) & 0x1f);
+                    if (i + 1 == text.size()) {
+                        value += '\\';
+                        break;
                     }
+                    c = text[++i];
+                    if (dollar_quote && c == '\\' && i + 1 < text.size() && text[i + 1] == '\\') {
+                        ++i;
+                    }
+                    c = c == '?' ? '\x7f' : static_cast<char>(static_cast<unsigned char>(c) & 0x1f);
                     break;
                 case 'u':
                 case 'U': {
@@ -168,7 +153,9 @@ bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end
         }
         value += c;
     }
-    return false;
+    // A shell value cannot hold a NUL byte.
+    value.resize(std::min(value.find('\0'), value.size()));
+    return value;
 }
 
 size_t posix_parameter_name_end(std::string_view expression) {

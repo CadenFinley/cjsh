@@ -136,16 +136,13 @@ int return_command(const std::vector<std::string>& args) {
                    "Exit a function with status N (default uses last command status)."})) {
         return 0;
     }
-    auto* interpreter = shell ? shell->get_interpreter() : nullptr;
+    auto& interpreter = *shell->get_interpreter();
     int exit_code = numeric_utils::parse_exit_status_or(cjsh_env::get_shell_variable_value("?"), 0);
-    if (interpreter != nullptr) {
-        if (auto trap_status = trap_manager_active_return_status(
-                interpreter->function_scope_depth(), interpreter->source_scope_depth())) {
-            exit_code = *trap_status;
-        }
+    if (auto trap_status = trap_manager_active_return_status(interpreter.function_scope_depth(),
+                                                             interpreter.source_scope_depth())) {
+        exit_code = *trap_status;
     }
-    const bool can_return =
-        interpreter && (interpreter->in_function_scope() || interpreter->in_source_scope());
+    const bool can_return = interpreter.in_function_scope() || interpreter.in_source_scope();
     if (!can_return && !config::is_posix_mode()) {
         print_error({ErrorType::UNKNOWN_ERROR,
                      "return",
@@ -162,13 +159,14 @@ int return_command(const std::vector<std::string>& args) {
             value.find_first_not_of("0123456789", digits) != std::string::npos ||
             !numeric_utils::parse_long_strict(value, parsed_status)) {
             print_error({ErrorType::INVALID_ARGUMENT, "return", "invalid exit code: " + value, {}});
+            if (!config::is_posix_mode()) {
+                interpreter.control_flow_state().request_return(2);
+            }
             return posix_special_builtin_error(2);
         }
         if (args.size() > first + 1 && !config::is_posix_mode()) {
             print_error({ErrorType::INVALID_ARGUMENT, "return", "too many arguments", {}});
-            if (interpreter != nullptr) {
-                interpreter->drop_line();
-            }
+            interpreter.drop_line();
             return 1;
         }
         exit_code = static_cast<int>(static_cast<unsigned long>(parsed_status) & 0xffUL);
@@ -182,6 +180,6 @@ int return_command(const std::vector<std::string>& args) {
         }
         return exit_code;
     }
-    interpreter->control_flow_state().request_return(exit_code);
+    interpreter.control_flow_state().request_return(exit_code);
     return exit_code;
 }

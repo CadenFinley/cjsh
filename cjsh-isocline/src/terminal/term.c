@@ -136,9 +136,6 @@ ic_private ssize_t term_get_height(term_t* term) {
 }
 
 ic_private bool term_is_cursor_at_line_start(term_t* term) {
-    if (term == NULL) {
-        return true;
-    }
     if (term->cursor_state_tracked) {
         return term->cursor_at_line_start;
     }
@@ -157,9 +154,6 @@ ic_private bool term_is_cursor_at_line_start(term_t* term) {
 }
 
 ic_private bool term_line_has_visible_content(term_t* term) {
-    if (term == NULL) {
-        return false;
-    }
     if (term->line_state_tracked) {
         return term->line_has_visible;
     }
@@ -169,9 +163,6 @@ ic_private bool term_line_has_visible_content(term_t* term) {
 }
 
 ic_private bool term_query_cursor_pos(term_t* term, ssize_t* row, ssize_t* col) {
-    if (term == NULL || row == NULL || col == NULL) {
-        return false;
-    }
     if (!term_is_interactive(term) || term->tty == NULL) {
         return false;
     }
@@ -182,16 +173,10 @@ ic_private bool term_query_cursor_pos(term_t* term, ssize_t* row, ssize_t* col) 
 }
 
 ic_private void term_set_track_output(term_t* term, bool enable) {
-    if (term == NULL) {
-        return;
-    }
     term->track_output = enable;
 }
 
 ic_private void term_reset_line_state(term_t* term) {
-    if (term == NULL) {
-        return;
-    }
     term->line_state_tracked = false;
     term->line_has_visible = false;
     term->cursor_state_tracked = false;
@@ -199,9 +184,6 @@ ic_private void term_reset_line_state(term_t* term) {
 }
 
 ic_private void term_mark_line_visible(term_t* term, bool visible) {
-    if (term == NULL) {
-        return;
-    }
     term->line_state_tracked = true;
     term->line_has_visible = visible;
     term->cursor_state_tracked = true;
@@ -363,9 +345,6 @@ ic_private void term_write(term_t* term, const char* s) {
 // Semantic escape sequences do not describe output written directly by an embedding shell or
 // child process, so treating them as tracked output can hide real partial-line content.
 ic_private void term_write_untracked(term_t* term, const char* s) {
-    if (term == NULL) {
-        return;
-    }
     const bool track_output = term->track_output;
     term->track_output = false;
     term_write(term, s);

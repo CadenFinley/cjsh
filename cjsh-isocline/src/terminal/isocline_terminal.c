@@ -221,9 +221,6 @@ ic_public bool ic_push_raw_input(const uint8_t* data, size_t length) {
 }
 
 ic_public bool ic_read_next_key_timeout(long timeout_ms, ic_keycode_t* out_key) {
-    if (out_key == NULL) {
-        return false;
-    }
     *out_key = IC_KEY_NONE;
     ic_env_t* env = ic_get_env();
     if (env == NULL || env->tty == NULL) {

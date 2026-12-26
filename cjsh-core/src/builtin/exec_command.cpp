@@ -149,13 +149,19 @@ int exec_replacing_shell(const std::vector<std::string>& exec_args, const ExecOp
     const int saved_errno = SignalHandler::owns_substitution_group()
                                 ? try_substitution_exec(launch_args, options)
                                 : try_exec(launch_args, options);
+    // As in bash, a script whose interpreter does not exist is found but cannot start.
+    const bool bad_interpreter =
+        !config::is_posix_mode() && saved_errno == ENOENT &&
+        access(cjsh_filesystem::resolve_executable_readonly(launch_args.front()).c_str(), F_OK) ==
+            0;
+    const int status = bad_interpreter ? 126 : exec_utils::exec_failure_exit_code(saved_errno);
     print_exec_runtime_error(launch_args[0] + ": " + std::strerror(saved_errno));
     if (!config::interactive_mode && (config::is_posix_mode() || config::is_bash_mode()) &&
         !shell->get_shell_option(ShellOption::Execfail)) {
         cjsh_env::request_exit();
-        cjsh_env::set_exit_code(exec_utils::exec_failure_exit_code(saved_errno));
+        cjsh_env::set_exit_code(status);
     }
-    return exec_utils::exec_failure_exit_code(saved_errno);
+    return status;
 }
 
 }  // namespace

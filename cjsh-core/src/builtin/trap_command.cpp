@@ -47,6 +47,7 @@
 #include "control_flow.h"
 #include "error_out.h"
 #include "interpreter.h"
+#include "job_control_commands.h"
 #include "numeric_utils.h"
 #include "pipeline_status_utils.h"
 #include "shell.h"
@@ -485,6 +486,11 @@ void trap_manager_execute_return_trap(int status, bool from_source, size_t finis
     } reset_return{state.executing_return_trap};
     pipeline_status_utils::set_last_status_env(status);
     execute_trap_body(*state.shell, it->second, status, trap_first_line);
+    if (!from_source && state.return_trap_func_depth == finished_func_depth &&
+        finished_func_depth > 0) {
+        // The caller of the function that set the trap also runs it, but later functions do not.
+        state.return_trap_func_depth = finished_func_depth - 1;
+    }
 }
 
 // run the ERR trap after a failed command. without errtrace, functions and child
@@ -571,9 +577,7 @@ int trap_command(const std::vector<std::string>& args) {
                 {ErrorType::INVALID_ARGUMENT, "trap", "-l accepts no operands", help_lines});
             return 2;
         }
-        for (const auto& pair : SignalHandler::trap_signal_names()) {
-            std::cout << pair.first << ") SIG" << pair.second << '\n';
-        }
+        std::cout << kill_signal_table_text();
         return 0;
     }
 

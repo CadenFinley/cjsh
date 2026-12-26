@@ -171,10 +171,10 @@ class ShellScriptInterpreter {
     long long evaluate_arithmetic_expression(std::string_view expr);
     // Evaluate the subscript of an indexed array. Errors throw SubscriptError.
     long long evaluate_subscript(std::string_view expr);
+    long long evaluate_value_subscript(std::string_view expr);
     // Report an error of a command and return its status.
     int handle_runtime_exception(const std::runtime_error& error);
 
-    void set_local_variable(const std::string& name, const std::string& value);
     bool is_local_variable(const std::string& name) const;
     bool unset_local_variable(const std::string& name);
     void mark_local_as_exported(const std::string& name);
@@ -273,7 +273,6 @@ class ShellScriptInterpreter {
         const syntax::Command* command = nullptr;
         std::string_view source;
         size_t line = 0;
-        size_t pipeline_stage = 0;
         size_t pipeline_size = 0;
         int empty_command_status = 0;
     };

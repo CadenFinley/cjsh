@@ -131,9 +131,8 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
                 use_default_path ? cjsh_filesystem::find_executable_in_default_path(command_name)
                                  : cjsh_filesystem::find_executable_in_path(command_name);
             // POSIX requires an absolute pathname. Bash prints a name with a slash as given.
-            if (config::is_bash_mode() && !full_path.empty() &&
-                command_name.find('/') != std::string::npos) {
-                full_path = command_name;
+            if (!config::is_bash_mode()) {
+                full_path = cjsh_filesystem::absolute_command_path(full_path);
             }
             if (full_path.empty()) {
                 status = 1;

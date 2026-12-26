@@ -53,11 +53,6 @@ int let_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    if (shell == nullptr || shell->get_interpreter() == nullptr) {
-        print_error({ErrorType::RUNTIME_ERROR, "let", "shell interpreter not available", {}});
-        return 1;
-    }
-
     auto* interpreter = shell->get_interpreter();
     long long last_value = 0;
     for (size_t i = start; i < args.size(); ++i) {

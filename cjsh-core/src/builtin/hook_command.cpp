@@ -97,12 +97,6 @@ int hook_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    if (shell == nullptr) {
-        ErrorInfo error = {ErrorType::RUNTIME_ERROR, "hook", "Shell context not available", {}};
-        print_error(error);
-        return 1;
-    }
-
     if (args.size() < 2) {
         ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
                            "hook",

@@ -27,8 +27,10 @@
 # SOFTWARE.
 
 """Regressions for terminal reply ownership and signal dispositions."""
+import contextlib
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
@@ -37,6 +39,7 @@ import termios
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
+from pty_support import read_pty_chunk
 from test_idle_hook_interactive import IdleHookSession, normalize_terminal_output
 
 
@@ -47,7 +50,7 @@ class TerminalContractTests(unittest.TestCase):
         self.assertIn(query, output)
         self.assertIn(data.hex().encode() + b"\nREPLAY_DONE", output)
 
-    def start(self, scenario: str, *args: str) -> IdleHookSession:
+    def open_session(self, scenario: str, *args: str) -> IdleHookSession:
         directory = tempfile.TemporaryDirectory(prefix="isocline-terminal-contract-")
         self.addCleanup(directory.cleanup)
         query = scenario in ("query", "osc", "osc-late")
@@ -56,18 +59,14 @@ class TerminalContractTests(unittest.TestCase):
                                   cursor_response=None if query else b"\x1b[1;1R",
                                   terminal_size=(24, 100))
         self.addCleanup(session.close)
-        ready = b"QUERY_READY" if query else b"SIGNAL_READY"
-        if scenario == "background":
-            ready = b"BACKGROUND_READY"
-        elif scenario == "styles":
-            ready = b"STYLES:"
-        elif scenario == "print":
-            ready = b"PRINT:"
-        elif scenario == "keys":
-            ready = b"KEYS:"
-        elif scenario == "attributes":
-            ready = b"ATTRIBUTES:"
-        session.wait_for(ready)
+        return session
+
+    def start(self, scenario: str, *args: str) -> IdleHookSession:
+        session = self.open_session(scenario, *args)
+        session.wait_for({
+            "query": b"QUERY_READY", "osc": b"QUERY_READY", "osc-late": b"QUERY_READY",
+            "background": b"BACKGROUND_READY", "styles": b"STYLES:", "print": b"PRINT:",
+            "keys": b"KEYS:", "attributes": b"ATTRIBUTES:"}.get(scenario, b"SIGNAL_READY"))
         return session
 
     def test_terminal_styles_match_palette(self):
@@ -100,6 +99,33 @@ class TerminalContractTests(unittest.TestCase):
                         b"\x1b[22m\x1b[23m\x1b[24m\x1b[27m\x1b[mreset",
                     ],
                 )
+
+    @unittest.skipUnless(sys.platform == "darwin", "only macOS asks the terminal for its palette")
+    def test_colors_match_the_palette_of_the_terminal(self):
+        def rgb_line(colors: list[bytes]) -> tuple[int, bytes]:
+            session = self.open_session("styles", "16color")
+            for index, color in enumerate(colors):
+                query = b"\x1b]4;%d;?\x1b\\" % index
+                # The sleeps of session.pump use most of the 40 ms that a reply can take.
+                while query not in session.output and b"STYLES:" not in session.output:
+                    self.assertTrue(select.select([session.fd], [], [], 10)[0])
+                    chunk = read_pty_chunk(session.fd)
+                    self.assertIsNotNone(chunk, bytes(session.output))
+                    session.output.extend(chunk)
+                if b"STYLES:" in session.output:
+                    break
+                with contextlib.suppress(OSError):  # a late reply has no reader
+                    session.write(b"\x1b]4;%d;rgb:%s\x1b\\" % (index, color))
+            self.assertEqual(session.wait_for_exit(), 0)
+            output = bytes(session.output)
+            return output.count(b";?\x1b\\"), output.split(b"STYLES:", 1)[1].splitlines()[4]
+
+        for bad in (b"12/34", b"12/34/56/78", b"1/2/34567", b"12/34/"):
+            with self.subTest(bad=bad):
+                self.assertEqual(rgb_line([bad]), (1, b"\x1b[34m\x1b[43mrgb"))
+        # A slow machine can need more than one attempt to send each reply in time.
+        colors = [b"00/00/00", b"12/34/56", b"6500/4300/2100", *[b"00/00/00"] * 13]
+        self.assertIn((16, b"\x1b[31m\x1b[42mrgb"), (rgb_line(colors) for _ in range(20)))
 
     def test_initial_dimensions_from_environment(self):
         for columns, lines, size in (("92", "37", "92 x 37"), ("92px", "37x", "80 x 25")):

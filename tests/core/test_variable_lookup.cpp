@@ -203,7 +203,7 @@ bool test_scalar_and_nameref_transitions() {
                 "retarget local nameref to an array") &&
          ok;
     check("__transition_ref[2]", "two", true);
-    variables.set_local_variable("__transition_ref[2]", "updated");
+    (void)variables.assign_variable("__transition_ref[2]", "updated");
     check("__transition_array[2]", "updated", true);
     ok = expect(variables.clear_nameref_attribute("__transition_ref"),
                 "remove the local reference attribute") &&
@@ -329,7 +329,7 @@ bool test_variable_presence_and_scope() {
                    variables.assign_array_literal("__lookup_local_ref", {{"local", "label"}}, true),
                "append through a local reference to convert its target to an associative array") &&
         ok;
-    check("__lookup_assoc[0]", "scalar", true);
+    check("__lookup_assoc[0]", "", false);
     check("__lookup_assoc[label]", "local", true);
     check("__lookup_assoc[other]", "", false);
     variables.pop_scope();

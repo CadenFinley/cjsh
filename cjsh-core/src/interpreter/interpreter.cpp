@@ -83,7 +83,6 @@
 #include "wait_status_utils.h"
 
 using shell_script_interpreter::detail::collect_pending_signal_exit_code;
-using shell_script_interpreter::detail::is_readable_file;
 using shell_script_interpreter::detail::is_terminating_signal_exit_code;
 
 // coordinate evaluation rather than treating parsing as a single up-front pass.
@@ -475,16 +474,17 @@ int ShellScriptInterpreter::execute_function_call(
         if (auto returned = control_flow.consume_return()) {
             exit_code = *returned;
         }
+        (void)set_last_status(exit_code);
+        // As in Bash, the action reads the parameters and local variables of the function.
+        if (trap_manager_has_active_return_trap()) {
+            trap_manager_execute_return_trap(exit_code, false, active_func_depth);
+        }
     }
 
     variable_manager.pop_scope();
     subshell_tail_exec_allowed_ = saved_tail_exec;
 
-    (void)set_last_status(exit_code);
-    if (trap_manager_has_active_return_trap()) {
-        trap_manager_execute_return_trap(exit_code, false, active_func_depth);
-    }
-    return exit_code;
+    return set_last_status(exit_code);
 }
 
 int ShellScriptInterpreter::invoke_function(const std::vector<std::string>& args) {
@@ -942,7 +942,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         if (subscript_expr == "@" || subscript_expr == "*") {
             return {};
         }
-        const long long index = self->evaluate_subscript(subscript_expr);
+        const long long index = self->evaluate_value_subscript(subscript_expr);
         return base + "[" + std::to_string(index) + "]";
     };
 
@@ -962,6 +962,14 @@ long long ShellScriptInterpreter::evaluate_subscript(std::string_view expr) {
     } catch (const ArithmeticError& error) {
         throw SubscriptError(error.what());
     }
+}
+
+// The executor expands the subscripts of a command. A subscript that a value holds, as in
+// printf -v 'a[$((i))]' or let 'x=a[$i]', still needs its expansions.
+long long ShellScriptInterpreter::evaluate_value_subscript(std::string_view expr) {
+    return evaluate_subscript(expr.find_first_of("$`") == std::string_view::npos
+                                  ? std::string(expr)
+                                  : expand_subscript(expr, true));
 }
 
 // publish scalar status together with the executor's most recent pipeline vector.
@@ -1005,12 +1013,8 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
             return variable_manager.get_variable_value(name);
         };
         auto var_writer = [this](const std::string& name, const std::string& value) {
-            if (!readonly_manager_can_assign(name, "parameter expansion")) {
-                if (config::is_posix_mode()) {
-                    throw std::runtime_error("parameter expansion error: " + name +
-                                             ": readonly variable");
-                }
-                return;
+            if (readonly_manager_is(name)) {
+                throw std::runtime_error(name + ": readonly variable");
             }
 
             (void)variable_manager.assign_variable(name, value, false);
@@ -1156,10 +1160,6 @@ std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
     }
     const auto& body = it->second->tree_list->items.front().and_or.pipelines.front().commands;
     return syntax::print_function(name, body.front(), *it->second->tree_source);
-}
-
-void ShellScriptInterpreter::set_local_variable(const std::string& name, const std::string& value) {
-    variable_manager.set_local_variable(name, value);
 }
 
 bool ShellScriptInterpreter::is_local_variable(const std::string& name) const {

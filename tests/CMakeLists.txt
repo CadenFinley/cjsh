@@ -138,6 +138,9 @@ target_link_libraries(isocline_behavior_tests PRIVATE cjsh_isocline)
 add_executable(isocline_optimization_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_optimizations.c")
 target_link_libraries(isocline_optimization_tests PRIVATE cjsh_isocline)
 
+add_executable(isocline_allocation_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_allocation_failures.c")
+target_link_libraries(isocline_allocation_tests PRIVATE cjsh_isocline Threads::Threads)
+
 add_executable(isocline_pty_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/isocline_pty_driver.c")
 target_link_libraries(isocline_pty_driver PRIVATE cjsh_isocline Threads::Threads)
 
@@ -156,6 +159,10 @@ if(UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/core/fg_terminal_race_injector.c"
     )
     set_target_properties(fg_terminal_race_injector PROPERTIES PREFIX "")
+    # Only the macOS test uses this injector. The libraries of Linux use other names for some of the
+    # functions that it replaces. Linux builds it for the linter.
+    add_library(syscall_fault_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/syscall_fault_injector.c")
+    set_target_properties(syscall_fault_injector PROPERTIES PREFIX "")
 endif()
 
 add_executable(
@@ -228,6 +235,7 @@ target_link_libraries(syntax_validation_probe PRIVATE cjsh_core cjsh_isocline)
 foreach(suite IN ITEMS
         isocline_behavior_tests
         isocline_optimization_tests
+        isocline_allocation_tests
         completion_tests
         syntax_highlighting_tests
         history_expansion_tests
@@ -568,6 +576,16 @@ if(Python3_Interpreter_FOUND)
                 "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/core/test_generate_completions.py"
                 $<TARGET_FILE:cjsh>
+        )
+    endif()
+
+    if(APPLE AND TARGET syscall_fault_injector)
+        cjsh_add_test(
+            NAME syscall_fault_tests
+            COMMAND
+                "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/core/test_syscall_faults.py"
+                $<TARGET_FILE:cjsh> $<TARGET_FILE:syscall_fault_injector>
         )
     endif()
 

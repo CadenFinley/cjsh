@@ -165,7 +165,7 @@ class Shell {
     void trace_command(const std::vector<std::string>& args, size_t assignment_count) const;
     int execute_script_file(const std::filesystem::path& path, bool optional = false);
     int execute_script_content(const std::string& content, const std::string& source_path,
-                               bool sourced_file = false);
+                               const std::string& sourced_as = {});
 
     SignalProcessingResult process_pending_signals(bool reap_children = true);
     void setup_interactive_handlers();

@@ -111,6 +111,59 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- `type`, `command -v`, `hash`, completion, and highlighting read an empty `PATH` entry as the
+  working directory. Before, only the start of a command did so, and on musl a script without an
+  interpreter line did not start.
+- Page Down moves in the completion menu also when the list has the maximum of 10,000 completions.
+  Before, it made the same list again.
+- In the `cjsh` and `bash` dialects, `$?` after a command substitution in the same command gives the
+  status of that substitution, as in Bash. `echo $(exit 3) $?` prints `3`.
+- A local scalar that becomes an array loses its value, as in Bash. `local s=1; local s[1]=2` gives
+  an array with one element.
+- `wait` accepts joined options, such as `wait -fn`.
+- `hash -lt NAME` prints the location in the format of `hash -l`, `hash -l NAME` remembers the
+  location of `NAME`, and `hash -p PATH` without a name gives status 2, as in Bash.
+- A program that starts through a path with a slash gets that path in `$0`. cjsh gave it the
+  absolute path, so a script that ran as `./script` printed a different name than in other shells.
+- In the `cjsh` and `bash` dialects, a script whose interpreter does not exist gives status 126 and
+  the message `bad interpreter`, as in Bash. The status was 127.
+- In the `cjsh` and `bash` dialects, `hash` gives status 1 after `set +h`, as in Bash.
+- `type` and `command -v` ignore aliases when `expand_aliases` is off, as in Bash.
+- `return` with an operand that is not a number ends the function with status 2 in non-POSIX modes, as in Bash. The function continued.
+- `select NAME in; do` accepts an empty list, as Bash does.
+- A backslash in the value of a replacement quotes `&` and itself, as in Bash. With `r='\&'`, `${x/a/$r}` gives `&` in place of `a`.
+- Arithmetic text from a value expands each array subscript, such as `let 'x=a[$((i+1))]'`. It rejects `$name` outside a subscript, as Bash does.
+- The line editor keeps the text and its colors aligned when the system has no free memory.
+- A control key without a binding, such as Ctrl+X, no longer puts a control character in the line or in the query of a menu. Ctrl+U clears the query of the history search and of other menus.
+- The line editor uses the history again after a change of the history file, when an earlier access to the storage failed.
+- `bg` for a job that already runs in the background gives status 0 in all modes, as POSIX requires.
+- `%-` names the only job when no previous job exists in non-POSIX modes, as in Bash.
+- A `RETURN` trap that a function sets runs when that function and its callers return. Other functions no longer run it without `functrace`, as in Bash.
+- `trap -l` writes the numbered table of `kill -l`, as Bash does.
+- `set -a` also exports each function that the shell defines in non-POSIX modes, as Bash does.
+- `printf` gives no warning for the text after a character constant, such as `printf %d "'ab"`. Bash and dash do the same.
+- Run a pipeline stage or a background command that has only redirections, or whose words expand to nothing, as an empty command. dash and Bash do the same. `printf hi | > file` and `$empty | cat` gave the error "command in pipeline is empty".
+- Expand `~N`, `~+N`, and `~-N` to an entry of the directory stack in non-POSIX modes, as Bash does.
+- Export functions with `export -f` and remove the export with `export -nf` in non-POSIX modes, as Bash does. Only `declare -fx` worked.
+- Enable `functrace` and `errtrace` with `shopt -s extdebug`, as Bash does. A `DEBUG` trap did not control the commands of a function.
+- Stop the command when `${NAME=word}` assigns to a readonly variable or a positional parameter in non-POSIX modes, as Bash does. The shell printed an error and continued with the word.
+- Print no `getopts` error when `OPTERR` is 0 in non-POSIX modes, as Bash does.
+- Set `BASH_SOURCE` to the path that the `source` operand gives, as Bash does. The path was always absolute.
+- Accept the `-R` operator in `test` and `[` in non-POSIX modes, as Bash does.
+- In a `for` loop whose variable is a name reference, make the variable refer to each word in turn, as Bash does. The loop assigned the words to the first target.
+- Expand `${!ref}` to the last name in a chain of name references, and report an error for a circular chain, as Bash does.
+- Accept each `printf` flag and a precision with each conversion, such as `%#d` and `%.0c`, as dash and Bash do. The command gave an error.
+- Print a message when a command substitution cannot start because the system has no free process or pipe. The value was empty, and the shell gave no message. A coprocess that cannot connect its pipes also gives a message.
+- Keep the input of a here-document or here-string on a descriptor that the shell opened for its own pipe, such as `exec 4<<EOF`. The descriptor was closed, and a later read failed.
+- Keep the positional parameters that `set` assigns in a file that `source` or `.` reads with arguments, as Bash does. A function still gets its own parameters back.
+- Write the newline at the end of the input of `select` to standard output, as Bash does.
+- Report `$((16#))` as an error, as Bash 5.3 does. The value was 0.
+- Decode `$'\c'` as Bash does. `\c` takes the next character, and a quote can follow it.
+- Give `${value@E}` the same escapes as `$'...'`, and end the value at a NUL byte.
+- Remove quotes from the pattern of `${name^pattern}`, `${name,pattern}`, `${name~pattern}`, and `${name/pattern/text}` in double quotes, such as `"${name/$'\''/X}"`.
+- Do not add `text` after the value for an empty match in `${name//pattern/text}`, as Bash does. `${name//*(z)/-}` of `abc` is `-a-b-c`.
+- Print the variables or functions for `declare -g` and `declare -gf` without names, and keep the type of a global associative array in `declare -g name+=([key]=value)`.
+- Print the positional parameters for `${@@A}`, and print the attributes and the elements for `${name[@]@A}`, as Bash does.
 - Trace `[[ ]]`, `(( ))`, and the heads of `for`, `select`, and `case` with `set -x` in non-POSIX modes, as Bash does. These commands had no trace line.
 - Trace the expanded and quoted elements of an array declaration, such as `declare a+=(2)`, as Bash 5.3 does.
 - Expand `${!name=word}` and `${!name:=word}` when `name` refers to a present array element or a positional parameter. The shell reported an invalid variable name.

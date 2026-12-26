@@ -66,9 +66,14 @@ class ScopedPositionalParameters {
     ScopedPositionalParameters& operator=(const ScopedPositionalParameters&) = delete;
     ~ScopedPositionalParameters();
 
+    // Keep the current parameters after this scope if the set builtin assigned them in it.
+    void keep_assignment();
+
    private:
     std::vector<std::string> saved_;
     size_t saved_offset_;
+    bool saved_assigned_;
+    bool keep_ = false;
 };
 
 }  // namespace flags

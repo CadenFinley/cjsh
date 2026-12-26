@@ -211,6 +211,36 @@ class EditorSessionTests(unittest.TestCase):
             self.enter(session, b"")
             self.assertEqual(self.result(), before + "beta two\n")
 
+    def test_history_search_underlines_matches_in_highlighted_commands(self):
+        session = self.session("--no-completions")
+        for command in (b"echo beta one", b"echo 'two\nbeta'", b"echo alphabeta", b"echo beta"):
+            session.run_command(command)
+        for mode in (b"all", b"single", b"reverse", b"none"):
+            session.run_command(b"cjshopt menu-highlighting " + mode)
+            start = len(session.output)
+            session.write(CTRL_R + b"beta")
+            session.pump(0.5)
+            menu = bytes(session.output[start:]).rsplit(b"4 matches found", 1)[-1]
+            self.assertEqual([line.count(b"\x1b[4mbeta\x1b") for line in menu.split(b"\n")[1:5]],
+                             [0, 1, 0, 1], (mode, menu))
+            session.write(b"\x1b[27u")
+            session.pump(0.2)
+
+    def test_read_changes_the_terminal_only_for_its_input(self):
+        session = self.session()
+        # The octal digits keep the prompts apart from the echo of the command.
+        start = len(session.output)
+        session.write(b"read -s -p $'hid\\144en:' x; read -n 3 -p $'ke\\171s:' y; "
+                      b"echo \"[$x$y]\" > out\r")
+        session.wait_for(b"hidden:", start)
+        session.write(b"secret\r")
+        session.wait_for(b"keys:", start)
+        session.write(b"abc")
+        session.wait_for_prompt(start, command_completed=True)
+        self.assertEqual(self.result(), "[secretabc]\n")
+        self.assertNotIn(b"secret", session.output)
+        self.assertIn(b"keys:abc", session.output)
+
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:

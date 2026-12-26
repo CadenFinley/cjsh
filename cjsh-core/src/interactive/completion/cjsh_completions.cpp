@@ -94,10 +94,6 @@ enum CompletionContext : std::uint8_t {
 namespace {
 
 const char* extract_current_line_prefix(const char* prefix) {
-    if (prefix == nullptr) {
-        return "";
-    }
-
     const char* last_newline = strrchr(prefix, '\n');
     const char* last_carriage = strrchr(prefix, '\r');
     const char* last_break = last_newline;
@@ -131,7 +127,7 @@ size_t find_innermost_unclosed_command_substitution_start(const std::string& pre
 
 std::string extract_completion_scope_prefix(const char* prefix) {
     const char* current_line_prefix = extract_current_line_prefix(prefix);
-    std::string scoped_prefix = current_line_prefix ? current_line_prefix : "";
+    std::string scoped_prefix = current_line_prefix;
 
     size_t command_substitution_start =
         find_innermost_unclosed_command_substitution_start(scoped_prefix);
@@ -831,9 +827,6 @@ bool add_split_unknown_command_completions(ic_completion_env_t* cenv,
     }
 
     std::string merged_prefix = first_token + second_token;
-    if (merged_prefix.empty()) {
-        return false;
-    }
 
     auto sources = collect_command_completion_sources();
     add_command_name_completions(cenv, sources, merged_prefix, full_prefix.length(), false);
@@ -892,10 +885,6 @@ bool add_variable_completions(ic_completion_env_t* cenv, const std::string& pref
         return false;
     }
 
-    if (var_start > token_prefix.size()) {
-        return false;
-    }
-
     std::string var_prefix = token_prefix.substr(var_start);
     if (var_prefix.find('}') != std::string::npos) {
         return false;
@@ -919,10 +908,6 @@ bool add_variable_completions(ic_completion_env_t* cenv, const std::string& pref
     static const char* kSpecialVars[] = {"?", "$", "#", "*", "@", "!", "0"};
     for (const char* var_name : kSpecialVars) {
         (void)candidates.insert(var_name);
-    }
-
-    if (candidates.empty()) {
-        return false;
     }
 
     std::vector<std::string> ordered_candidates(candidates.begin(), candidates.end());
@@ -1022,14 +1007,7 @@ bool add_job_control_argument_completions(ic_completion_env_t* cenv,
         return false;
     }
 
-    if (tokens.size() == 1 && !ends_with_space) {
-        return false;
-    }
-
-    std::string current_prefix;
-    if (!ends_with_space && tokens.size() >= 2) {
-        current_prefix = tokens.back();
-    }
+    const std::string current_prefix = ends_with_space ? std::string{} : tokens.back();
 
     auto& job_manager = JobManager::instance();
     job_manager.update_job_statuses();
@@ -1134,10 +1112,7 @@ bool add_job_control_argument_completions(ic_completion_env_t* cenv,
     }
 
     for (const auto& job : jobs) {
-        if (completion_tracker::completion_limit_hit()) {
-            break;
-        }
-        if (ic_stop_completing(cenv)) {
+        if (completion_tracker::completion_limit_hit() || ic_stop_completing(cenv)) {
             break;
         }
 
@@ -1151,35 +1126,9 @@ bool add_job_control_argument_completions(ic_completion_env_t* cenv,
         if (!add_job_completion(completion_text, job, "")) {
             return added;
         }
-
-        if (completion_tracker::completion_limit_hit() || ic_stop_completing(cenv)) {
-            break;
-        }
     }
 
     return added;
-}
-
-struct ArgumentCompletionContext {
-    std::string current_prefix;
-    size_t argument_index;
-};
-
-bool build_argument_completion_context(const std::vector<std::string>& tokens, bool ends_with_space,
-                                       ArgumentCompletionContext& context) {
-    if (tokens.empty()) {
-        return false;
-    }
-
-    if (ends_with_space) {
-        context.current_prefix.clear();
-        context.argument_index = tokens.size();
-        return true;
-    }
-
-    context.current_prefix = tokens.back();
-    context.argument_index = tokens.size() - 1;
-    return true;
 }
 
 bool add_hook_type_completions(ic_completion_env_t* cenv, const std::string& prefix,
@@ -1193,10 +1142,6 @@ bool add_hook_type_completions(ic_completion_env_t* cenv, const std::string& pre
         }
     }
 
-    if (hook_types.empty()) {
-        return false;
-    }
-
     process_command_candidates(cenv, hook_types, prefix, prefix_len, "hook type",
                                [](const std::string& value) { return value; });
     return ic_has_completions(cenv);
@@ -1205,46 +1150,39 @@ bool add_hook_type_completions(ic_completion_env_t* cenv, const std::string& pre
 bool add_builtin_argument_completions(ic_completion_env_t* cenv,
                                       const std::vector<std::string>& tokens,
                                       bool ends_with_space) {
-    if (tokens.empty() || cenv == nullptr) {
-        return false;
-    }
-    if (ic_stop_completing(cenv) || completion_tracker::completion_limit_hit()) {
-        return false;
-    }
-
-    ArgumentCompletionContext context;
-    if (!build_argument_completion_context(tokens, ends_with_space, context)) {
+    if (tokens.empty() || shell == nullptr || ic_stop_completing(cenv) ||
+        completion_tracker::completion_limit_hit()) {
         return false;
     }
 
+    // The cursor is after the command, so the index of the argument is at least 1.
+    const std::string current_prefix = ends_with_space ? std::string{} : tokens.back();
+    const size_t argument_index = ends_with_space ? tokens.size() : tokens.size() - 1;
     const std::string& command = tokens[0];
-    size_t prefix_len = context.current_prefix.size();
+    size_t prefix_len = current_prefix.size();
 
     auto matches_command = [&](const char* name) {
         return completion_utils::equals_completion_token(command, name);
     };
 
     if (matches_command("builtin")) {
-        if (context.argument_index != 1 || shell == nullptr || shell->get_builtins() == nullptr) {
+        if (argument_index != 1) {
             return false;
         }
         auto builtin_cmds = shell->get_builtins()->get_builtin_commands();
-        add_builtin_command_candidates(cenv, builtin_cmds, context.current_prefix, prefix_len);
+        add_builtin_command_candidates(cenv, builtin_cmds, current_prefix, prefix_len);
         return ic_has_completions(cenv);
     }
 
     if (matches_command("alias") || matches_command("unalias")) {
-        if (context.argument_index < 1 || shell == nullptr) {
-            return false;
-        }
-        if (context.current_prefix.find('=') != std::string::npos) {
+        if (current_prefix.find('=') != std::string::npos) {
             return false;
         }
         const auto& alias_map = shell->get_aliases();
         auto alias_names = collect_map_keys(alias_map);
         auto alias_source_provider = make_map_source_provider(&alias_map);
         process_command_candidates(
-            cenv, alias_names, context.current_prefix, prefix_len, "alias",
+            cenv, alias_names, current_prefix, prefix_len, "alias",
             [](const std::string& value) { return value; },
             std::function<bool(const std::string&)>{}, alias_source_provider);
         return ic_has_completions(cenv);
@@ -1252,30 +1190,23 @@ bool add_builtin_argument_completions(ic_completion_env_t* cenv,
 
     if (matches_command("abbr") || matches_command("abbreviate") || matches_command("unabbr") ||
         matches_command("unabbreviate")) {
-        if (context.argument_index < 1 || shell == nullptr) {
-            return false;
-        }
-        if (context.current_prefix.find('=') != std::string::npos) {
+        if (current_prefix.find('=') != std::string::npos) {
             return false;
         }
         const auto& abbr_map = shell->get_abbreviations();
         auto abbr_names = collect_map_keys(abbr_map);
         auto abbr_source_provider = make_map_source_provider(&abbr_map);
         process_command_candidates(
-            cenv, abbr_names, context.current_prefix, prefix_len, "abbreviation",
+            cenv, abbr_names, current_prefix, prefix_len, "abbreviation",
             [](const std::string& value) { return value; },
             std::function<bool(const std::string&)>{}, abbr_source_provider);
         return ic_has_completions(cenv);
     }
 
     if (matches_command("type") || matches_command("which")) {
-        if (context.argument_index < 1) {
-            return false;
-        }
-
         bool options_ended = false;
-        if (context.argument_index > 1) {
-            for (size_t index = 1; index < context.argument_index; ++index) {
+        if (argument_index > 1) {
+            for (size_t index = 1; index < argument_index; ++index) {
                 if (completion_utils::equals_completion_token(tokens[index], "--")) {
                     options_ended = true;
                     break;
@@ -1283,12 +1214,12 @@ bool add_builtin_argument_completions(ic_completion_env_t* cenv,
             }
         }
 
-        if (!options_ended && !context.current_prefix.empty() && context.current_prefix[0] == '-') {
+        if (!options_ended && !current_prefix.empty() && current_prefix[0] == '-') {
             return false;
         }
 
         auto sources = collect_command_completion_sources();
-        add_command_name_completions(cenv, sources, context.current_prefix, prefix_len, false);
+        add_command_name_completions(cenv, sources, current_prefix, prefix_len, false);
 
         return ic_has_completions(cenv);
     }
@@ -1303,11 +1234,11 @@ bool add_builtin_argument_completions(ic_completion_env_t* cenv,
         bool is_list = completion_utils::equals_completion_token(subcommand, "list");
         bool is_clear = completion_utils::equals_completion_token(subcommand, "clear");
 
-        if ((is_add || is_remove || is_list || is_clear) && context.argument_index == 2) {
-            return add_hook_type_completions(cenv, context.current_prefix, prefix_len);
+        if ((is_add || is_remove || is_list || is_clear) && argument_index == 2) {
+            return add_hook_type_completions(cenv, current_prefix, prefix_len);
         }
 
-        if ((is_add || is_remove) && context.argument_index == 3 && shell != nullptr) {
+        if ((is_add || is_remove) && argument_index == 3 && shell != nullptr) {
             std::vector<std::string> candidates;
             if (tokens.size() >= 3) {
                 auto hook_type = parse_hook_type(tokens[2]);
@@ -1321,8 +1252,7 @@ bool add_builtin_argument_completions(ic_completion_env_t* cenv,
             }
 
             if (!candidates.empty()) {
-                process_command_candidates(cenv, candidates, context.current_prefix, prefix_len,
-                                           "function",
+                process_command_candidates(cenv, candidates, current_prefix, prefix_len, "function",
                                            [](const std::string& value) { return value; });
             }
             return ic_has_completions(cenv);
@@ -1331,8 +1261,7 @@ bool add_builtin_argument_completions(ic_completion_env_t* cenv,
 
     if (matches_command("cjshopt") &&
         (tokens.size() >= 2 && completion_utils::equals_completion_token(tokens[1], "style_def") &&
-         context.argument_index == 2 &&
-         (context.current_prefix.empty() || context.current_prefix[0] != '-'))) {
+         argument_index == 2 && (current_prefix.empty() || current_prefix[0] != '-'))) {
         const auto& styles = token_constants::default_styles();
         std::vector<std::string> style_tokens;
         style_tokens.reserve(styles.size() + 1);
@@ -1340,8 +1269,8 @@ bool add_builtin_argument_completions(ic_completion_env_t* cenv,
         for (const auto& entry : styles) {
             style_tokens.push_back(entry.first);
         }
-        process_command_candidates(cenv, style_tokens, context.current_prefix, prefix_len,
-                                   "style token", [](const std::string& value) { return value; });
+        process_command_candidates(cenv, style_tokens, current_prefix, prefix_len, "style token",
+                                   [](const std::string& value) { return value; });
         return ic_has_completions(cenv);
     }
 

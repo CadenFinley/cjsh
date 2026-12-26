@@ -313,9 +313,6 @@ static bool match_extension(const char* name, const char* extensions) {
     if (extensions == NULL || extensions[0] == 0) {
         return true;
     }
-    if (name == NULL) {
-        return false;
-    }
     ssize_t name_len = ic_strlen(name);
     ssize_t len = ic_strlen(extensions);
     ssize_t cur = 0;

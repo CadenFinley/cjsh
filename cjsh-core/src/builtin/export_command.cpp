@@ -34,6 +34,7 @@
 #include "declare_command.h"
 
 #include <cerrno>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -117,14 +118,16 @@ bool parse_unset_target(const std::string& text, std::string& base_name, bool& h
 }  // namespace
 
 int export_command(const std::vector<std::string>& args, Shell* shell) {
-    if (builtin_handle_help(args, {"Usage: export [-np] [NAME[=VALUE] ...]",
+    if (builtin_handle_help(args, {"Usage: export [-fnp] [NAME[=VALUE] ...]",
                                    "Set environment variables for the shell and subprocesses.",
                                    "Without operands, list exported variables.",
+                                   "-f exports functions, or lists them without operands.",
                                    "-n removes the export attribute from each NAME.",
                                    "-p prints exported variables in reusable form."})) {
         return 0;
     }
     bool unexport_mode = false;
+    bool functions = false;
     size_t start_index = 1;
     const bool options_ok =
         builtin_parse_short_options(args, start_index, "export", [&](char option) {
@@ -135,12 +138,22 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                 unexport_mode = true;
                 return true;
             }
+            if (option == 'f' && !config::is_posix_mode()) {
+                functions = true;
+                return true;
+            }
             return false;
         });
     if (!options_ok) {
         return 2;
     }
 
+    if (functions) {
+        std::vector<std::string> declaration = {"declare", unexport_mode ? "+x" : "-x", "-f", "--"};
+        declaration.insert(declaration.end(), args.begin() + static_cast<ptrdiff_t>(start_index),
+                           args.end());
+        return declare_command(declaration, shell);
+    }
     if (start_index >= args.size() && config::is_bash_mode()) {
         return declare_command({"declare", "-x"}, shell);
     }

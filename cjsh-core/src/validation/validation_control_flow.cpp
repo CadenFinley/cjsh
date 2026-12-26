@@ -145,19 +145,12 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                 return;
             }
 
-            bool missing_iteration_list = header.has_in && header.words.empty();
-
             bool has_do = check_for_loop_keywords(tokens, trimmed_line, false);
             bool missing_do_effective =
                 !has_do && !next_effective_line_starts_with_keyword(all_lines, line_index, "do") &&
                 !next_effective_line_starts_with_keyword(all_lines, line_index, "in");
 
-            if (missing_iteration_list) {
-                line_errors.push_back(SyntaxError(
-                    {display_line, 0, 0}, ErrorSeverity::ERROR, "SYN002",
-                    "'select' statement missing selection list after 'in'",
-                    "Add values after 'in' or omit 'in' to select from positional parameters"));
-            } else if (missing_do_effective) {
+            if (missing_do_effective) {
                 line_errors.push_back(SyntaxError({display_line, 0, 0}, ErrorSeverity::ERROR,
                                                   "SYN002",
                                                   "'select' statement missing 'do' keyword",
