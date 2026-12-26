@@ -312,6 +312,7 @@ After `command break` or `command continue` with an invalid count, the script an
 In POSIX mode, `set` with an invalid option and `exit` with more than one operand give status 2.
 An invalid `trap` option also ends a non-interactive POSIX shell with status 2. The shell continues after an action without a condition (status 2), as dash does, and after an invalid condition name (status 1).
 In POSIX mode, a pattern removal such as `${@%pattern}` applies to each positional parameter, as in Bash, ksh, and yash.
+A test such as `"${@:-word}"` gives one field for each positional parameter, as in dash and Bash.
 In POSIX mode, a command with a name does its redirections before the shell expands its prefix assignments, as in dash, ksh, yash, and zsh. A command substitution in an assignment sees the files and the descriptors of those redirections. The error for a readonly name goes to the error stream that those redirections set. Bash and the other dialects expand the assignments first.
 An assignment to a readonly variable also ends a non-interactive POSIX shell with status 2, as in dash and yash.
 In POSIX mode, `hash` without operands prints one path name on each line, as dash and yash do. An empty table prints nothing.
