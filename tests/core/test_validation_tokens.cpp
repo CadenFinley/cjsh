@@ -839,15 +839,10 @@ bool test_parser_delimiter_helpers() {
                     !parser_is_command_group_brace("echo value {", 11),
                 "Group braces are separate tokens at command boundaries") &&
          ok;
-    const std::string escapes = R"($'\a\b\f\v\c\\\u20ac\U0001f600\xZZ' tail)";
-    std::string quoted;
-    ok = expect(decode_dollar_single_quote(escapes, 0, end, quoted) &&
-                    escapes.substr(end) == " tail" &&
-                    quoted == "'\a\b\f\v\x1c\xe2\x82\xac\xf0\x9f\x98\x80\\xZZ'",
+    const std::string_view escapes = R"(\a\b\f\v\c\\\u20ac\U0001f600\xZZ)";
+    ok = expect(decode_ansi_c_escapes(escapes, true) ==
+                    "\a\b\f\v\x1c\xe2\x82\xac\xf0\x9f\x98\x80\\xZZ",
                 "Dollar quotes decode controls and multibyte Unicode") &&
-         ok;
-    ok = expect(!decode_dollar_single_quote("$'unfinished", 0, end, quoted),
-                "An unfinished dollar quote has no decoded word") &&
          ok;
     return ok;
 }

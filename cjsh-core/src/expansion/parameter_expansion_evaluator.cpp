@@ -101,128 +101,6 @@ bool is_ascii_safe_for_byte_glob(std::string_view text) {
                        [](char ch) { return ch != '\0' && static_cast<unsigned char>(ch) < 128; });
 }
 
-std::string decode_ansi_c_escapes(std::string_view text) {
-    std::string out;
-    out.reserve(text.size());
-    auto hex_value = [](char ch) -> int {
-        if (ch >= '0' && ch <= '9') {
-            return ch - '0';
-        }
-        if (ch >= 'a' && ch <= 'f') {
-            return 10 + (ch - 'a');
-        }
-        if (ch >= 'A' && ch <= 'F') {
-            return 10 + (ch - 'A');
-        }
-        return -1;
-    };
-    for (size_t i = 0; i < text.size(); ++i) {
-        if (text[i] != '\\' || i + 1 >= text.size()) {
-            out.push_back(text[i]);
-            continue;
-        }
-        const char next = text[++i];
-        switch (next) {
-            case 'a':
-                out.push_back('\a');
-                break;
-            case 'b':
-                out.push_back('\b');
-                break;
-            case 'e':
-            case 'E':
-                out.push_back('\x1B');
-                break;
-            case 'f':
-                out.push_back('\f');
-                break;
-            case 'n':
-                out.push_back('\n');
-                break;
-            case 'r':
-                out.push_back('\r');
-                break;
-            case 't':
-                out.push_back('\t');
-                break;
-            case 'v':
-                out.push_back('\v');
-                break;
-            case '\\':
-            case '\'':
-            case '"':
-            case '?':
-                out.push_back(next);
-                break;
-            case 'c':
-                if (i + 1 < text.size()) {
-                    const unsigned char ctrl = static_cast<unsigned char>(text[++i]);
-                    out.push_back(static_cast<char>(ctrl == '?' ? 0x7F : (ctrl & 0x1FU)));
-                }
-                break;
-            case 'x': {
-                unsigned int val = 0;
-                int digits = 0;
-                while (digits < 2 && i + 1 < text.size()) {
-                    const int hv = hex_value(text[i + 1]);
-                    if (hv < 0) {
-                        break;
-                    }
-                    val = (val << 4U) | static_cast<unsigned int>(hv);
-                    ++i;
-                    ++digits;
-                }
-                if (digits > 0) {
-                    out.push_back(static_cast<char>(val & 0xFFU));
-                } else {
-                    out.append("\\x");
-                }
-                break;
-            }
-            case 'u':
-            case 'U': {
-                const int max_digits = next == 'u' ? 4 : 8;
-                unsigned int cp = 0;
-                int digits = 0;
-                while (digits < max_digits && i + 1 < text.size()) {
-                    const int hv = hex_value(text[i + 1]);
-                    if (hv < 0) {
-                        break;
-                    }
-                    cp = (cp << 4U) | static_cast<unsigned int>(hv);
-                    ++i;
-                    ++digits;
-                }
-                if (digits > 0) {
-                    append_utf8(out, cp);
-                } else {
-                    out.push_back('\\');
-                    out.push_back(next);
-                }
-                break;
-            }
-            default:
-                if (next >= '0' && next <= '7') {
-                    unsigned int val = static_cast<unsigned int>(next - '0');
-                    for (int d = 1; d < 3 && i + 1 < text.size(); ++d) {
-                        const char oct = text[i + 1];
-                        if (oct < '0' || oct > '7') {
-                            break;
-                        }
-                        val = (val << 3U) | static_cast<unsigned int>(oct - '0');
-                        ++i;
-                    }
-                    out.push_back(static_cast<char>(val & 0xFFU));
-                } else {
-                    out.push_back('\\');
-                    out.push_back(next);
-                }
-                break;
-        }
-    }
-    return out;
-}
-
 std::string render_patsub_replacement(const std::string& replacement, std::string_view matched,
                                       bool patsub_enabled) {
     if (!patsub_enabled) {
@@ -346,7 +224,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                         case 'L':
                             return case_convert(value, "", CaseChange::Lower, true);
                         case 'E':
-                            return decode_ansi_c_escapes(value);
+                            return decode_ansi_c_escapes(value, false);
                         case 'A': {
                             if (!is_valid_identifier(base)) {
                                 return {};
@@ -874,7 +752,8 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
 
     size_t slash_pos = std::string::npos;
     bool escaped = false;
-    char quote = '\0';
+    bool dollar = false;
+    char quote = '\0';  // The quote character, or $ for $'...'.
     size_t parentheses = 0;
     size_t braces = 0;
     // In ${x////y}, the slash after // is the pattern.
@@ -885,18 +764,19 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
             escaped = false;
             continue;
         }
+        const bool after_dollar = std::exchange(dollar, ch == '$' && !dollar);
         if (ch == '\\' && quote != '\'') {
             escaped = true;
             continue;
         }
         if (quote != '\0') {
-            if (ch == quote) {
+            if (ch == (quote == '$' ? '\'' : quote)) {
                 quote = '\0';
             }
             continue;
         }
         if (ch == '\'' || ch == '"') {
-            quote = ch;
+            quote = ch == '\'' && after_dollar ? '$' : ch;
             continue;
         }
         if (ch == '$' && i + 1 < replacement_expr.size() && replacement_expr[i + 1] == '(') {
@@ -1006,7 +886,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
 
     if (anchor_prefix) {
         std::string remainder = pattern_match_prefix(match_value, match_pattern, true);
-        if (remainder.length() != match_value.length()) {
+        if (remainder.length() != match_value.length() || matches_pattern("", match_pattern)) {
             const size_t matched_len = match_value.length() - remainder.length();
             return render_patsub_replacement(replacement,
                                              std::string_view(value).substr(0, matched_len),
@@ -1018,7 +898,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
 
     if (anchor_suffix) {
         std::string prefix = pattern_match_suffix(match_value, match_pattern, true);
-        if (prefix.length() != match_value.length()) {
+        if (prefix.length() != match_value.length() || matches_pattern("", match_pattern)) {
             const size_t prefix_len = prefix.length();
             return value.substr(0, prefix_len) +
                    render_patsub_replacement(
@@ -1085,7 +965,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         size_t end;
     };
     std::optional<std::vector<size_t>> endpoints;
-    if (!literal_pattern && find_pattern_endpoints) {
+    if (find_pattern_endpoints) {
         // Preserve the cheap common case where the first candidate consumes the
         // whole value. Otherwise reuse endpoints across every replacement.
         if (matches_pattern(match_value, match_pattern)) {
@@ -1094,13 +974,6 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         endpoints = find_pattern_endpoints(match_value, match_pattern, true);
     }
     auto find_leftmost_longest = [&](size_t search_begin) -> std::optional<MatchSpan> {
-        if (literal_pattern) {
-            const size_t begin = match_value.find(match_pattern, search_begin);
-            if (begin == std::string::npos) {
-                return std::nullopt;
-            }
-            return MatchSpan{begin, begin + match_pattern.size()};
-        }
         if (endpoints) {
             for (size_t begin = search_begin; begin <= match_value.size(); ++begin) {
                 if ((*endpoints)[begin] != std::string::npos) {
@@ -1128,7 +1001,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     result.reserve(value.size() + replacement.size());
     size_t cursor = 0;
 
-    while (cursor <= value.size()) {
+    for (;;) {
         auto match = find_leftmost_longest(cursor);
         if (!match.has_value()) {
             result.append(value, cursor, std::string::npos);
@@ -1145,17 +1018,13 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
             break;
         }
 
-        if (match->end == match->begin) {
-            if (match->end >= value.size()) {
-                break;
-            }
-            result.push_back(value[match->end]);
-            cursor = match->end + 1;
-        } else {
-            cursor = match->end;
-            if (cursor >= value.size()) {
-                break;
-            }
+        cursor = match->end;
+        if (match->end == match->begin && cursor < value.size()) {
+            result.push_back(value[cursor++]);
+        }
+        // Like Bash, do not replace an empty match at the end of a value that is not empty.
+        if (cursor == value.size()) {
+            break;
         }
     }
 

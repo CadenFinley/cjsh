@@ -53,7 +53,6 @@
 
 #include "error_out.h"
 
-using shell_script_interpreter::detail::process_line_for_validation;
 using shell_script_interpreter::detail::strip_inline_comment;
 using shell_script_interpreter::detail::trim;
 namespace validation_internal = shell_validation::internal;

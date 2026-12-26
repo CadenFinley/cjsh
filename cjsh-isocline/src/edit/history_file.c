@@ -219,18 +219,6 @@ static bool history_bytebuf_reserve(history_bytebuf_t* buf, size_t extra) {
     return true;
 }
 
-static bool history_bytebuf_append_n(history_bytebuf_t* buf, const char* s, size_t n) {
-    if (n == 0) {
-        return true;
-    }
-    if (!history_bytebuf_reserve(buf, n)) {
-        return false;
-    }
-    memcpy(buf->data + buf->len, s, n);
-    buf->len += n;
-    return true;
-}
-
 static bool history_bytebuf_append_char(history_bytebuf_t* buf, char c) {
     if (!history_bytebuf_reserve(buf, 1)) {
         return false;

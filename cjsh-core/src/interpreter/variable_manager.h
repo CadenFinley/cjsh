@@ -99,16 +99,10 @@ class VariableManager {
     bool is_declared_unset(const std::string& name, bool force_global = false) const;
     void set_variable_attribute(const std::string& name, std::uint8_t mask, bool enable,
                                 bool local_scope, bool force_global);
-    std::uint8_t get_variable_attributes(const std::string& name, bool force_global = false) const;
-    bool is_global_nameref(const std::string& name) const;
-    std::string get_global_nameref_target(const std::string& name) const;
+    std::uint8_t get_variable_attributes(const std::string& name) const;
     bool is_global_indexed_array(const std::string& name) const;
     bool is_global_associative_array(const std::string& name) const;
-    std::vector<std::pair<std::string, std::string>> get_global_array_entries(
-        const std::string& name) const;
     bool has_global_value(const std::string& name) const;
-    std::string get_global_value(const std::string& name) const;
-    std::vector<std::string> get_global_variable_names() const;
     struct TempScalarSnapshot {
         std::string name;
         size_t local_frame = static_cast<size_t>(-1);

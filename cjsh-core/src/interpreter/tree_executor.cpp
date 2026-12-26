@@ -111,7 +111,6 @@ std::optional<std::string> tilde_home(const TildePrefix& prefix, std::string_vie
 std::optional<syntax::Word> expand_assignment_word_tildes(const syntax::Word& word,
                                                           std::string_view source);
 size_t operand_prefix(const syntax::Word& word, std::string_view source);
-bool word_fields_supported(const syntax::Word& word, std::string_view source);
 
 std::optional<size_t> parse_select_choice(std::string_view reply, size_t item_count) {
     while (!reply.empty() && std::isspace(static_cast<unsigned char>(reply.front()))) {
@@ -271,35 +270,6 @@ class ExpandedAliasCopy {
     const char*& expanded_source_;
     const char* previous_;
 };
-
-bool list_has_alias(const syntax::List& list, std::string_view source);
-
-bool command_has_alias(const syntax::Command& command, std::string_view source) {
-    return command_alias(command, source) ||
-           std::any_of(command.lists.begin(), command.lists.end(),
-                       [&](const syntax::List& list) { return list_has_alias(list, source); }) ||
-           std::any_of(command.items.begin(), command.items.end(),
-                       [&](const syntax::CaseItem& item) {
-                           return item.body && list_has_alias(*item.body, source);
-                       }) ||
-           std::any_of(
-               command.children.begin(), command.children.end(),
-               [&](const syntax::Command& child) { return command_has_alias(child, source); });
-}
-
-// True when a command of the list, at any depth, starts with an alias name.
-bool list_has_alias(const syntax::List& list, std::string_view source) {
-    for (const auto& item : list.items) {
-        for (const auto& pipeline : item.and_or.pipelines) {
-            for (const auto& command : pipeline.commands) {
-                if (command_has_alias(command, source)) {
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
-}
 
 // The terminator of a list item that runs in the background: &, &^, or &^!.
 std::string_view background_terminator(const syntax::ListItem& item, std::string_view source) {
@@ -4578,15 +4548,25 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
     const std::string& name = array.name;
     const std::string_view operation = array.operation;
     if (operation.front() != ':') {
-        if (operation.size() == 2 && operation.front() == '@' && name != "@" && name != "*") {
+        const bool positional = name == "@" || name == "*";
+        if (positional && operation == "@A" && !values.empty()) {
+            std::transform(values.begin(), values.end(), values.begin(),
+                           cjsh_env::quote_single_value);
+            values.insert(values.begin(), {"set", "--"});
+            return;
+        }
+        if (operation.size() == 2 && operation.front() == '@' && !positional) {
             const char transform = operation[1];
+            const auto attribute_field = [&] {
+                std::vector<std::string> fields(1);
+                (void)expand_parameter_expression(name + "@a", {}, name.size(), {}, &fields);
+                return fields;
+            };
             if (transform == 'a' && values.empty()) {
                 // An array that never had a value has one field for its attributes.
                 if ((variable_manager.get_variable_attributes(name) &
                      VariableManager::AttrUnassigned) != 0) {
-                    std::vector<std::string> fields(1);
-                    (void)expand_parameter_expression(name + "@a", {}, name.size(), {}, &fields);
-                    values = std::move(fields);
+                    values = attribute_field();
                 }
                 return;
             }
@@ -4596,13 +4576,12 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
                 (transform == 'A' || transform == 'K' || transform == 'k')) {
                 const auto entries = variable_manager.get_array_entries(name);
                 if (transform == 'A') {
-                    std::string attrs = is_assoc ? "A" : "a";
-                    if (readonly_manager_is(name)) {
-                        attrs.push_back('r');
+                    values = {"declare -" + attribute_field().front() + " " + name};
+                    if (!entries.empty() || (variable_manager.get_variable_attributes(name) &
+                                             VariableManager::AttrUnassigned) == 0) {
+                        values.front() +=
+                            "=" + cjsh_env::format_array_assignment(entries, is_assoc);
                     }
-                    values.clear();
-                    values.push_back("declare -" + attrs + " " + name + "=" +
-                                     cjsh_env::format_array_assignment(entries, is_assoc));
                     return;
                 }
                 if (transform == 'K') {
@@ -5616,24 +5595,12 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
         case syntax::WordPartKind::SingleQuoted:
             out.append(text.substr(1, text.size() - 2));
             return true;
-        case syntax::WordPartKind::DollarSingleQuoted: {
-            size_t end = 0;
-            std::string serialized;
-            if (quoted || !decode_dollar_single_quote(source, part.span.begin, end, serialized) ||
-                end != part.span.end) {
+        case syntax::WordPartKind::DollarSingleQuoted:
+            if (quoted) {
                 return false;
             }
-            // The decoder writes the value as one single-quoted string.
-            for (size_t i = 1; i + 1 < serialized.size(); ++i) {
-                if (serialized.compare(i, 4, "'\\''") == 0) {
-                    out += '\'';
-                    i += 3;
-                } else {
-                    out += serialized[i];
-                }
-            }
+            out.append(decode_ansi_c_escapes(text.substr(2, text.size() - 3), true));
             return true;
-        }
         case syntax::WordPartKind::DoubleQuoted: {
             // The text between the expansions keeps each backslash that does not
             // quote $, `, ", \, or a newline.
@@ -6518,39 +6485,6 @@ bool is_field_parameter(std::string_view name) {
     return is_plain_parameter(name) || name == "@";
 }
 
-bool field_part_supported(const syntax::WordPart& part, std::string_view source, bool quoted) {
-    switch (part.kind) {
-        case syntax::WordPartKind::Literal:
-            return true;
-        case syntax::WordPartKind::Escape:
-        case syntax::WordPartKind::SingleQuoted:
-        case syntax::WordPartKind::CommandSubstitution:
-        case syntax::WordPartKind::Backquote:
-            return true;
-        case syntax::WordPartKind::Arithmetic:
-            return value_part_supported(part, source, quoted);
-        case syntax::WordPartKind::DollarSingleQuoted:
-            return !quoted;
-        case syntax::WordPartKind::ProcessSubstitution:
-            return !quoted;
-        case syntax::WordPartKind::ExtendedGlob:
-            return config::extglob_enabled && !quoted &&
-                   std::all_of(part.parts().begin(), part.parts().end(),
-                               [&](const syntax::WordPart& inner) {
-                                   return field_part_supported(inner, source, false);
-                               });
-        case syntax::WordPartKind::DoubleQuoted:
-            return std::all_of(part.parts().begin(), part.parts().end(),
-                               [&](const syntax::WordPart& inner) {
-                                   return field_part_supported(inner, source, true);
-                               });
-        case syntax::WordPartKind::Parameter:
-            return value_part_supported(part, source, quoted);
-        default:
-            return false;
-    }
-}
-
 bool literal_brace_word(const syntax::Word& word, std::string_view source) {
     if (config::is_posix_mode() || word.parts.empty()) {
         return false;
@@ -6727,28 +6661,6 @@ std::optional<syntax::Word> expand_assignment_word_tildes(const syntax::Word& wo
         }
     }
     return result;
-}
-
-bool word_fields_supported(const syntax::Word& word, std::string_view source) {
-    if (literal_brace_word(word, source)) {
-        return true;
-    }
-    const auto tilde = tilde_prefix(word, source);
-    if (tilde) {
-        const bool name_ok =
-            std::all_of(tilde->text.begin() + 1, tilde->text.end(),
-                        [](char ch) {
-                            return std::isalnum(static_cast<unsigned char>(ch)) != 0 || ch == '_' ||
-                                   ch == '.' || ch == '-';
-                        }) &&
-            tilde->text != "~-";
-        if (!name_ok) {
-            return false;
-        }
-    }
-    return std::all_of(word.parts.begin(), word.parts.end(), [&](const syntax::WordPart& part) {
-        return field_part_supported(part, source, false);
-    });
 }
 
 bool command_wrapper(std::string_view name) {
@@ -7135,9 +7047,11 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                 }
             }
             // A plain local a=( ... ) keeps an associative array of the same scope.
-            const bool keeps_type =
-                !associative && (!local || variable_manager.is_current_local_variable(name)) &&
-                flags.find('a') == std::string::npos && variable_manager.is_associative_array(name);
+            const bool keeps_type = !associative &&
+                                    (!local || variable_manager.is_current_local_variable(name)) &&
+                                    flags.find('a') == std::string::npos &&
+                                    (local ? variable_manager.is_associative_array(name)
+                                           : variable_manager.is_global_associative_array(name));
             if (!keeps_type &&
                 !variable_manager.declare_array_attribute(name, associative, local, !local)) {
                 throw std::runtime_error(

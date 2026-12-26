@@ -174,7 +174,6 @@ class ShellScriptInterpreter {
     // Report an error of a command and return its status.
     int handle_runtime_exception(const std::runtime_error& error);
 
-    void set_local_variable(const std::string& name, const std::string& value);
     bool is_local_variable(const std::string& name) const;
     bool unset_local_variable(const std::string& name);
     void mark_local_as_exported(const std::string& name);

@@ -40,9 +40,10 @@
 // Like dash, POSIX mode gives no text for a value above U+10FFFF.
 void append_utf8(std::string& out, std::uint32_t code_point);
 
-// Decode POSIX dollar-single-quotes and serialize the result as ordinary quoted text.
-bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end,
-                                std::string& quoted);
+// Decode the escapes of the text between the quotes of $'...'.
+// Without DOLLAR_QUOTE, decode them as ${value@E} does: \c\\ is control-backslash and a backslash.
+std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote);
+
 // End of the parameter name (including an optional length prefix), or npos
 // when the expression uses syntax outside POSIX.1-2024.
 size_t posix_parameter_name_end(std::string_view expression);

@@ -1275,17 +1275,11 @@ WordPart Parser::scan_single_quoted(size_t begin, WordPartKind kind) {
             if (source_[pos_] != '\\') {
                 ++pos_;
             } else {
-                // \c\\ names control-backslash (0x1c). Other \cX take one byte;
-                // the rules say if \c' ends the string.
-                if (pos_ + 3 < source_.size() && source_[pos_ + 1] == 'c' &&
-                    source_[pos_ + 2] == '\\' && source_[pos_ + 3] == '\\') {
-                    pos_ += 4;
-                } else {
-                    const bool control =
-                        pos_ + 2 < source_.size() && source_[pos_ + 1] == 'c' &&
-                        (source_[pos_ + 2] != '\'' || rules_.control_escape_takes_quote);
-                    pos_ += control ? 3 : 2;
-                }
+                // Where \c takes the next character, \c\\ is one control-backslash.
+                const std::string_view escape = source_.substr(pos_, 4);
+                const bool control =
+                    rules_.control_escape_takes_quote && escape.size() > 2 && escape[1] == 'c';
+                pos_ += !control ? 2 : escape == "\\c\\\\" ? 4 : 3;
             }
         }
     } else {
@@ -1526,7 +1520,9 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         } else if (ch == ']' && subscript_depth != 0 && --subscript_depth == 0) {
             op = skip_continuations(pos_ + 1);
         } else if (pos_ == op) {
-            pattern = ch == '#' || ch == '%' || (ch == '/' && rules_.bash_parameter_operators);
+            pattern = ch == '#' || ch == '%' ||
+                      (rules_.bash_parameter_operators &&
+                       std::string_view("/^,~").find(ch) != std::string_view::npos);
         } else if (pattern && source_[op] == '/' && ch == '/' &&
                    pos_ > op + (source_[op + 1] == '/' ? 2 : 1)) {
             // The replacement has its own quotes, as the pattern has.

@@ -388,9 +388,8 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint8
     }
 }
 
-std::uint8_t VariableManager::get_variable_attributes(const std::string& name,
-                                                      bool force_global) const {
-    if (!force_global && !local_attribute_stack.empty()) {
+std::uint8_t VariableManager::get_variable_attributes(const std::string& name) const {
+    if (!local_attribute_stack.empty()) {
         const size_t frame = find_local_frame(name);
         if (frame < local_attribute_stack.size()) {
             const auto it = local_attribute_stack[frame].find(name);
@@ -469,15 +468,6 @@ std::string VariableManager::appended_value(const std::string& name,
                                     get_variable_value(resolved), suffix, true);
 }
 
-bool VariableManager::is_global_nameref(const std::string& name) const {
-    return global_nameref_variables.count(name) != 0;
-}
-
-std::string VariableManager::get_global_nameref_target(const std::string& name) const {
-    const auto it = global_nameref_variables.find(name);
-    return it == global_nameref_variables.end() ? std::string{} : it->second;
-}
-
 bool VariableManager::is_global_indexed_array(const std::string& name) const {
     return global_array_variables.count(name) != 0 || is_dynamic_bash_array(name);
 }
@@ -486,63 +476,8 @@ bool VariableManager::is_global_associative_array(const std::string& name) const
     return global_associative_array_variables.count(name) != 0;
 }
 
-std::vector<std::pair<std::string, std::string>> VariableManager::get_global_array_entries(
-    const std::string& name) const {
-    std::vector<std::pair<std::string, std::string>> entries;
-    if (is_dynamic_bash_array(name)) {
-        const auto dyn = read_dynamic_bash_array(name);
-        entries.reserve(dyn.size());
-        for (size_t i = 0; i < dyn.size(); ++i) {
-            entries.emplace_back(std::to_string(i), dyn[i]);
-        }
-        return entries;
-    }
-    if (const IndexedArray* indexed = get_global_array(name); indexed != nullptr) {
-        entries.reserve(indexed->size());
-        for (const auto& [idx, val] : *indexed) {
-            entries.emplace_back(std::to_string(idx), val);
-        }
-        return entries;
-    }
-    if (const AssociativeArray* assoc = get_global_associative_array(name); assoc != nullptr) {
-        entries = assoc->entries();
-    }
-    return entries;
-}
-
 bool VariableManager::has_global_value(const std::string& name) const {
     return is_dynamic_bash_scalar(name) || lookup_global_scalar(name, false).is_set;
-}
-
-std::string VariableManager::get_global_value(const std::string& name) const {
-    if (auto dyn = read_dynamic_bash_scalar(name)) {
-        return *dyn;
-    }
-    return lookup_global_scalar(name, true).value;
-}
-
-std::vector<std::string> VariableManager::get_global_variable_names() const {
-    std::unordered_set<std::string> name_set;
-    for (const auto& entry : global_array_variables) {
-        (void)name_set.insert(entry.first);
-    }
-    for (const auto& entry : global_associative_array_variables) {
-        (void)name_set.insert(entry.first);
-    }
-    for (const auto& entry : global_nameref_variables) {
-        (void)name_set.insert(entry.first);
-    }
-    for (const auto& entry : global_declared_unset) {
-        (void)name_set.insert(entry);
-    }
-    if (shell) {
-        const auto& env_vars = cjsh_env::env_vars();
-        for (const auto& entry : env_vars) {
-            (void)name_set.insert(entry.first);
-        }
-    }
-    std::vector<std::string> names(name_set.begin(), name_set.end());
-    return names;
 }
 
 bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const {

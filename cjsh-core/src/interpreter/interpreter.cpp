@@ -83,7 +83,6 @@
 #include "wait_status_utils.h"
 
 using shell_script_interpreter::detail::collect_pending_signal_exit_code;
-using shell_script_interpreter::detail::is_readable_file;
 using shell_script_interpreter::detail::is_terminating_signal_exit_code;
 
 // coordinate evaluation rather than treating parsing as a single up-front pass.
@@ -1156,10 +1155,6 @@ std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
     }
     const auto& body = it->second->tree_list->items.front().and_or.pipelines.front().commands;
     return syntax::print_function(name, body.front(), *it->second->tree_source);
-}
-
-void ShellScriptInterpreter::set_local_variable(const std::string& name, const std::string& value) {
-    variable_manager.set_local_variable(name, value);
 }
 
 bool ShellScriptInterpreter::is_local_variable(const std::string& name) const {
