@@ -182,20 +182,8 @@ bool append_with_escapes(std::string& out, const std::string& input) {
                 if (digits == 0) {
                     out += '\\';
                     out += static_cast<char>(c);
-                } else if (codepoint <= 0x7FU) {
-                    out += static_cast<char>(codepoint);
-                } else if (codepoint <= 0x7FFU) {
-                    out += static_cast<char>(0xC0U | (codepoint >> 6U));
-                    out += static_cast<char>(0x80U | (codepoint & 0x3FU));
-                } else if (codepoint <= 0xFFFFU) {
-                    out += static_cast<char>(0xE0U | (codepoint >> 12U));
-                    out += static_cast<char>(0x80U | ((codepoint >> 6U) & 0x3FU));
-                    out += static_cast<char>(0x80U | (codepoint & 0x3FU));
-                } else if (codepoint <= 0x10FFFFU) {
-                    out += static_cast<char>(0xF0U | (codepoint >> 18U));
-                    out += static_cast<char>(0x80U | ((codepoint >> 12U) & 0x3FU));
-                    out += static_cast<char>(0x80U | ((codepoint >> 6U) & 0x3FU));
-                    out += static_cast<char>(0x80U | (codepoint & 0x3FU));
+                } else {
+                    append_utf8(out, codepoint);
                 }
                 break;
             }

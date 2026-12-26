@@ -29,16 +29,36 @@
 #include "parser_utils.h"
 #include "interpreter_utils.h"
 #include "quote_state.h"
+#include "shell_dialect.h"
 #include "string_utils.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+void append_utf8(std::string& out, std::uint32_t code_point) {
+    if (code_point > 0x7FFFFFFFU || (code_point > 0x10FFFFU && config::is_posix_mode())) {
+        return;
+    }
+    if (code_point < 0x80U) {
+        out += static_cast<char>(code_point);
+        return;
+    }
+    unsigned tail = 1;
+    while (tail < 5 && code_point >= (1U << (6U + (5U * tail)))) {
+        ++tail;
+    }
+    out += static_cast<char>((0xFF00U >> (tail + 1U)) | (code_point >> (6U * tail)));
+    while (tail-- > 0) {
+        out += static_cast<char>(0x80U | ((code_point >> (6U * tail)) & 0x3FU));
+    }
+}
 
 bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end,
                                 std::string& quoted) {
@@ -118,21 +138,7 @@ bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end
                         value += '\\';
                         break;
                     }
-                    if (code_point < 0x80) {
-                        value += static_cast<char>(code_point);
-                    } else if (code_point < 0x800) {
-                        value += static_cast<char>(0xC0 | (code_point >> 6));
-                        value += static_cast<char>(0x80 | (code_point & 0x3F));
-                    } else if (code_point < 0x10000) {
-                        value += static_cast<char>(0xE0 | (code_point >> 12));
-                        value += static_cast<char>(0x80 | ((code_point >> 6) & 0x3F));
-                        value += static_cast<char>(0x80 | (code_point & 0x3F));
-                    } else if (code_point < 0x200000) {
-                        value += static_cast<char>(0xF0 | (code_point >> 18));
-                        value += static_cast<char>(0x80 | ((code_point >> 12) & 0x3F));
-                        value += static_cast<char>(0x80 | ((code_point >> 6) & 0x3F));
-                        value += static_cast<char>(0x80 | (code_point & 0x3F));
-                    }
+                    append_utf8(value, static_cast<std::uint32_t>(code_point));
                     continue;
                 }
                 default:

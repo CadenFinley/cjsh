@@ -56,6 +56,7 @@
 #include "isocline.h"
 #include "keybindings.h"
 #include "keycodes.h"
+#include "parser_utils.h"
 #include "prompt.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -365,7 +366,7 @@ class JsonCursor {
                     } else if (codepoint >= 0xDC00 && codepoint <= 0xDFFF) {
                         return fail("unexpected low surrogate");
                     }
-                    append_utf8(codepoint, output);
+                    append_utf8(*output, codepoint);
                     break;
                 }
                 default:
@@ -395,24 +396,6 @@ class JsonCursor {
         }
         *value = result;
         return true;
-    }
-
-    static void append_utf8(std::uint32_t codepoint, std::string* output) {
-        if (codepoint <= 0x7F) {
-            output->push_back(static_cast<char>(codepoint));
-        } else if (codepoint <= 0x7FF) {
-            output->push_back(static_cast<char>(0xC0 | (codepoint >> 6)));
-            output->push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-        } else if (codepoint <= 0xFFFF) {
-            output->push_back(static_cast<char>(0xE0 | (codepoint >> 12)));
-            output->push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
-            output->push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-        } else {
-            output->push_back(static_cast<char>(0xF0 | (codepoint >> 18)));
-            output->push_back(static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F)));
-            output->push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
-            output->push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-        }
     }
 
     bool skip_value(size_t depth) {

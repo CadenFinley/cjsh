@@ -6827,3 +6827,39 @@ v=2
 v=23
 in:12:12
 after:1
+=== encode surrogates and values above U+10FFFF
+LC_ALL=en_US.UTF-8
+for f in '\udc00' '\U0000d800' '\U00110000' '\U03ffffff' '\U7fffffff' '\Uffffffff' '\u7f' '\u7ff' '\uffff' '\U10ffff'; do
+    { printf "$f"; printf '%b' "$f"; echo -ne "$f"; eval "printf '%s' \$'$f'"; } | od -An -v -tx1 | tr -d ' \n'; echo
+done
+--- 0
+edb080edb080edb080edb080
+eda080eda080eda080eda080
+f4908080f4908080f4908080f4908080
+fbbfbfbfbffbbfbfbfbffbbfbfbfbffbbfbfbfbf
+fdbfbfbfbfbffdbfbfbfbfbffdbfbfbfbfbffdbfbfbfbfbf
+
+7f7f7f7f
+dfbfdfbfdfbfdfbf
+efbfbfefbfbfefbfbfefbfbf
+f48fbfbff48fbfbff48fbfbff48fbfbf
+=== control characters in arithmetic
+for c in '\r' '\v' '\f'; do
+    (eval "$(printf "echo \$((1 +${c}2))")") 2>/dev/null; echo "$?"
+    x=$(printf "5$c"); (echo $((x + 1))) 2>/dev/null; echo "$?"
+done
+x=$(printf ' \t5\n'); echo $((x + 1))
+--- 0
+1
+1
+1
+1
+1
+1
+6
+=== C space characters around a test integer
+[ "$(printf '5\r')" -eq 5 ]; echo $?; test 5 -ge "$(printf '\v5\f')"; echo $?; [ -t "$(printf '9\r')" ]; echo $?
+--- 0
+0
+0
+1

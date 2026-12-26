@@ -891,9 +891,15 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
                 return value;
             }
         }
-        if (var_value.find_first_not_of(" \t\n") == std::string_view::npos) {
+        // The expression syntax accepts blanks and newlines. dash accepts each C space character
+        // around a value.
+        const std::string_view spaces = config::is_posix_mode() ? " \t\n\v\f\r" : " \t\n";
+        const size_t value_begin = var_value.find_first_not_of(spaces);
+        if (value_begin == std::string_view::npos) {
             return 0;
         }
+        var_value =
+            var_value.substr(value_begin, var_value.find_last_not_of(spaces) + 1 - value_begin);
         if (self->arithmetic_recursion_depth_ >= 1024) {
             throw ArithmeticError(name + ": expression recursion level exceeded");
         }

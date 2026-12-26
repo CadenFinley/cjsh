@@ -90,8 +90,8 @@ long long parse_required_integer(const std::string& text) {
         }
     }
 
-    size_t begin = text.find_first_not_of(" \t\n");
-    const size_t end = text.find_last_not_of(" \t\n");
+    size_t begin = text.find_first_not_of(" \t\n\v\f\r");
+    const size_t end = text.find_last_not_of(" \t\n\v\f\r");
     if (begin == std::string::npos) {
         throw TestSyntaxError(text + ": integer expression expected");
     }

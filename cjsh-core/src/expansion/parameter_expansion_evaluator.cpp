@@ -101,24 +101,6 @@ bool is_ascii_safe_for_byte_glob(std::string_view text) {
                        [](char ch) { return ch != '\0' && static_cast<unsigned char>(ch) < 128; });
 }
 
-void append_utf8_codepoint(std::string& out, unsigned int cp) {
-    if (cp <= 0x7FU) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp <= 0x7FFU) {
-        out.push_back(static_cast<char>(0xC0U | (cp >> 6U)));
-        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
-    } else if (cp <= 0xFFFFU) {
-        out.push_back(static_cast<char>(0xE0U | (cp >> 12U)));
-        out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
-        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
-    } else if (cp <= 0x10FFFFU) {
-        out.push_back(static_cast<char>(0xF0U | (cp >> 18U)));
-        out.push_back(static_cast<char>(0x80U | ((cp >> 12U) & 0x3FU)));
-        out.push_back(static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)));
-        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
-    }
-}
-
 std::string decode_ansi_c_escapes(std::string_view text) {
     std::string out;
     out.reserve(text.size());
@@ -212,7 +194,7 @@ std::string decode_ansi_c_escapes(std::string_view text) {
                     ++digits;
                 }
                 if (digits > 0) {
-                    append_utf8_codepoint(out, cp);
+                    append_utf8(out, cp);
                 } else {
                     out.push_back('\\');
                     out.push_back(next);
