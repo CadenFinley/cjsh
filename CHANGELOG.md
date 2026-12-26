@@ -111,6 +111,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- cjsh turns off bracketed paste before it runs a command. Before, a program that asked for a password
+  or a token, such as `gh secret set`, could save parts of the paste markers with the text.
 - `type`, `command -v`, `hash`, completion, and highlighting read an empty `PATH` entry as the
   working directory. Before, only the start of a command did so, and on musl a script without an
   interpreter line did not start.

@@ -633,6 +633,14 @@ static bool edit_menu_read_key(ic_env_t* env, editor_t* eb, code_t* code) {
     }
 }
 
+static void edit_set_bracketed_paste(ic_env_t* env, bool enabled) {
+    if (env->bracketed_paste_enabled != enabled && env->term != NULL &&
+        term_is_interactive(env->term)) {
+        term_write(env->term, (enabled ? "\x1b[?2004h" : "\x1b[?2004l"));
+        env->bracketed_paste_enabled = enabled;
+    }
+}
+
 ic_private char* ic_editline(ic_env_t* env, const char* prompt_text,
                              const char* inline_right_text) {
     (void)tty_start_raw(env->tty);
@@ -640,6 +648,8 @@ ic_private char* ic_editline(ic_env_t* env, const char* prompt_text,
     term_start_raw(env->term);
     char* line = edit_line(env, prompt_text, inline_right_text);
     const bool idle_timeout = (env->last_readline_disposition == IC_READLINE_DISPOSITION_IDLE);
+    // A command that reads the terminal must not receive the paste markers.
+    edit_set_bracketed_paste(env, false);
     term_end_raw(env->term, false);
     tty_end_raw(env->tty);
     if (!idle_timeout) {
