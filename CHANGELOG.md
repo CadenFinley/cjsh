@@ -111,6 +111,12 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- A program that starts through a path with a slash gets that path in `$0`. cjsh gave it the
+  absolute path, so a script that ran as `./script` printed a different name than in other shells.
+- In the `cjsh` and `bash` dialects, a script whose interpreter does not exist gives status 126 and
+  the message `bad interpreter`, as in Bash. The status was 127.
+- In the `cjsh` and `bash` dialects, `hash` gives status 1 after `set +h`, as in Bash.
+- `type` and `command -v` ignore aliases when `expand_aliases` is off, as in Bash.
 - `return` with an operand that is not a number ends the function with status 2 in non-POSIX modes, as in Bash. The function continued.
 - `select NAME in; do` accepts an empty list, as Bash does.
 - A backslash in the value of a replacement quotes `&` and itself, as in Bash. With `r='\&'`, `${x/a/$r}` gives `&` in place of `a`.

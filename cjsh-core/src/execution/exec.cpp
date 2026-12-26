@@ -1683,6 +1683,15 @@ void flush_standard_streams_before_fork() {
     }
     script_dispatch::exec_command_file(args, cached_path);
     int saved_errno = errno;
+    // As in bash, a script whose interpreter does not exist is found but cannot start.
+    if (saved_errno == ENOENT && !config::is_posix_mode() && cached_path != nullptr &&
+        access(cached_path, F_OK) == 0) {
+        print_error({ErrorType::RUNTIME_ERROR,
+                     args[0],
+                     std::string("bad interpreter: ") + strerror(saved_errno),
+                     {}});
+        _exit(126);
+    }
     report_exec_failure(args, saved_errno);
 }
 

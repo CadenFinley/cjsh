@@ -216,14 +216,13 @@ else
     fail_test "nested select executes inner loop, got: '$output'"
 fi
 
-echo "Test empty in list is a syntax error"
+echo "Test empty in list runs no body, as in Bash"
 output=$("$CJSH_PATH" -c 'select choice in; do printf "body\n"; done' 2>&1)
 exit_code=$?
-if [ "$exit_code" -ne 0 ] &&
-   not_contains "$output" '^body$'; then
-    pass_test "empty in list is rejected"
+if [ "$exit_code" -eq 0 ] && [ -z "$output" ]; then
+    pass_test "empty in list runs no body"
 else
-    fail_test "empty in list should be rejected, exit=$exit_code got: '$output'"
+    fail_test "empty in list should run no body, exit=$exit_code got: '$output'"
 fi
 
 echo "Test select reads only its own line"

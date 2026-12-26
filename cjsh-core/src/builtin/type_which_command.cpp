@@ -283,8 +283,9 @@ int which_command(const std::vector<std::string>& args, Shell* shell) {
         }
 
         append_path_resolution(entries, name);
-        if (emit_which_match(entries, ResolutionKind::Path, silent,
-                             [&](const std::string& value) { std::cout << value << '\n'; })) {
+        if (emit_which_match(entries, ResolutionKind::Path, silent, [&](const std::string& value) {
+                std::cout << cjsh_filesystem::absolute_command_path(value) << '\n';
+            })) {
             found = true;
             found_executable = true;
             if (!show_all && !is_cjsh_custom) {

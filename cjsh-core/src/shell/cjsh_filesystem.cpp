@@ -490,28 +490,12 @@ bool is_cacheable_command(const std::string& name) {
     return !name.empty() && name.find('/') == std::string::npos;
 }
 
+// A command name with a slash is its own path. The program gets this name in $0.
 std::string resolve_explicit_command(const std::string& name) {
-    if (name.empty()) {
-        return {};
-    }
-
-    if (name.front() == '/' && name.find("//") == std::string::npos &&
-        name.find("/.") == std::string::npos) {
-        struct stat st{};
-        if (::stat(name.c_str(), &st) == 0 && !S_ISDIR(st.st_mode) &&
-            ::access(name.c_str(), X_OK) == 0) {
-            return name;
-        }
-        return {};
-    }
-
-    std::filesystem::path candidate(name);
-    if (!candidate.is_absolute()) {
-        candidate = std::filesystem::path(safe_current_directory()) / candidate;
-    }
-    candidate = candidate.lexically_normal();
-
-    return path_is_executable(candidate) ? candidate.string() : std::string{};
+    struct stat st{};
+    const bool executable =
+        ::stat(name.c_str(), &st) == 0 && !S_ISDIR(st.st_mode) && ::access(name.c_str(), X_OK) == 0;
+    return executable ? name : std::string{};
 }
 
 // preserve PATH order and stop at the first executable candidate. this lookup
@@ -1808,6 +1792,13 @@ void initialize_history_storage() {
 
 std::string find_executable_in_path(const std::string& name) {
     return resolve_command_with_cache(name, CacheUsage::Query);
+}
+
+std::string absolute_command_path(const std::string& path) {
+    if (path.empty() || path.front() == '/') {
+        return path;
+    }
+    return (std::filesystem::path(safe_current_directory()) / path).lexically_normal().string();
 }
 
 const std::string& default_utility_path() {

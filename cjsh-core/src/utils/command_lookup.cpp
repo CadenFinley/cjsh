@@ -35,6 +35,7 @@
 #include "grammar_rules.h"
 #include "interpreter.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "token_constants.h"
 
 namespace command_lookup {
@@ -64,7 +65,8 @@ bool token_allows_split_command_merge(const std::string& token) {
 namespace {
 
 bool lookup_shell_alias(const std::string& token, Shell* shell, std::string& alias_value) {
-    if (shell == nullptr) {
+    if (shell == nullptr ||
+        (!config::is_posix_mode() && !shell->get_shell_option(ShellOption::ExpandAliases))) {
         return false;
     }
 

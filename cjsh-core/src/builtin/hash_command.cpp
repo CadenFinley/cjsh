@@ -100,6 +100,11 @@ int hash_command(const std::vector<std::string>& args) {
         return 0;
     }
 
+    if (!config::is_posix_mode() && !shell->get_shell_option(ShellOption::Hashall)) {
+        print_error({ErrorType::RUNTIME_ERROR, "hash", "hashing disabled", {}});
+        return 1;
+    }
+
     bool reset_cache = false;
     bool delete_entries = false;
     bool reusable_format = false;

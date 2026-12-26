@@ -203,6 +203,8 @@ bool file_exists(const std::filesystem::path& path);
 bool initialize_cjsh_directories();
 void initialize_history_storage();
 std::string find_executable_in_path(const std::string& name);
+// Give the absolute form of a path that a command search returned. An empty path stays empty.
+std::string absolute_command_path(const std::string& path);
 // The path of the system that finds each standard utility.
 const std::string& default_utility_path();
 // Search the default path of the system, as `command -p` does. PATH and the hash table do not

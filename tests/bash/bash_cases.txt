@@ -9037,6 +9037,7 @@ y
 nest
 l=1
 l=2
+t
 b
 in
 === readonly variable in a default assignment
@@ -9217,6 +9218,7 @@ a
 0
 0 1 1
 1 0 0
+a
 b
 === commands that do not start
 PATH=/none ls 2>/dev/null; echo $?; PATH=/none ls 2>/dev/null | cat; echo ${PIPESTATUS[@]}; x=1 cat <<< a | x=2 cat; echo ${x-unset}; PATH=/none nosuch 2>/dev/null | cat; nosuch 2>/dev/null | cat; echo ${PIPESTATUS[@]}; nosuch 2>/dev/null; echo $?; ./f 2>/dev/null; echo $?; : > f; ./f 2>/dev/null; echo $?; chmod +x f; ./f; echo $?; echo 'echo script $1' > f; ./f a; ./f b | cat; mkdir d; ./d 2>/dev/null; echo $?; ./d 2>/dev/null | cat; echo ${PIPESTATUS[@]}; "" 2>/dev/null; echo $?; "" 2>/dev/null | cat; echo ${PIPESTATUS[0]}; $nosuch; echo $?; $nosuch | cat; echo ${PIPESTATUS[@]}
@@ -10672,3 +10674,400 @@ a\bc
 \&bc
 \\&bc
 a\bbc
+=== status of each failed redirection
+for t in '< no' '<> no/x' '> no/x' '>> no/x' '>| no/x' '&> no/x' '&>> no/x' '2> no/x' '2>> no/x' '3< no' '3<> no/x' '>&9' '<&9' '2>&9' '>& no/x'; do eval "/bin/echo hi $t" 2>/dev/null; printf '%s ' $?; eval "echo hi $t" 2>/dev/null; printf '%s ' $?; eval "{ echo hi; } $t" 2>/dev/null; printf '%s ' $?; eval "(echo hi) $t" 2>/dev/null; echo $?; done
+--- 0
+1 1 1 1
+1 1 1 1
+1 1 1 1
+1 1 1 1
+1 1 1 1
+1 1 1 1
+1 1 1 1
+1 1 1 1
+1 1 1 1
+1 1 1 1
+1 1 1 1
+1 1 1 1
+1 1 1 1
+1 1 1 1
+1 1 1 1
+=== failed redirections in a pipeline and in the background
+for t in '< no' '<> no/x' '> no/x' '>> no/x' '>| no/x' '&> no/x' '&>> no/x' '2> no/x' '3< no' '>&9' '<&9'; do eval "echo a | /bin/cat $t" 2>/dev/null; printf '%s ' "${PIPESTATUS[1]}"; eval "/bin/echo hi $t | cat" 2>/dev/null; printf '%s ' "${PIPESTATUS[0]}"; eval "echo hi $t | cat" 2>/dev/null; printf '%s ' "${PIPESTATUS[0]}"; eval "/bin/echo hi $t &" 2>/dev/null; wait $!; echo $?; done
+--- 0
+ 0 0 1
+ 0 0 1
+ 0 0 1
+ 0 0 1
+ 0 0 1
+ 0 0 1
+ 0 0 1
+ 0 0 1
+ 0 0 1
+ 0 0 1
+ 0 0 1
+=== order of output redirections
+f() { echo out; echo err >&2; }; for t in '> o' '2> o' '&> o' '>& o' '> o 2>&1' '2>&1 > o' '>> o 2>> o' '&>> o' '1>&2 2> o' '3>&1 1>&2 2>&3 3>&-' '>| o' '<> o 1<&0'; do : > o; eval "f $t" 2>&1; echo "$? $(cat o | tr '\n' ' ')"; done
+--- 0
+err
+0 out 
+out
+0 err 
+0 out err 
+0 out err 
+0 out err 
+err
+0 out 
+0 out err 
+0 out err 
+out
+0 err 
+out
+err
+0 
+err
+0 out 
+err
+0 out 
+=== noclobber for each kind of command
+set -o noclobber; echo a > x; echo b > x; echo $?; echo c >| x; cat x; echo d >> x; cat x; /bin/echo e > x; echo $?; /bin/echo e &> x; echo $?; { echo f; } > x; echo $?; echo g > /dev/null; echo $?; (echo h > x); echo $?; /bin/echo i | cat > x; echo $?; mkfifo p 2>/dev/null; echo $?
+--- 0
+1
+c
+c
+d
+1
+1
+1
+0
+1
+1
+0
+=== noclobber with links and directories
+set -C; /bin/echo a > n; cat n; /bin/echo b > /dev/null; echo $?; ln -s nowhere l; echo c > l 2>/dev/null; echo $?; mkdir d; echo e > d 2>/dev/null; echo $?; set +C; echo f > l; cat nowhere; echo g > d 2>/dev/null; echo $?; /bin/echo g > d 2>/dev/null; echo $?
+--- 0
+a
+0
+1
+1
+f
+1
+1
+=== descriptors that exec opens
+exec 3> o; echo a >&3; /bin/echo b >&3; { echo c; /bin/echo d; } >&3; (echo e >&3); exec 3>&-; cat o; echo f >&3; echo $?; exec 4< o; read x <&4; echo $x; read y <&4; echo $y; /bin/cat <&4; exec 4<&-; exec 5<> o; read z <&5; echo Z >&5; exec 5>&-; cat o
+--- 0
+a
+b
+c
+d
+e
+1
+a
+b
+c
+d
+e
+a
+Z
+c
+d
+e
+=== move and close descriptors
+exec 3< /dev/null 4>&1; echo a >&4; exec 5>&4-; echo b >&5; echo c >&4; echo $?; echo d 6>&5 >&6; { echo e >&7; } 7>&5; echo f >&7; echo $?; exec 5>&-; exec 3<&-; exec 8<no; echo no
+--- 0
+a
+b
+1
+d
+e
+1
+no
+=== command exec with a failed redirection
+command exec 8<no; echo $?; command . ./no; echo $?; eval 'exec 9< no' ; echo no
+--- 0
+1
+1
+no
+=== input from several here-documents
+cat < o1 2>/dev/null || echo failed; echo x > o1; cat < o1 < /dev/null; cat <<A < o1
+here
+A
+cat < o1 <<A
+here
+A
+cat 0<<<word 3<<A <&3
+three
+A
+cat <<-A
+	tab
+	  $((1+1))
+	A
+cat <<'A' | tr a-z A-Z
+$x `y`
+A
+--- 0
+failed
+x
+here
+three
+tab
+  2
+$X `Y`
+=== process substitution as an operand
+sort <(echo b; echo a) <(echo c); cat < <(echo d); echo e > >(cat); wait; echo f | tee >(cat > g) > /dev/null; until [ -s g ]; do sleep 0.1; done; cat g; diff <(echo 1) <(echo 1) && echo same; echo <(:) | tr -d '0-9'; f() { cat "$1"; }; f <(echo i)
+--- 0
+a
+b
+c
+d
+e
+f
+same
+/dev/fd/
+i
+=== coprocesses, part 2
+coproc { read x; echo "got $x"; }; echo hi >&"${COPROC[1]}"; read y <&"${COPROC[0]}"; echo $y; wait $COPROC_PID; echo $?; coproc NAMED { echo a; exit 3; }; read z <&"${NAMED[0]}"; echo $z; wait $NAMED_PID; echo $?; coproc cat; exec 7>&"${COPROC[1]}"-; echo ok >&7; exec 7>&-; read w <&"${COPROC[0]}"; echo $w
+--- 0
+got hi
+0
+a
+3
+ok
+=== jobs options and a job that ends
+sleep 9 & p=$!; jobs -p | grep -cx "$p"; jobs %1 | awk '{print $1, $2, $3}'; jobs -l | awk '{print $1, ($2 == "'$p'"), $3}'; jobs -r | wc -l | tr -d ' '; jobs -s | wc -l | tr -d ' '; jobs %9 2>/dev/null; echo $?; jobs -z 2>/dev/null; echo $?; kill %1; wait %1 2>/dev/null; echo $?; jobs; wait %1 2>/dev/null; echo $?
+--- 0
+1
+[1]+ Running sleep
+[1]+ 1 Running
+1
+0
+1
+2
+143
+127
+=== disown options, part 2
+sleep 9 & sleep 8 & p=$!; disown %1; jobs | wc -l | tr -d ' '; disown -h %2; jobs | wc -l | tr -d ' '; disown 99 2>/dev/null; echo $?; disown -x 2>/dev/null; echo $?; disown -a; jobs | wc -l | tr -d ' '; kill $p; kill %1 2>/dev/null; echo $?; disown 2>/dev/null; echo $?
+--- 0
+1
+1
+1
+2
+0
+1
+1
+=== wait options
+(exit 4) & wait -n; echo $?; (exit 5) & a=$!; (sleep 0.5; exit 6) & b=$!; wait -n; echo $?; wait $b; echo $?; wait; echo $?; wait -n; echo $?; (exit 7) & wait -n -p v; echo $? $((v == $!)); sleep 9 & c=$!; (exit 8) & wait -f $!; echo $?; kill $c; wait $c 2>/dev/null; echo $?; wait 1 2>/dev/null; echo $?; wait x 2>/dev/null; echo $?; wait -q 2>/dev/null; echo $?
+--- 0
+4
+5
+6
+0
+127
+7 1
+8
+143
+127
+1
+2
+=== kill options
+kill -0 $$; echo $?; kill -l 15 9 130; kill -l TERM KILL; kill -l 999 2>/dev/null; echo $?; kill 2>/dev/null; echo $?; kill -NOPE $$ 2>/dev/null; echo $?; kill -9 999999 2>/dev/null; echo $?; kill abc 2>/dev/null; echo $?; sleep 9 & kill -s KILL $!; wait $! 2>/dev/null; echo $?; sleep 9 & kill -15 $! ; wait $! 2>/dev/null; echo $?; sleep 9 & kill -n 1 $!; wait $! 2>/dev/null; echo $?; sleep 9 & kill -term %%; wait $! 2>/dev/null; echo $?
+--- 0
+0
+TERM
+KILL
+INT
+15
+9
+1
+2
+1
+1
+1
+137
+143
+129
+143
+=== trap during wait
+trap 'echo usr1; ' USR1; (sleep 0.3; kill -USR1 $$) & sleep 9 & p=$!; wait $p; echo $?; kill $p; wait $p 2>/dev/null; echo $?; trap - USR1; trap 'c=$((c+1))' CHLD; /usr/bin/true; /usr/bin/true; trap - CHLD; echo $((c > 0))
+--- 0
+usr1
+158
+143
+1
+=== stop and continue a job
+set -m; sleep 9 & jobs %1 | awk '{print $3}'; kill -STOP %1; until jobs -s | grep -q sleep; do sleep 0.1; done; jobs -s | awk '{print $2, $3}'; kill -CONT %1; until jobs -r | grep -q sleep; do sleep 0.1; done; jobs -r | awk '{print $2}'; kill %1; wait 2>/dev/null; echo $?; fg 2>/dev/null; echo $?; bg 2>/dev/null; echo $?; fg %7 2>/dev/null; echo $?; set +m; fg 2>/dev/null; echo $?
+--- 0
+sleep
+Stopped sleep
+Running
+0
+1
+1
+1
+1
+=== fg and bg of jobs that end
+set -m; (exit 3) & fg %1 >/dev/null; echo $?; sleep 0.1 & fg > /dev/null; echo $?; sleep 9 & kill -STOP %%; until jobs -s | grep -q sleep; do sleep 0.1; done; bg > /dev/null; echo $?; kill %%; fg > /dev/null 2>&1; echo $?; sleep 0.2 | (exit 5) & fg %- > /dev/null 2>&1; echo $?; jobs | wc -l | tr -d ' '
+--- 0
+3
+0
+0
+143
+5
+0
+=== background groups and lists
+{ sleep 0.4; echo late; } & echo first; wait; { echo a & } ; wait; (echo b & wait); f() { echo c; }; f & wait; echo d | cat & wait; ! true & wait $!; echo $?; true && false & wait $!; echo $?; { exit 6; } & wait $!; echo $?; for i in 1 2; do echo $i & wait; done; if true; then exit 9; fi & wait $!; echo $?
+--- 0
+first
+late
+a
+b
+c
+d
+0
+1
+6
+1
+2
+9
+=== files that are not programs
+/nonexistent/x 2>/dev/null; echo $?; mkdir d; ./d 2>/dev/null; echo $?; echo 'echo script $1' > s; ./s 2>/dev/null; echo $?; chmod +x s; ./s arg; echo $?; printf '#!/bin/sh\necho sh $0\n' > t; chmod +x t; ./t; printf '#!/no/interpreter\n' > u; chmod +x u; ./u 2>/dev/null; echo $?; : > e; chmod +x e; ./e; echo $?; PATH=.:$PATH; s z; nosuch 2>/dev/null; echo $?; PATH= ; s y; echo $?
+--- 0
+127
+126
+126
+script arg
+0
+sh ./t
+126
+0
+script z
+127
+script y
+0
+=== exec options, part 2
+(exec ./nofile 2>/dev/null; echo no); echo $?; (exec -a name /bin/sh -c 'echo $0'); (exec -c /usr/bin/env | wc -l | tr -d ' '); (exec -l /bin/sh -c 'echo $0'); ; (exec -z 2>/dev/null; echo $?); (exec; echo $?); (exec true; echo no); (x=5 exec sh -c 'echo $x')
+--- 2
+=== command and builtin lookups
+command -v cd ls if nofn; echo $?; f() { :; }; command -v f; alias a=b; command -v a; command -V cd f if 2>&1 | head -3; command nosuch 2>/dev/null; echo $?; command -p ls / > /dev/null; echo $?; command -x 2>/dev/null; echo $?; command; echo $?; command cd /; pwd; cd() { echo mine; }; command cd /usr; pwd; cd; builtin cd /; pwd; builtin nosuch 2>/dev/null; echo $?; enable -n cd; unset -f cd; type cd 2>/dev/null | head -1; enable cd; type cd
+--- 0
+cd
+BIN/ls
+if
+0
+f
+cd is a shell builtin
+f is a function
+f () 
+127
+0
+2
+0
+/
+/usr
+mine
+/
+1
+cd is a shell builtin
+=== type options
+type if cd ls nosuch 2>/dev/null | sed 's/ is .*bin/ is bin/'; type -t if cd ls f; f() { echo x; }; type f; type -t f; type -P ls | sed 's/.*bin/bin/'; type -p cd; echo $?; type -a echo | head -1; type -f f 2>/dev/null; echo $?; alias zz='a b'; type zz 2>/dev/null; echo $?; shopt -s expand_aliases; type zz; type -t zz; type -at zz; type -z 2>/dev/null; echo $?; type; echo $?
+--- 0
+if is a shell keyword
+cd is a shell builtin
+ls is bin/ls
+keyword
+builtin
+file
+f is a function
+f () 
+{ 
+    echo x
+}
+function
+bin/ls
+0
+echo is a shell builtin
+1
+1
+zz is aliased to `a b'
+alias
+alias
+2
+0
+=== hash options
+hash ls; echo $?; hash -r; hash nosuch 2>/dev/null; echo $?; hash -p /bin/ls myls; myls -d /; hash -t myls; hash -d myls; hash -t myls 2>/dev/null; echo $?; set +h; hash 2>/dev/null; echo $?
+--- 0
+0
+1
+/
+/bin/ls
+1
+1
+=== directory stack operations
+pushd / > /dev/null; pushd /usr; dirs; dirs -v; dirs -p; dirs +1; dirs -0; pushd +1 > /dev/null; pwd; pushd -n /bin > /dev/null; pwd; popd > /dev/null; pwd; popd -n > /dev/null; dirs | wc -w | tr -d ' '; popd +9 2>/dev/null; echo $?; dirs -c; popd 2>/dev/null; echo $?; pushd 2>/dev/null; echo $?; pushd /nosuch 2>/dev/null; echo $?; dirs -x 2>/dev/null; echo $?
+--- 0
+/usr / ~
+/usr / ~
+ 0  /usr
+ 1  /
+ 2  ~
+/usr
+/
+~
+/
+~
+/
+/
+/bin
+2
+1
+1
+1
+1
+2
+=== cd through links and CDPATH
+mkdir -p a/b; ln -s a/b l; h=$PWD; cd l; echo ${PWD#$h}; cd -P .; echo ${PWD#$h}; cd ..; echo ${PWD#$h}; cd - > /dev/null; echo ${PWD#$h}; cd "$h"; CDPATH=a; cd b > /dev/null; echo ${PWD#$h}; cd "$h"; cd nosuch 2>/dev/null; echo $?; cd a b 2>/dev/null; echo $?; unset CDPATH; unset HOME; cd 2>/dev/null; echo $?; HOME=$h; cd; echo ${PWD#$h}.; cd -e -P a; echo $?; pwd -L | sed "s#$h##"; pwd -x 2>/dev/null; echo $?; cd '' 2>/dev/null; echo $?
+--- 0
+/l
+/a/b
+/a
+/a/b
+/a/b
+1
+2
+1
+.
+0
+/a
+2
+1
+=== exec that fails with execfail
+shopt -s execfail; exec ./nofile 2>/dev/null; echo yes $?; exec / 2>/dev/null; echo $?; shopt -u execfail; exec ./nofile 2>/dev/null; echo no
+--- 127
+yes 127
+126
+=== program path in argument zero
+mkdir s; printf '#!/bin/sh\necho "$0" $#\n' > s/t; chmod +x s/t; ./s/t a; s/t; s/../s/t a b; cd s; ./t; ../s/t; x=$(./t); echo $x; ./t | cat; (./t); command ./t; eval ./t; ./t > o; cat o; PATH=.:$PATH; t; ./t & wait; ln -s s ../l; cd ..; l/t; l/../s/t
+--- 0
+./s/t 1
+s/t 0
+s/../s/t 2
+./t 0
+../s/t 0
+./t 0
+./t 0
+./t 0
+./t 0
+./t 0
+./t 0
+./t 0
+./t 0
+l/t 0
+l/../s/t 0
+=== script with a missing interpreter
+printf '#!/no/such/interpreter\n' > u; chmod +x u; ./u 2>/dev/null; echo $?; PATH=$PWD:$PATH; u 2>/dev/null; echo $?; u 2>/dev/null | cat; echo ${PIPESTATUS[0]}; (exec ./u) 2>/dev/null; echo $?; ./v 2>/dev/null; echo $?
+--- 0
+126
+126
+126
+126
+127
