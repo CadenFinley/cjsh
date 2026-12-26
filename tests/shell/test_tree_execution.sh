@@ -1954,9 +1954,10 @@ else
 fi
 
 # C4: appending to a long string takes a time in proportion to the suffix. The
-# legacy expansion copied the whole value several times for each append: twice the
-# appends took about 3.5 times as long. Other work can only add time to a run, so
-# alternate the two sizes and compare the fastest runs.
+# legacy expansion copied the whole value several times for each append. One copy
+# for each append takes about 41 times as long for 8 times the appends. Without a
+# copy it is at most 8 times. Other work can only add time to a run, so alternate
+# the two sizes and compare the fastest runs.
 ratio=$(python3 -c '
 import resource, subprocess, sys
 def child_cpu_seconds():
@@ -1970,12 +1971,12 @@ def run(count):
     if out.strip() != str(count):
         sys.exit("wrong length " + out)
     return elapsed
-pairs = [(run(40000), run(20000)) for _ in range(5)]
+pairs = [(run(64000), run(8000)) for _ in range(5)]
 print("%.2f" % (min(large for large, _ in pairs) / min(small for _, small in pairs)))' "$CJSH_BIN")
-if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 2.5 else 1)' "$ratio"; then
+if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 16 else 1)' "$ratio"; then
     PASSED=$((PASSED + 1))
 else
-    printf 'FAIL: 40,000 appends take %s times as long as 20,000 (limit 2.5)\n' "$ratio"
+    printf 'FAIL: 64,000 appends take %s times as long as 8,000 (limit 16)\n' "$ratio"
     FAILED=$((FAILED + 1))
 fi
 
