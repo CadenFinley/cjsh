@@ -28,9 +28,56 @@
 
 # Language Compatibility Inventory
 
-CJSH is a POSIX-focused shell with native extensions. It does not claim formal
-POSIX certification or Bash/Zsh emulation. This inventory
-is the source of truth for the extensions that are intentionally supported.
+cjsh supports three dialects. All three use the same parser, executor, and builtins.
+
+| Dialect | Run a script | When to use it |
+| --- | --- | --- |
+| Native (default) | `cjsh script.sh` | Use cjsh extensions such as arrays and `[[ … ]]`. |
+| POSIX | `cjsh --posix script.sh` | Check portable `sh` scripts with native extensions such as `[[ … ]]` disabled. |
+| [Bash (experimental)](#experimental-bash-dialect) | `cjsh --dialect bash script.sh` | Test scripts that use GNU Bash 5.3 features. |
+
+cjsh does not claim POSIX certification or full Bash compatibility.
+See [known boundaries](#known-boundaries) before you migrate a script.
+
+## Conformance tests
+
+The release tests compare each dialect with its own list of passing cases from [pinned versions of Oils and yash](https://github.com/cjshell/cjsh/blob/master/tests/conformance/PINS).
+The table shows the number of required passes in the [baseline at commit `8a8b8a68`](https://github.com/cjshell/cjsh/tree/8a8b8a6819ac6bd0aef384ca12ef54cb8bb857f2/tests/conformance/baseline).
+
+| Dialect | Oils shell specifications | yash POSIX tests |
+| --- | ---: | ---: |
+| Native | 2,030 | 10,443 |
+| POSIX | 1,181 | 11,054 |
+| Bash | 2,065 | No yash suite |
+
+A case can appear in several dialects. The counts measure regression coverage. They do not measure the percentage of a standard that cjsh implements.
+
+If a listed case fails, the test runner repeats its file once in isolation.
+The suite fails if the same case fails again. A new pass can extend the list.
+The [test guide](https://github.com/cjshell/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests) explains how to reproduce the checks.
+
+## Performance checks
+
+The [completion tests](https://github.com/cjshell/cjsh/blob/master/tests/core/test_completion_latency.py) measure how long the editor takes to respond to input.
+
+- **Completion menu.** The test blocks the manual page reader. The menu must appear within 250 ms of a Tab press.
+- **Typing.** The test measures the time from each keystroke to the last screen update after a warmup.
+  For 50,000 entries, the limit is 1.2 times the median for an empty directory plus 0.5 ms.
+
+These limits help detect regressions. Sanitizer builds skip the timing checks. Actual times depend on your system.
+
+In native mode, `text=$(<file)` reads a file without a subshell or an external `cat` process.
+Like `text=$(cat file)`, it removes trailing newlines. Use the latter form for portable scripts.
+
+To measure startup on your machine, [build cjsh from source](../how-to/install.md#build-from-source).
+Run this command from the repository root.
+
+```sh
+python3 tests/time_startup_binaries.py --external --warmup 5 --runs 30
+```
+
+The script measures the time from process start to the first prompt and verifies that the shell accepts a command.
+It reports the average, standard deviation, and range for each cjsh binary it finds on `PATH` or in `build/release`.
 
 ## Current support
 
@@ -503,6 +550,19 @@ Add the desired command to `~/.cjshrc` to apply it to future interactive session
 In the native dialect, `local` uses dynamic scope, as in Bash. A function can read
 and change a caller's local variables. A new local declaration hides a variable of
 the same name until the declaring function returns.
+
+POSIX does not define `local`, but dash, `bash --posix`, and many `sh` scripts use it.
+In POSIX mode, `local NAME` and `local NAME=VALUE` work in a function as in the native dialect:
+
+- `local NAME` without a value makes the variable unset, as in Bash. In dash, the variable keeps the value of the caller.
+- Outside a function, `local` gives an error and status 1, and the script continues, as in Bash. dash ends the script.
+- POSIX mode rejects the options of `local`, `NAME+=VALUE`, and array operands. `cjsh --posix -n` reports an option.
+  `declare` and `typeset` stay disabled.
+
+No cjsh dialect supports `local -`. In dash and Bash 5.3, that form restores the `set` options when the function returns.
+
+`readonly` in a function marks the local variable if one with that name is visible. The mark ends with the function
+that declared the variable. Without a local variable, `readonly` marks the global variable.
 
 ## Known boundaries
 

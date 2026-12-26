@@ -596,7 +596,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     const std::string command_name =
         args.empty() ? std::string("declare") : preferred_command_name(args[0]);
 
-    if (config::is_posix_mode()) {
+    if (config::is_posix_mode() && command_name != "local") {
         print_error({ErrorType::INVALID_ARGUMENT,
                      command_name,
                      "'" + command_name + "' is disabled in POSIX mode",
@@ -669,7 +669,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         };
 
         if (!is_valid_identifier(base_name) ||
-            (normalized_target.size() > base_name.size() && normalized_target.back() != ']')) {
+            (normalized_target.size() > base_name.size() && normalized_target.back() != ']') ||
+            (config::is_posix_mode() && operand.name != base_name)) {
             fail("invalid variable name: " + operand.name);
             continue;
         }
@@ -782,7 +783,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
 
         if (opts.readonly_action == AttributeAction::Set) {
             if (local_scope) {
-                variable_manager.mark_local_readonly(base_name);
+                variable_manager.mark_readonly(base_name);
             } else {
                 readonly_manager_set(base_name);
             }

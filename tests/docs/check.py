@@ -8,7 +8,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 root = Path("docs/site").resolve()
-base = "https://cadenfinley.github.io/cjsh/"
+base = "https://cjshell.github.io/cjsh/"
 pages = {path: BeautifulSoup(path.read_text(), "html.parser") for path in root.rglob("*.html")}
 ids = {path: {tag["id"] for tag in page.select("[id]")} for path, page in pages.items()}
 targets = set()
@@ -42,8 +42,8 @@ for path, page in pages.items():
 
 home = pages[root / "index.html"]
 recordings = {Path(tag["data-recording"]).name for tag in home.select("[data-recording]")}
-readme = set(re.findall(r'src="docs/src/demos/([^"]+\.svg)"', Path("README.md").read_text()))
-assert recordings == readme, recordings ^ readme
+assets = {path.name for path in Path("docs/src/demos").glob("*.svg")}
+assert recordings == assets, recordings ^ assets
 
 index = json.loads((root / "search/search_index.json").read_text())
 locations = {doc["location"] for doc in index["docs"]}

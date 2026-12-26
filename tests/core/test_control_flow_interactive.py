@@ -322,11 +322,15 @@ class ControlFlowInteractiveTests(unittest.TestCase):
 
     def test_a_job_that_ends_keeps_a_partial_line_without_the_line_editor(self) -> None:
         for dialect in DIALECTS:
-            with self.subTest(dialect=dialect):
+            with self.subTest(dialect=dialect), tempfile.TemporaryDirectory() as directory:
                 terminal = self.plain_terminal(*dialect)
-                output = terminal.send(b"sleep 0.2 &\n", b"\n$ ")
+                # The job ends when the test opens the FIFO, also on a slow machine.
+                gate = os.path.join(directory, "gate")
+                os.mkfifo(gate)
+                output = terminal.send(f"cat {gate} &\n".encode(), b"\n$ ")
                 job = re.search(rb"\[1\] (\d+)", output).group(1).decode()
                 terminal.send(b"echo par", b"echo par")
+                os.close(os.open(gate, os.O_WRONLY))
                 # The job is a zombie from its end until the shell reads its status.
                 deadline = time.monotonic() + 5.0
                 while time.monotonic() < deadline:
@@ -515,6 +519,24 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 terminal = self.plain_terminal(*dialect)
                 terminal.send(b"echo out-$((1+1))\n", b"out-2\r\n$ ")
                 self.assertNotIn(b"\x1b", terminal.output)
+
+    def test_empty_lines_without_the_line_editor(self) -> None:
+        # An empty line keeps the shell, the status, and an incomplete command.
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect):
+                terminal = self.plain_terminal(*dialect)
+                terminal.send(b"false\n", b"\n$ ")
+                for _ in range(3):
+                    terminal.send(b"\n", b"\r\n$ ")
+                terminal.send(b"echo status-$?\n", b"status-1\r\n$ ")
+                terminal.send(b"if true; then\n", b"> ")
+                terminal.send(b"\n", b"\r\n> ")
+                terminal.send(b"echo in-$((2+2))\n", b"> ")
+                terminal.send(b"fi\n", b"in-4\r\n$ ")
+                terminal.send(b"cat <<END\n", b"> ")
+                terminal.send(b"\n", b"\r\n> ")
+                terminal.send(b"echo body-$((3+3))\n", b"> ")
+                terminal.send(b"END\n", b"\r\n\r\necho body-6\r\n$ ")
 
     def test_lines_typed_ahead_run_without_the_line_editor(self) -> None:
         # The terminal holds the second line while the shell reads the first line.

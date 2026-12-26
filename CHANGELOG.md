@@ -96,6 +96,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - In POSIX mode, remove a slash at the end of `HOME` before a slash in a tilde expansion, as POSIX.1-2024 requires. With `HOME=/foo/bar/`, `~/x` gives `/foo/bar/x`.
 - In POSIX mode, print the job and return 0 from `bg` for a job that already runs. `wait` gives no message for a process ID that is not a child, and the status stays 127.
 - In POSIX mode, set `OPTARG` and `OPTIND` in `getopts` before it rejects an invalid variable name with status 2.
+- Accept `local NAME` and `local NAME=VALUE` in POSIX mode, as dash and `bash --posix` do. macOS `man` and Debian `dpkg-realpath` need them. The options of `local` stay disabled, and `cjsh --posix -n` now reports them.
 - Run a trap action after the foreground command ends. `$?` in the action is the status of that command. When a signal interrupts `wait`, `$?` in the action is above 128.
 - Print the `time` report in the Bash format, with `real`, `user`, and `sys` on three lines. `time -p` keeps the POSIX format.
 - Print a message on standard error when a signal ends a foreground command, such as `Hangup` or `Terminated`, as Bash and dash do. `SIGINT` and `SIGPIPE` give no message. In the `cjsh` and `bash` dialects, `wait` also prints the message for a job, except after `SIGTERM`.
@@ -197,6 +198,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - On a terminal without the line editor, such as a dumb terminal, show a new prompt after Ctrl-C, as dash and Bash do. The shell ended, because it took the interrupted read as the end of the input. The status is 130, the `INT` trap action runs one time, and the interrupt drops a partial line and an incomplete command. A signal with a trap action also ended the shell during the read, and so did `SIGTERM` in an interactive POSIX shell.
 - On a terminal without the line editor, read the terminal again after the end-of-input key, as dash and Bash do. With `set -o ignoreeof`, one Ctrl-D printed the notice ten times and ended the shell. The shell also ended after a partial line that Ctrl-D gave to it.
 - On a terminal without the line editor, keep a signal that comes just before the shell waits for input. After such a Ctrl-C, the shell showed no new prompt and dropped the next line. A trapped signal also no longer prints the notice of an ended job inside a partial line.
+- On a terminal without the line editor, accept an empty line. Two empty lines in a row ended the shell. An empty line in an incomplete command ended that command, so the shell ran the later lines of a here-document as commands.
 - Give status 126 for a command that exists but that the system cannot start, as POSIX requires. An argument list that was too long gave status 127, and `exec` gave status 1. A path that the system cannot resolve gives status 127, as in dash and zsh. `exec` gave status 1 for such a path.
 - In POSIX mode, continue the script after `command break` or `command continue` with an invalid count, as dash, ksh, yash, and zsh do. The shell ended with status 1 or 2. In a loop, the loop also continues.
 - In POSIX mode, give one field for each positional parameter from `"${@:-word}"`, `"${@-word}"`, `"${@:?word}"`, and `"${@?word}"`, as dash, Bash, ksh, yash, and zsh do. With two or more parameters, the expansion gave one field, so `for arg in "${@:-.}"` ran one time. An unquoted `${@:-word}` also joined the parameters when `IFS` was empty.
@@ -278,6 +280,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Report `time -- cmd` in the POSIX format, as Bash does. The `time` keyword accepts only `-p` and `--`, so `time -l cmd` and `time -h cmd` fail. Use `command time -l cmd` for the options of the utility.
 - Run the command after the prefix assignment `name+=( words )`, and give it the expanded words of `name=( words )` as text, as Bash does. The first form failed with "command not found". The second form gave the command the source text.
 - Print the start directory of `dir/**/**` without a slash when `globstar` is on, as Bash does.
+- End the `readonly` mark of a local variable when its function returns, and assign the local variable for `readonly NAME=VALUE`, as Bash and dash do. The global variable became readonly, so a second call of the function failed.
 
 ## [2.0.3] - 2026-12-09
 

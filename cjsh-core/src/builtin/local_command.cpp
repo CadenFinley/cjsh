@@ -39,11 +39,12 @@
 #include "shell_dialect.h"
 
 int local_command(const std::vector<std::string>& args, Shell* shell) {
-    if (config::is_posix_mode()) {
+    if (config::is_posix_mode() && args.size() > 1 && !args[1].empty() &&
+        (args[1][0] == '-' || args[1][0] == '+')) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "local",
-                     "'local' is disabled in POSIX mode",
-                     {"Declare variables without 'local'"}});
+                     "'local' options are disabled in POSIX mode",
+                     {"Use 'local NAME' or 'local NAME=VALUE'"}});
         return 1;
     }
 
