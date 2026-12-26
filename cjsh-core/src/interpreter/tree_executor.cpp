@@ -1697,7 +1697,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         job, source.substr(stage.span.begin, stage.span.end - stage.span.begin));
                 };
             } else if (stage.kind != syntax::CommandKind::Simple || stage.words.empty()) {
-                TreeNode node{&stage, source, stage_line, i + 1, stage_count, 0};
+                TreeNode node{&stage, source, stage_line, stage_count, 0};
                 if (stage_count > 1 || !terminator.empty() || !stage.redirections.empty()) {
                     prepared.original_text =
                         source.substr(stage.span.begin, stage.span.end - stage.span.begin);
@@ -7960,12 +7960,6 @@ int ShellScriptInterpreter::run_tree_node(const TreeNode& node) {
                 std::exchange(pending_assignment_exit_status, std::nullopt)
                     .value_or(node.empty_command_status);
             return set_last_status(dispatch_arguments(std::move(prepared)));
-        }
-        if (node.pipeline_size > 1) {
-            const std::string message =
-                "command " + std::to_string(node.pipeline_stage) + " in pipeline is empty";
-            print_error({ErrorType::INVALID_ARGUMENT, "", message, {}});
-            return set_last_status(1);
         }
         return set_last_status(node.empty_command_status);
     }

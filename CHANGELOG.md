@@ -111,6 +111,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Run a pipeline stage or a background command that has only redirections, or whose words expand to nothing, as an empty command. dash and Bash do the same. `printf hi | > file` and `$empty | cat` gave the error "command in pipeline is empty".
 - Expand `~N`, `~+N`, and `~-N` to an entry of the directory stack in non-POSIX modes, as Bash does.
 - Export functions with `export -f` and remove the export with `export -nf` in non-POSIX modes, as Bash does. Only `declare -fx` worked.
 - Enable `functrace` and `errtrace` with `shopt -s extdebug`, as Bash does. A `DEBUG` trap did not control the commands of a function.

@@ -484,7 +484,7 @@ fi
 
 actual=$("$CJSH_PATH" --no-config -c "printf hi | >'$work/empty-stage'" 2>&1)
 status=$?
-if [ "$status" -eq 1 ] && [ "$actual" = "cjsh: line 1: invalid argument: command 2 in pipeline is empty" ]; then
+if [ "$status" -eq 0 ] && [ -z "$actual" ] && [ -f "$work/empty-stage" ]; then
     PASSED=$((PASSED + 1))
 else
     printf 'FAIL: redirection-only pipeline stage returned %s: <%s>\n' "$status" "$actual"

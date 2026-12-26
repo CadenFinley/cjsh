@@ -376,6 +376,11 @@ ERRORS = [Case(name, code + '; echo survived', status=None) for name, code in [
     Case("command suppresses special error", 'command set -o no_such_option; echo survived', "survived\n", diagnostic="option"),
     Case("command export error", 'command export 1bad=value; echo survived', "survived\n", diagnostic="identifier"),
     Case("command dot error", 'command . ./does-not-exist; echo survived', "survived\n", diagnostic="file"),
+    Case("a pipeline stage without words", 'e=; $e | cat; echo $?; echo a | $e; echo $?; echo a | $(exit 5); echo $?; '
+         'x=1 $e | cat; echo $?; ! $e | $e; echo $?', "0\n0\n5\n0\n1\n"),
+    Case("a pipeline stage with only a redirection", 'e=; printf hi | > f; echo $?; $e > g | cat; cat f g; echo $?',
+         "0\n0\n"),
+    Case("a background command without words", 'e=; $e & wait $!; echo $?; $(exit 4) & wait $!; echo $?', "0\n4\n"),
     Case("dot on a directory continues", '. ./bin; echo "s=$?"', "s=1\n", diagnostic="is a directory"),
     Case("dot on a directory in a function and a condition",
          'f() { . "$PWD/bin/"; echo "f=$?"; }; f; if . ./bin; then echo yes; else echo "no=$?"; fi; '

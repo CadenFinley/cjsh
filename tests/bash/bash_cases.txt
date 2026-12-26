@@ -9067,3 +9067,297 @@ functrace on
 hBc
 errtrace off
 functrace off
+=== redirection errors for each operator
+echo in > f; for r in '< none' '> none/x' '>> none/x' '>| none/x' '<> none/x' '&> none/x' '&>> none/x' '2> none/x' '2>> none/x' '3< none' '3> none/x' '3>> none/x' '3<> none/x' '2>| none/x' '>& none/x' '> ""' '< ""' '2> ""' '>> ""' '3< ""' '&> ""' '>| ""' '<> ""' '>&9' '<&9' '2>&9' '3>&9' '>&-' '<&-' '< d'; do eval "cat f $r" 2>/dev/null; a=$?; eval "echo b $r" 2>/dev/null; b=$?; eval "(cat f) $r" 2>/dev/null; c=$?; eval "{ cat f; } $r" 2>/dev/null; echo "$r: $a $b $c $?"; done
+--- 0
+< none: 1 1 1 1
+> none/x: 1 1 1 1
+>> none/x: 1 1 1 1
+>| none/x: 1 1 1 1
+<> none/x: 1 1 1 1
+&> none/x: 1 1 1 1
+&>> none/x: 1 1 1 1
+2> none/x: 1 1 1 1
+2>> none/x: 1 1 1 1
+3< none: 1 1 1 1
+3> none/x: 1 1 1 1
+3>> none/x: 1 1 1 1
+3<> none/x: 1 1 1 1
+2>| none/x: 1 1 1 1
+>& none/x: 1 1 1 1
+> "": 1 1 1 1
+< "": 1 1 1 1
+2> "": 1 1 1 1
+>> "": 1 1 1 1
+3< "": 1 1 1 1
+&> "": 1 1 1 1
+>| "": 1 1 1 1
+<> "": 1 1 1 1
+>&9: 1 1 1 1
+<&9: 1 1 1 1
+2>&9: 1 1 1 1
+3>&9: 1 1 1 1
+>&-: 1 1 1 1
+in
+b
+in
+in
+<&-: 0 0 0 0
+< d: 1 1 1 1
+=== redirections of an external command
+echo in > f; for r in '< f' '> x' '>> x' '>| x' '<> f' '&> x' '&>> x' '2> x' '2>> x' '3< f' '3> x' '3>> x' '3<> f' '2>| x' '>& x' '2>&1' '3>&1 >&3' '3< f <&3' '3< f <&3 3<&-' '3< f 4<&3- <&4' '> x 2>&1' '2>&1 > x' '< f > x' '3>&1 1>&2 2>&3' '4>&1 4>&-' '<<< here' '<<< "$PWD" > x'; do : > x; eval "cat $r < f" 2>/dev/null; echo "$r: $? $(cat x)"; : > x; eval "cat f nosuch $r" > o 2> e; echo "$? $(cat o) $(grep -c nosuch e) $(grep -c . x)"; done
+--- 0
+in
+< f: 0 
+1 in 1 0
+> x: 0 in
+1  1 1
+>> x: 0 in
+1  1 1
+>| x: 0 in
+1  1 1
+in
+<> f: 0 
+1 in 1 0
+&> x: 0 in
+1  0 2
+&>> x: 0 in
+1  0 2
+in
+2> x: 0 
+1 in 0 1
+in
+2>> x: 0 
+1 in 0 1
+in
+3< f: 0 
+1 in 1 0
+in
+3> x: 0 
+1 in 1 0
+in
+3>> x: 0 
+1 in 1 0
+in
+3<> f: 0 
+1 in 1 0
+in
+2>| x: 0 
+1 in 0 1
+>& x: 0 in
+1  0 2
+in
+2>&1: 0 
+1 in
+cat: nosuch: No such file or directory 0 0
+in
+3>&1 >&3: 0 
+1 in 1 0
+in
+3< f <&3: 0 
+1 in 1 0
+in
+3< f <&3 3<&-: 0 
+1 in 1 0
+in
+3< f 4<&3- <&4: 0 
+1 in 1 0
+> x 2>&1: 0 in
+1  0 2
+2>&1 > x: 0 in
+1 cat: nosuch: No such file or directory 0 1
+< f > x: 0 in
+1  1 1
+3>&1 1>&2 2>&3: 0 
+1 cat: nosuch: No such file or directory 0 0
+in
+4>&1 4>&-: 0 
+1 in 1 0
+in
+<<< here: 0 
+1 in 1 0
+<<< "$PWD" > x: 0 in
+1  1 1
+=== noclobber with each operator
+set -C; echo a > f; for r in '> f' '>| f' '>> f' '2> f' '2>| f' '3> f' '&> f' '&>> f' '<> f' '>& f' '> new' '> /dev/null'; do eval "cat f $r" > o 2>/dev/null; a=$?; eval "echo b $r" >/dev/null 2>&1; b=$?; eval "(echo c) $r" >/dev/null 2>&1; echo "$r $a $b $? $(cat f)"; rm -f new; echo a >| f; done
+--- 0
+> f 1 1 1 a
+>| f 1 0 0 c
+>> f 1 0 0 a
+b
+c
+2> f 1 1 1 a
+2>| f 1 0 0 
+3> f 1 1 1 a
+&> f 1 1 1 a
+&>> f 1 0 0 a
+b
+c
+<> f 1 0 0 a
+>& f 1 1 1 a
+> new 1 0 1 a
+> /dev/null 1 0 0 a
+=== echo as a pipeline stage
+big=$(printf '%070000d' 0); echo $big | wc -c | tr -d ' '; echo -n $big$big | wc -c | tr -d ' '; echo -E 'a\tb' | cat; echo -e 'a\tb' | cat; echo -nE x | cat; echo; echo -neE 'x\ty' | cat; echo; echo -x y | cat; echo - | cat; echo -- a | cat; echo | cat; echo "" a | cat; echo a | cat | cat | cat; echo a | (read x; echo $x); echo a | { read x; echo $x; } | cat; echo a | read x; echo "[$x]"; echo ${PIPESTATUS[@]}; echo a | false; echo ${PIPESTATUS[@]} $?; false | echo b | true; echo ${PIPESTATUS[@]}; echo a >&2 2>/dev/null | cat; echo a | tee /dev/null | cat; echo b > f | cat; cat f
+--- 0
+70001
+140000
+a\tb
+a	b
+x
+x\ty
+-x y
+-
+-- a
+
+ a
+a
+a
+a
+[]
+0
+0 1 1
+1 0 0
+b
+=== commands that do not start
+PATH=/none ls 2>/dev/null; echo $?; PATH=/none ls 2>/dev/null | cat; echo ${PIPESTATUS[@]}; x=1 cat <<< a | x=2 cat; echo ${x-unset}; PATH=/none nosuch 2>/dev/null | cat; nosuch 2>/dev/null | cat; echo ${PIPESTATUS[@]}; nosuch 2>/dev/null; echo $?; ./f 2>/dev/null; echo $?; : > f; ./f 2>/dev/null; echo $?; chmod +x f; ./f; echo $?; echo 'echo script $1' > f; ./f a; ./f b | cat; mkdir d; ./d 2>/dev/null; echo $?; ./d 2>/dev/null | cat; echo ${PIPESTATUS[@]}; "" 2>/dev/null; echo $?; "" 2>/dev/null | cat; echo ${PIPESTATUS[0]}; $nosuch; echo $?; $nosuch | cat; echo ${PIPESTATUS[@]}
+--- 0
+127
+127 0
+a
+unset
+127 0
+127
+127
+126
+0
+script a
+script b
+126
+126 0
+127
+127
+0
+0 0
+=== descriptors opened with exec
+exec 3> f; echo a >&3; echo b >&3; exec 3>&-; cat f; exec 3< f; read x <&3; read y <&3; echo $x $y; exec 3<&-; exec 4>&1 > g; echo hidden; exec >&4 4>&-; cat g; exec 5<> f; read x <&5; echo new >&5; exec 5>&-; cat f; exec 6>> f; echo app >&6; exec 6>&-; cat f; (exec > h; echo sub); cat h; exec 7<<< here; cat <&7; exec 7<&-; exec 8<<E; cat <&8; exec 8<&-; exec 3>&1; { echo err >&2; } 2>&1 >&3 | sed 's/^/p /'; exec 3>&-; exec 2>/dev/null; exec {n}> i; echo z >&$n; exec {n}>&-; cat i; exec > none/x; echo "alive $?"
+doc $x
+E
+--- 0
+a
+b
+a b
+hidden
+a
+new
+a
+new
+app
+sub
+here
+doc a
+p err
+z
+alive 1
+=== status of a pipeline and lastpipe
+f() { return 3; }; f | f; echo ${PIPESTATUS[@]}; ! f; echo $?; ! f | true; echo $?; set -o pipefail; f | true; echo $?; true | f | true; echo $?; f | false; echo $?; set +o pipefail; (exit 5) | (exit 6); echo $? ${PIPESTATUS[@]}; { exit 7; } | true; echo ${PIPESTATUS[@]}; true | { x=in; echo $x; }; echo "[$x]"; shopt -s lastpipe; true | { x=in; echo $x; }; echo "[$x]"; echo val | read x; echo "[$x]"; true | exit 8; echo no
+--- 8
+3 3
+0
+1
+3
+3
+1
+6 5 6
+7 0
+in
+[]
+in
+[in]
+[val]
+=== background jobs and their status
+sleep 0.05 & echo ${!:+set}; wait; echo $?; { sleep 0.05; echo bg; } & wait $!; echo $?; (exit 9) & wait $!; echo $?; false & wait %1 2>/dev/null; echo $?; sleep 5 & kill $!; wait $! 2>/dev/null; echo $?; sleep 5 & kill -9 $!; wait $! 2>/dev/null; echo $?; cat <<< x & wait; x=$(sleep 0.02 & echo fg); echo $x; true & true & wait; echo ${PIPESTATUS[@]}; echo a | cat & wait; { echo e >&2; } 2>/dev/null & wait; cd / & wait; pwd | sed 's/.*/dir/'; (sleep 0.05; echo late) & wait
+--- 0
+set
+0
+bg
+0
+9
+1
+143
+137
+x
+fg
+0
+a
+dir
+late
+=== errexit in lists, functions, and subshells
+set -e; false || echo a; if false; then :; fi; ! true; echo b; f() { false; echo in; }; f || echo c; (false; echo no) || echo d; x=$(false; echo e); echo $x; { false; echo no; } | cat; echo f; false | true; echo g; [[ a == b ]] || echo h; while false; do :; done; (( 0 )) || echo i; true && false || echo j; set +e; (set -e; false; echo no); echo $?; (set -e; x=$(false); echo no); echo $?; (set -e; true && false; echo k); echo $?; (set -e; f; echo no); echo $?; (set -eo pipefail; false | true; echo no); echo $?; (set -e; trap 'echo err' ERR; false); echo $?; (set -e; ((0)); echo no); echo $?; (set -e; cat < none 2>/dev/null; echo no); echo $?; (set -e; nosuch 2>/dev/null; echo no); echo $?
+--- 0
+a
+b
+in
+no
+e
+f
+g
+h
+i
+j
+1
+1
+1
+1
+1
+err
+1
+1
+1
+127
+=== break and continue with levels
+i=0; while :; do i=$((i+1)); [ $i = 2 ] && continue; [ $i = 5 ] && break; echo $i; done; for i in 1 2 3; do for j in a b; do [ $i = 2 ] && continue 2; [ $i$j = 3b ] && break 2; echo $i$j; done; done; until [ $i = 0 ]; do i=0; done; echo $?; for i in; do :; done; echo $?; while false; do :; done; echo $?; for i in 1; do false; done; echo $?; break 2>/dev/null; echo $?; for i in 1 2; do break 9; done; echo $?; for i in 1; do break 0 2>/dev/null; echo no; done; echo $?; for i in 1 2; do (break; echo sub); done; f() { break; }; for i in 1 2; do f; echo f$i; done; for i in 1 2; do eval break; done; echo $i; case a in a) for i in 1; do continue; done;; esac; for ((;;)); do break; done; echo $?
+--- 0
+1
+3
+4
+1a
+1b
+3a
+0
+0
+0
+1
+0
+0
+1
+sub
+sub
+f1
+f2
+1
+0
+=== pipeline stages without words
+$e | cat; echo $?
+echo a | $e; echo $?
+echo a | $e | cat; echo $?
+x=1 $e | cat; echo $? $x
+echo a | $(exit 5); echo $?
+$e | $e; echo $?
+! $e | $e; echo $?
+$e & wait $!; echo $?
+$(exit 4) & wait $!; echo $?
+$e > f | cat; cat f; echo $?; printf hi | > g; echo $? $(cat g); > h | echo x; cat h
+--- 0
+0
+0
+0
+0
+5
+0
+1
+0
+4
+0
+0
+x

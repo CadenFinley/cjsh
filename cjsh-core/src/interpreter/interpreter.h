@@ -272,7 +272,6 @@ class ShellScriptInterpreter {
         const syntax::Command* command = nullptr;
         std::string_view source;
         size_t line = 0;
-        size_t pipeline_stage = 0;
         size_t pipeline_size = 0;
         int empty_command_status = 0;
     };
