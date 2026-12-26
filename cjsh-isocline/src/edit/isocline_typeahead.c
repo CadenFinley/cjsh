@@ -47,15 +47,16 @@
 #include "tty.h"
 
 static bool typeahead_capture_allowed(ic_env_t* env) {
-    // The reader without the editor reads the terminal directly. No code gives it captured
-    // bytes, so a capture loses them.
-    if (env == NULL || !env->typeahead_enabled || env->noedit) {
+    if (env == NULL || !env->typeahead_enabled) {
         return false;
     }
-    if (env->typeahead_capture_allowed_callback == NULL) {
-        return true;
+    if (env->typeahead_capture_allowed_callback != NULL &&
+        !env->typeahead_capture_allowed_callback(env->typeahead_capture_allowed_arg)) {
+        return false;
     }
-    return env->typeahead_capture_allowed_callback(env->typeahead_capture_allowed_arg);
+    // The reader without the editor reads the terminal directly. No code gives it captured
+    // bytes, so a capture loses them.
+    return !env->noedit;
 }
 
 static bool typeahead_has_buffers(ic_env_t* env) {
