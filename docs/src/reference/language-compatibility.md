@@ -98,6 +98,8 @@ Arithmetic follows the operators, precedence, and integer forms of bash, in both
   for bases 2 to 64.
 - A variable's value is evaluated as an expression, so `x=1+2; echo $((x*2))` prints `6`.
 - `&&`, `||`, and `?:` do not evaluate, or assign in, the operand that they do not use.
+- After a number or a group in parentheses, `--` and `++` are a binary sign and a unary sign, so `$((7--3))` is `10`.
+  Next to a variable, each is one operator.
 - An invalid digit, operator, or operand is an error with status 1, or 2 in POSIX mode.
 
 In a native array literal, `values=(")" "" "two words")` preserves all three elements.

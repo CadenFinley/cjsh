@@ -101,6 +101,8 @@ CORE = [
     Case('a pattern removal applies to each positional parameter',
          'set -- 1a 2a 3a\nprintf "<%s>" ${@%a} "${@%a}" ${*#1} "${*%a}" ${@#?}\necho',
          '<1><2><3><1><2><3><a><2a><3a><1 2 3><a><a><a>\n'),
+    Case('a doubled sign after a number is a binary sign and a unary sign',
+         'x=7; y=-3\necho $(($x-$y)) $((1--1)) $((1++1)) $((7---3)) $((7 ++ 3))', '10 2 2 4 10\n'),
     Case('a quoted default of the positional parameters gives one field for each parameter',
          'set -- "a b" c\nprintf "<%s>" "${@:-D}" "${@-D}" "x${@:-D}y" "${@:-"$@"}"\necho',
          '<a b><c><a b><c><xa b><cy><a b><c>\n'),
