@@ -386,6 +386,15 @@ else
     pass_test "help command"
 fi
 
+for output in "$OUT" "$("$CJSH_PATH" --help)"; do
+    for url in https://github.com/cjshell/cjsh https://cjshell.github.io/cjsh/; do
+        case "$output" in
+            *"$url"*) pass_test "help links to $url" ;;
+            *) fail_test "help lacks $url" ;;
+        esac
+    done
+done
+
 # help NAME prints the usage of each builtin and does not run it, in every dialect
 # that has help. help exit must not exit, and help cd must not change directory.
 HELP_DIR=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cjsh-help.XXXXXX")" && pwd)

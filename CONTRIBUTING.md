@@ -53,7 +53,7 @@ You will need:
 From the repository root:
 
 ```bash
-git clone https://github.com/CadenFinley/cjsh && cd cjsh
+git clone https://github.com/cjshell/cjsh && cd cjsh
 cmake --preset release
 cmake --build --preset release --parallel
 ```
@@ -267,7 +267,7 @@ The ruleset also requires signed commits. GitHub reports a pull request with uns
 Because of this status, `gh pr merge --squash` refuses the merge. Use the GitHub merge API instead:
 
 ```bash
-gh api -X PUT repos/CadenFinley/cjsh/pulls/<number>/merge -f merge_method=squash -f sha=<head commit>
+gh api -X PUT repos/cjshell/cjsh/pulls/<number>/merge -f merge_method=squash -f sha=<head commit>
 ```
 
 GitHub applies every rule of the ruleset to this request. The `sha` value prevents a merge if the branch changed after the last check.

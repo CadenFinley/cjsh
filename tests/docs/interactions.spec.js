@@ -99,11 +99,12 @@ test('keyboard navigation opens and closes the mobile drawer and follows a link'
 test('installation tabs show the correct package and source commands', async ({ page }) => {
   await page.goto('./')
   const commands = page.locator('.tabbed-block:visible pre')
-  await expect(commands).toContainText('brew install CadenFinley/tap/cjsh')
+  await expect(commands).toContainText('brew install cjshell/tap/cjsh')
   await page.locator('.tabbed-labels').getByText('Arch Linux').click()
   await expect(commands).toHaveText('yay -S cjsh-bin')
   await expect(page.locator('.tabbed-block:visible p')).toContainText('yay -S cjsh')
   await page.locator('.tabbed-labels').getByText('From source').click()
+  await expect(commands).toContainText('git clone https://github.com/cjshell/cjsh')
   await expect(commands).toContainText('cmake --build --preset release')
 })
 
