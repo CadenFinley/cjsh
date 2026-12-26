@@ -149,6 +149,10 @@ check_glob 'branch/** symlink/**/' '<branch/>
 <symlink/>
 <symlink/alpha_dir/>
 <symlink/alpha_dir/same/>' 'globstar after a directory name lists the directory with a slash'
+check_glob 'leaf/**/** leaf/**' '<leaf>
+<leaf/same>
+<leaf/>
+<leaf/same>' 'a repeated globstar lists the start directory without a slash'
 check_glob '**/same/' '<branch/alpha_dir/same/>
 <leaf/same/>' 'a trailing slash excludes a matching file'
 check_glob '**/*/' '<branch/>

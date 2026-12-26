@@ -206,6 +206,7 @@ struct GlobComponent {
     // The slashes that follow the component in the pattern.
     std::string after;
     bool is_globstar{false};
+    bool repeated{false};  // Stands for adjacent ** components.
     bool has_wildcards{false};
     bool has_extglob{false};
     bool allows_hidden{false};
@@ -259,6 +260,7 @@ void append_component(ParsedGlobPattern& pattern, std::string component, std::st
     if (globstar && component == "**" && !pattern.components.empty() &&
         pattern.components.back().is_globstar) {
         pattern.components.back().after = std::move(after);
+        pattern.components.back().repeated = true;
         return;
     }
     GlobComponent parsed_component;
@@ -388,6 +390,7 @@ void walk_pattern(const ParsedGlobPattern& pattern, size_t index, const std::str
         // prefix. After a literal prefix, it has a slash.
         if (!head.empty()) {
             const bool literal_prefix =
+                !component.repeated &&
                 std::none_of(pattern.components.begin(), pattern.components.end() - 1,
                              [](const GlobComponent& previous) { return previous.has_wildcards; });
             const size_t slashes = literal_prefix || !component.after.empty()
