@@ -392,11 +392,9 @@ again:;
         matches_dirty = false;
     }
 
+    // The actions of the editor always give at least one match.
     if (selected_idx >= match_count) {
-        selected_idx = (match_count > 0 ? match_count - 1 : 0);
-    }
-    if (selected_idx < 0) {
-        selected_idx = 0;
+        selected_idx = match_count - 1;
     }
 
     sbuf_clear(eb->extra);
@@ -404,163 +402,152 @@ again:;
     const char* mouse_suffix =
         (menu_session.mouse_scroll_enabled ? " | Mouse clicking is enabled" : "");
 
-    if (match_count > 0) {
-        const char* query = sbuf_string(eb->input);
-        bool is_filtered = (query != NULL && query[0] != '\0');
-        const char* title = (showing_all_due_to_no_matches ? "No matches - showing all actions"
-                             : is_filtered                 ? "Actions found"
-                                                           : "Actions");
-        (void)sbuf_appendf(eb->extra, "[ic-info]%s - case %s%s[/]\n", title,
-                           session_case_sensitive ? "sensitive" : "insensitive", mouse_suffix);
+    const char* query = sbuf_string(eb->input);
+    bool is_filtered = (query != NULL && query[0] != '\0');
+    const char* title = (showing_all_due_to_no_matches ? "No matches - showing all actions"
+                         : is_filtered                 ? "Actions found"
+                                                       : "Actions");
+    (void)sbuf_appendf(eb->extra, "[ic-info]%s - case %s%s[/]\n", title,
+                       session_case_sensitive ? "sensitive" : "insensitive", mouse_suffix);
 
-        const ssize_t content_width = edit_menu_content_width(env);
-        const ssize_t reserved_rows =
-            edit_menu_input_rows(env, eb) +
-            edit_menu_rendered_rows(env, eb, sbuf_string(eb->extra)) +
-            (!env->no_help ? edit_menu_rendered_rows(env, eb, k_command_palette_footer) : 0) + 1;
-        ssize_t available_lines = edit_menu_available_lines(
-            env, eb, reserved_rows, 1, env->command_palette_max_line_count, menu_session.maximized);
-        edit_menu_window_t window =
-            edit_menu_window_for(env, match_count, available_lines, selected_idx, scroll_offset);
-        ssize_t display_count = window.display_count;
-        scroll_offset = window.scroll_offset;
+    const ssize_t content_width = edit_menu_content_width(env);
+    const ssize_t reserved_rows =
+        edit_menu_input_rows(env, eb) + edit_menu_rendered_rows(env, eb, sbuf_string(eb->extra)) +
+        (!env->no_help ? edit_menu_rendered_rows(env, eb, k_command_palette_footer) : 0) + 1;
+    ssize_t available_lines = edit_menu_available_lines(
+        env, eb, reserved_rows, 1, env->command_palette_max_line_count, menu_session.maximized);
+    edit_menu_window_t window =
+        edit_menu_window_for(env, match_count, available_lines, selected_idx, scroll_offset);
+    ssize_t display_count = window.display_count;
+    scroll_offset = window.scroll_offset;
 
-        last_display_count = display_count;
-        last_max_scroll = window.max_scroll;
+    last_display_count = display_count;
+    last_max_scroll = window.max_scroll;
 
-        const ssize_t items_start = sbuf_len(eb->extra);
-        for (ssize_t i = 0; i < display_count; ++i) {
-            ssize_t match_idx = scroll_offset + i;
-            if (match_idx >= match_count) {
-                break;
-            }
-
-            const command_palette_match_t* match = &matches[match_idx];
-            const char* entry_name = NULL;
-            const char* entry_description = NULL;
-            ic_key_action_t entry_action = IC_KEY_ACTION_NONE;
-            bool entry_is_custom = match->is_custom;
-
-            if (entry_is_custom) {
-                if (match->item_idx < 0 || match->item_idx >= command_palette_custom_count(env)) {
-                    continue;
-                }
-                const ic_command_palette_entry_internal_t* custom_entry =
-                    &env->command_palette_entries[match->item_idx];
-                entry_name = custom_entry->name;
-                entry_description = custom_entry->description;
-            } else {
-                if (match->item_idx < 0 || match->item_idx >= command_palette_action_count()) {
-                    continue;
-                }
-                const command_palette_action_entry_t* entry =
-                    &command_palette_actions[match->item_idx];
-                entry_name = entry->name;
-                entry_description = entry->description;
-                entry_action = entry->action;
-            }
-
-            if (entry_name == NULL || entry_name[0] == '\0') {
-                continue;
-            }
-            if (entry_description == NULL) {
-                entry_description = "";
-            }
-
-            char linebuf[512];
-            char tag_prefix[4];
-            char tagbuf[96];
-            tag_prefix[0] = '\0';
-            tagbuf[0] = '\0';
-            const bool description_is_tag =
-                entry_is_custom && strstr(entry_description, "(custom)") != NULL;
-            int written = -1;
-            if (entry_is_custom) {
-                if (entry_description[0] == '\0') {
-                    written = snprintf(linebuf, sizeof(linebuf), "%s", entry_name);
-                    (void)snprintf(tag_prefix, sizeof(tag_prefix), " ");
-                    (void)snprintf(tagbuf, sizeof(tagbuf), "(custom)");
-                } else if (description_is_tag) {
-                    written = snprintf(linebuf, sizeof(linebuf), "%s", entry_name);
-                    (void)snprintf(tag_prefix, sizeof(tag_prefix), " - ");
-                    (void)snprintf(tagbuf, sizeof(tagbuf), "%s", entry_description);
-                } else {
-                    written = snprintf(linebuf, sizeof(linebuf), "%s - %s", entry_name,
-                                       entry_description);
-                    (void)snprintf(tag_prefix, sizeof(tag_prefix), " ");
-                    (void)snprintf(tagbuf, sizeof(tagbuf), "(custom)");
-                }
-            } else {
-                char binding_keys[64];
-                format_binding_keys(env, entry_action, binding_keys, sizeof(binding_keys), true);
-                if (entry_description[0] == '\0') {
-                    written = snprintf(linebuf, sizeof(linebuf), "%s", entry_name);
-                } else {
-                    written = snprintf(linebuf, sizeof(linebuf), "%s - %s", entry_name,
-                                       entry_description);
-                }
-                (void)snprintf(tag_prefix, sizeof(tag_prefix), " ");
-                (void)snprintf(tagbuf, sizeof(tagbuf), "[%s]", binding_keys);
-            }
-            if (written < 0) {
-                continue;
-            }
-            if (written >= (int)sizeof(linebuf)) {
-                linebuf[sizeof(linebuf) - 1] = '\0';
-            }
-
-            const char* display = linebuf;
-            const ssize_t tag_prefix_width = ic_strlen(tag_prefix);
-            const ssize_t name_width = (description_is_tag ? str_column_width(entry_name) : 4);
-            const ssize_t tag_limit =
-                content_width - 2 - tag_prefix_width - (name_width > 4 ? name_width : 4);
-            const edit_menu_preview_t tag =
-                (tag_limit >= 4 ? edit_menu_preview(tagbuf, tag_limit) : (edit_menu_preview_t){0});
-            const ssize_t tag_width =
-                str_column_width_n(tagbuf, tag.visible_len) + (tag.append_ellipsis ? 3 : 0);
-            const ssize_t tag_reserved_columns = (tag_width > 0 ? tag_prefix_width + tag_width : 0);
-            const edit_menu_preview_t preview =
-                edit_menu_preview(display, content_width - 2 - tag_reserved_columns);
-
-            bool is_selected = (match_idx == selected_idx);
-            if (is_selected) {
-                (void)sbuf_append(eb->extra, "[ic-menu-selected]");
-            }
-            const char* arrow = (tty_is_utf8(env->tty) ? "\xE2\x86\x92" : ">");
-            (void)sbuf_appendf(eb->extra, "[!pre]%s [/pre]", (is_selected ? arrow : " "));
-
-            bool highlight_match = (is_filtered && !showing_all_due_to_no_matches &&
-                                    match->match_len > 0 && match->match_pos >= 0);
-            edit_menu_append_highlighted_prefix(
-                eb->extra, display, preview.visible_len, preview.entry_len, match->match_pos,
-                match->match_len, is_selected, highlight_match, NULL, false);
-
-            if (preview.append_ellipsis) {
-                (void)sbuf_append(eb->extra, "...");
-            }
-
-            if (tag_width > 0) {
-                (void)sbuf_append(eb->extra, tag_prefix);
-                edit_menu_append_tag_text_n(eb->extra, is_selected, tagbuf, tag.visible_len);
-                if (tag.append_ellipsis) {
-                    edit_menu_append_tag_text(eb->extra, is_selected, "...");
-                }
-            }
-
-            if (is_selected) {
-                (void)sbuf_append(eb->extra, "[/ic-menu-selected]");
-            }
-
-            (void)sbuf_append(eb->extra, "\n");
+    const ssize_t items_start = sbuf_len(eb->extra);
+    for (ssize_t i = 0; i < display_count; ++i) {
+        ssize_t match_idx = scroll_offset + i;
+        if (match_idx >= match_count) {
+            break;
         }
 
-        edit_menu_append_scrollbar(env, eb, &menu_session.scrollbar, items_start, &window);
-        edit_menu_append_scroll_hint(eb->extra, match_count, display_count, scroll_offset);
-    } else {
-        scroll_offset = 0;
-        (void)sbuf_appendf(eb->extra, "[ic-info]No actions found - case %s%s[/]\n",
-                           session_case_sensitive ? "sensitive" : "insensitive", mouse_suffix);
+        const command_palette_match_t* match = &matches[match_idx];
+        const char* entry_name = NULL;
+        const char* entry_description = NULL;
+        ic_key_action_t entry_action = IC_KEY_ACTION_NONE;
+        bool entry_is_custom = match->is_custom;
+
+        if (entry_is_custom) {
+            if (match->item_idx < 0 || match->item_idx >= command_palette_custom_count(env)) {
+                continue;
+            }
+            const ic_command_palette_entry_internal_t* custom_entry =
+                &env->command_palette_entries[match->item_idx];
+            entry_name = custom_entry->name;
+            entry_description = custom_entry->description;
+        } else {
+            const command_palette_action_entry_t* entry = &command_palette_actions[match->item_idx];
+            entry_name = entry->name;
+            entry_description = entry->description;
+            entry_action = entry->action;
+        }
+
+        if (entry_name == NULL || entry_name[0] == '\0') {
+            continue;
+        }
+        if (entry_description == NULL) {
+            entry_description = "";
+        }
+
+        char linebuf[512];
+        char tag_prefix[4];
+        char tagbuf[96];
+        tag_prefix[0] = '\0';
+        tagbuf[0] = '\0';
+        const bool description_is_tag =
+            entry_is_custom && strstr(entry_description, "(custom)") != NULL;
+        int written = -1;
+        if (entry_is_custom) {
+            if (entry_description[0] == '\0') {
+                written = snprintf(linebuf, sizeof(linebuf), "%s", entry_name);
+                (void)snprintf(tag_prefix, sizeof(tag_prefix), " ");
+                (void)snprintf(tagbuf, sizeof(tagbuf), "(custom)");
+            } else if (description_is_tag) {
+                written = snprintf(linebuf, sizeof(linebuf), "%s", entry_name);
+                (void)snprintf(tag_prefix, sizeof(tag_prefix), " - ");
+                (void)snprintf(tagbuf, sizeof(tagbuf), "%s", entry_description);
+            } else {
+                written =
+                    snprintf(linebuf, sizeof(linebuf), "%s - %s", entry_name, entry_description);
+                (void)snprintf(tag_prefix, sizeof(tag_prefix), " ");
+                (void)snprintf(tagbuf, sizeof(tagbuf), "(custom)");
+            }
+        } else {
+            char binding_keys[64];
+            format_binding_keys(env, entry_action, binding_keys, sizeof(binding_keys), true);
+            if (entry_description[0] == '\0') {
+                written = snprintf(linebuf, sizeof(linebuf), "%s", entry_name);
+            } else {
+                written =
+                    snprintf(linebuf, sizeof(linebuf), "%s - %s", entry_name, entry_description);
+            }
+            (void)snprintf(tag_prefix, sizeof(tag_prefix), " ");
+            (void)snprintf(tagbuf, sizeof(tagbuf), "[%s]", binding_keys);
+        }
+        if (written < 0) {
+            continue;
+        }
+        if (written >= (int)sizeof(linebuf)) {
+            linebuf[sizeof(linebuf) - 1] = '\0';
+        }
+
+        const char* display = linebuf;
+        const ssize_t tag_prefix_width = ic_strlen(tag_prefix);
+        const ssize_t name_width = (description_is_tag ? str_column_width(entry_name) : 4);
+        const ssize_t tag_limit =
+            content_width - 2 - tag_prefix_width - (name_width > 4 ? name_width : 4);
+        const edit_menu_preview_t tag =
+            (tag_limit >= 4 ? edit_menu_preview(tagbuf, tag_limit) : (edit_menu_preview_t){0});
+        const ssize_t tag_width =
+            str_column_width_n(tagbuf, tag.visible_len) + (tag.append_ellipsis ? 3 : 0);
+        const ssize_t tag_reserved_columns = (tag_width > 0 ? tag_prefix_width + tag_width : 0);
+        const edit_menu_preview_t preview =
+            edit_menu_preview(display, content_width - 2 - tag_reserved_columns);
+
+        bool is_selected = (match_idx == selected_idx);
+        if (is_selected) {
+            (void)sbuf_append(eb->extra, "[ic-menu-selected]");
+        }
+        const char* arrow = (tty_is_utf8(env->tty) ? "\xE2\x86\x92" : ">");
+        (void)sbuf_appendf(eb->extra, "[!pre]%s [/pre]", (is_selected ? arrow : " "));
+
+        bool highlight_match = (is_filtered && !showing_all_due_to_no_matches &&
+                                match->match_len > 0 && match->match_pos >= 0);
+        edit_menu_append_highlighted_prefix(eb->extra, display, preview.visible_len,
+                                            preview.entry_len, match->match_pos, match->match_len,
+                                            is_selected, highlight_match, NULL, false);
+
+        if (preview.append_ellipsis) {
+            (void)sbuf_append(eb->extra, "...");
+        }
+
+        if (tag_width > 0) {
+            (void)sbuf_append(eb->extra, tag_prefix);
+            edit_menu_append_tag_text_n(eb->extra, is_selected, tagbuf, tag.visible_len);
+            if (tag.append_ellipsis) {
+                edit_menu_append_tag_text(eb->extra, is_selected, "...");
+            }
+        }
+
+        if (is_selected) {
+            (void)sbuf_append(eb->extra, "[/ic-menu-selected]");
+        }
+
+        (void)sbuf_append(eb->extra, "\n");
     }
+
+    edit_menu_append_scrollbar(env, eb, &menu_session.scrollbar, items_start, &window);
+    edit_menu_append_scroll_hint(eb->extra, match_count, display_count, scroll_offset);
 
     if (!env->no_help) {
         (void)sbuf_append(eb->extra, k_command_palette_footer);
@@ -592,19 +579,14 @@ again:;
     }
 
     if (c == KEY_ENTER || c == KEY_TAB) {
-        if (match_count <= 0 || selected_idx < 0 || selected_idx >= match_count) {
-            term_beep(env->term);
-            goto again;
-        }
-
         const command_palette_match_t* selected_match = &matches[selected_idx];
         bool selected_is_custom = selected_match->is_custom;
         ic_key_action_t selected_action = IC_KEY_ACTION_NONE;
         ic_command_palette_entry_t selected_custom_entry = {0};
 
         if (selected_is_custom) {
-            if (selected_match->item_idx < 0 ||
-                selected_match->item_idx >= command_palette_custom_count(env)) {
+            // A callback can change the entries while the menu waits for a key.
+            if (selected_match->item_idx >= command_palette_custom_count(env)) {
                 term_beep(env->term);
                 goto again;
             }
@@ -615,11 +597,6 @@ again:;
             selected_custom_entry.description = custom_entry->description;
             selected_custom_entry.keywords = custom_entry->keywords;
         } else {
-            if (selected_match->item_idx < 0 ||
-                selected_match->item_idx >= command_palette_action_count()) {
-                term_beep(env->term);
-                goto again;
-            }
             selected_action = command_palette_actions[selected_match->item_idx].action;
         }
 

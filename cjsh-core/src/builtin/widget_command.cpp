@@ -75,15 +75,6 @@ int report_no_active_readline_session() {
     return 1;
 }
 
-int report_buffer_update_failure() {
-    print_error({ErrorType::RUNTIME_ERROR,
-                 ErrorSeverity::ERROR,
-                 "cjsh-widget",
-                 "failed to update buffer",
-                 {"Verify the session is interactive and try again."}});
-    return 1;
-}
-
 std::string join_widget_text(const std::vector<std::string>& args) {
     std::string text;
     for (size_t i = 2; i < args.size(); ++i) {
@@ -201,9 +192,7 @@ int widget_builtin(const std::vector<std::string>& args) {
         std::string buf_str(buffer);
         std::string new_buffer = buf_str.substr(0, cursor_pos) + text + buf_str.substr(cursor_pos);
 
-        if (!ic_set_buffer(new_buffer.c_str())) {
-            return report_buffer_update_failure();
-        }
+        (void)ic_set_buffer(new_buffer.c_str());
 
         (void)ic_set_cursor_pos(cursor_pos + text.length());
         return 0;
@@ -227,9 +216,7 @@ int widget_builtin(const std::vector<std::string>& args) {
 
         std::string new_buffer = std::string(buffer) + text;
 
-        if (!ic_set_buffer(new_buffer.c_str())) {
-            return report_buffer_update_failure();
-        }
+        (void)ic_set_buffer(new_buffer.c_str());
         return 0;
     }
 

@@ -32,7 +32,6 @@
 #include "builtin_help.h"
 #include "builtin_option_parser.h"
 
-#include <sys/stat.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -290,25 +289,6 @@ int which_command(const std::vector<std::string>& args, Shell* shell) {
             found_executable = true;
             if (!show_all && !is_cjsh_custom) {
                 continue;
-            }
-        }
-
-        if (!found_executable && (name.find('/') != std::string::npos)) {
-            struct stat st{};
-            if (stat(name.c_str(), &st) == 0 && ((st.st_mode & S_IXUSR) != 0)) {
-                if (!silent) {
-                    if (name[0] != '/') {
-                        const std::string cwd = cjsh_filesystem::safe_current_directory();
-                        std::cout << cwd << "/" << name << '\n';
-                    } else {
-                        std::cout << name << '\n';
-                    }
-                }
-                found = true;
-                found_executable = true;
-                if (!show_all) {
-                    continue;
-                }
             }
         }
 

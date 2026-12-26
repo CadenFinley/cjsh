@@ -1168,46 +1168,14 @@ int kill_command(const std::vector<std::string>& args) {
         auto& job_manager = JobManager::instance();
         job_manager.update_job_statuses();
 
-        auto is_stop_signal = [](int sig) {
-            switch (sig) {
-#ifdef SIGSTOP
-                case SIGSTOP:
-                    return true;
-#endif
-#ifdef SIGTSTP
-                case SIGTSTP:
-                    return true;
-#endif
-#ifdef SIGTTIN
-                case SIGTTIN:
-                    return true;
-#endif
-#ifdef SIGTTOU
-                case SIGTTOU:
-                    return true;
-#endif
-                default:
-                    return false;
-            }
-        };
-
-        auto is_continue_signal = [](int sig) {
-#ifdef SIGCONT
-            return sig == SIGCONT;
-#else
-            (void)sig;
-            return false;
-#endif
-        };
-
         auto update_job_state_after_signal = [&](const std::shared_ptr<JobControlJob>& job) {
             if (!job) {
                 return;
             }
-            if (is_stop_signal(signal)) {
+            if (signal == SIGSTOP || signal == SIGTSTP || signal == SIGTTIN || signal == SIGTTOU) {
                 job->state.store(JobState::STOPPED, std::memory_order_relaxed);
                 job->stop_signal = signal;
-            } else if (is_continue_signal(signal)) {
+            } else if (signal == SIGCONT) {
                 job->mark_running();
             }
         };

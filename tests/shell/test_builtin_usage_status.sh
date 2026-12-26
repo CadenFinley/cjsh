@@ -58,6 +58,9 @@ check() {
     fi
 }
 
+check "cjshopt lists its subcommands for an unknown name" '1 1' \
+    'text=$(cjshopt nosuch 2>&1); status=$?
+     case $text in *"unknown subcommand '\''nosuch'\''"*"Available subcommands: "*", keybind, "*) echo "1 $status" ;; esac'
 # Bash 5.3 and dash return 2 for an operand that is not a number.
 check "shift with a word operand returns 2" 'status=2' 'shift word; echo "status=$?"'
 # POSIX requires the collation order of the locale for the string order of test.

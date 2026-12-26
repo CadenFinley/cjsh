@@ -376,6 +376,23 @@ static void pty_menu_viewport_completer(ic_completion_env_t* cenv, const char* p
     }
 }
 
+static bool ends_with(const char* text, const char* end) {
+    const size_t text_len = strlen(text);
+    const size_t end_len = strlen(end);
+    return text_len >= end_len && strcmp(text + text_len - end_len, end) == 0;
+}
+
+static void many_words_completer(ic_completion_env_t* cenv, const char* prefix) {
+    (void)prefix;
+    char word[16];
+    for (int i = 0; i <= IC_MAX_COMPLETIONS_TO_SHOW; ++i) {
+        (void)snprintf(word, sizeof(word), "w%05d", i);
+        if (!ic_add_completion_ex(cenv, word, NULL, NULL)) {
+            break;
+        }
+    }
+}
+
 static void pty_completion_word_provider(ic_completion_env_t* cenv, const char* prefix) {
     if (g_notify_from_completion) {
         g_notify_from_completion = false;
@@ -497,7 +514,7 @@ static void chained_hint_completer(ic_completion_env_t* cenv, const char* prefix
 }
 
 static void contextual_menu_completer(ic_completion_env_t* cenv, const char* prefix) {
-    if (strcmp(prefix, "say w") == 0) {
+    if (ends_with(prefix, "say w")) {
         (void)ic_add_completion_prim(cenv, "whale", "whale [label]", NULL, 1, 0);
         (void)ic_add_completion_prim(cenv, "world", NULL, NULL, 1, 0);
         (void)ic_add_completion_prim(cenv, "widen", "widen [styled]", NULL, 1, 0);
@@ -506,8 +523,8 @@ static void contextual_menu_completer(ic_completion_env_t* cenv, const char* pre
 
 static void contextual_menu_highlighter(ic_highlight_env_t* henv, const char* input, void* arg) {
     (void)arg;
-    if (strcmp(input, "say world suffix") == 0) {
-        ic_highlight(henv, 4, 5, "ansi-red");
+    if (ends_with(input, "say world suffix")) {
+        ic_highlight(henv, (long)strlen(input) - 12, 5, "ansi-red");
     } else if (strcmp(input, "whale [label]") == 0) {
         ic_highlight(henv, 0, 13, "ansi-green");
     } else if (strcmp(input, "widen [styled]") == 0) {
@@ -1272,8 +1289,13 @@ static int run_case(const char* scenario) {
     } else if (strcmp(scenario, "completion_spell_mixed_tab") == 0) {
         g_completion_mode = COMPLETION_MODE_SPELL_MIXED;
         ic_set_default_completer(pty_completion_dispatcher, NULL);
-    } else if (strcmp(scenario, "contextual_completion_menu") == 0) {
-        initial_input = "say w suffix";
+    } else if (strcmp(scenario, "many_completions") == 0) {
+        ic_set_default_completer(many_words_completer, NULL);
+    } else if (strncmp(scenario, "contextual_completion_menu", 26) == 0) {
+        // The menu does not store the colors of a text that has more than 4096 bytes.
+        static char long_input[4200];
+        (void)snprintf(long_input, sizeof(long_input), "%4096s%s", "", "say w suffix");
+        initial_input = (scenario[26] == '\0' ? "say w suffix" : long_input);
         (void)ic_enable_color(true);
         (void)ic_enable_highlight(true);
         (void)ic_set_menu_highlight_mode(IC_MENU_HIGHLIGHT_ALL);

@@ -488,14 +488,9 @@ static ssize_t edit_completion_preview_input_rows(ic_env_t* env, editor_t* eb, s
     return edit_visible_input_row_count(env, eb, preview_rows);
 }
 
-static const char* edit_completion_menu_footer(bool more_available) {
-    if (more_available) {
-        return "[ic-diminish](↑↓/tab/wheel:move shift+↑/↓:page enter/right:accept "
-               "pgdn:load ctrl+j:resize esc:cancel)[/]";
-    }
-    return "[ic-diminish](↑↓/tab/wheel:move shift+↑/↓:page enter/right:accept "
-           "pgup/pgdn:page ctrl+j:resize esc:cancel)[/]";
-}
+static const char* const edit_completion_menu_footer =
+    "[ic-diminish](↑↓/tab/wheel:move shift+↑/↓:page enter/right:accept "
+    "pgup/pgdn:page ctrl+j:resize esc:cancel)[/]";
 
 static bool completion_menu_mouse_select(ic_env_t* env, editor_t* eb, ssize_t scroll_offset,
                                          ssize_t count_displayed, ssize_t last_rows_visible,
@@ -550,16 +545,14 @@ static bool completion_menu_mouse_select(ic_env_t* env, editor_t* eb, ssize_t sc
 }
 
 static bool edit_recompute_completion_list(ic_env_t* env, editor_t* eb, ssize_t* count,
-                                           bool* more_available, ssize_t* selected,
-                                           ssize_t* scroll_offset, bool allow_inline_hint) {
-    const ssize_t limit = IC_MAX_COMPLETIONS_TO_SHOW;
+                                           ssize_t* selected, ssize_t* scroll_offset,
+                                           bool allow_inline_hint) {
     // Editing an active menu back to an empty argument hands input back to the editor.
     ssize_t new_count = 0;
     if (!env->completion_auto_menu || edit_completion_auto_menu_has_prefix(eb)) {
-        new_count =
-            completions_generate(env, env->completions, sbuf_string(eb->input), eb->pos, limit);
+        new_count = completions_generate(env, env->completions, sbuf_string(eb->input), eb->pos,
+                                         IC_MAX_COMPLETIONS_TO_SHOW);
     }
-    bool new_more_available = (new_count >= limit);
 
     if (new_count <= 0 && !completions_awaits_candidates(env->completions)) {
         completions_clear(env->completions);
@@ -569,7 +562,6 @@ static bool edit_recompute_completion_list(ic_env_t* env, editor_t* eb, ssize_t*
     }
 
     *count = new_count;
-    *more_available = new_more_available;
 
     if (*selected >= new_count) {
         *selected = (new_count > 0 ? new_count - 1 : -1);
@@ -587,8 +579,7 @@ static bool edit_recompute_completion_list(ic_env_t* env, editor_t* eb, ssize_t*
     return true;
 }
 
-static void edit_completion_menu(ic_env_t* env, editor_t* eb, bool more_available,
-                                 ssize_t selected) {
+static void edit_completion_menu(ic_env_t* env, editor_t* eb, ssize_t selected) {
     ssize_t count = completions_count(env->completions);
     if (count <= 0 && !completions_awaits_candidates(env->completions)) {
         sbuf_clear(eb->extra);
@@ -670,10 +661,10 @@ again:
         }
     }
 
-    const char* footer = (env->no_help ? "" : edit_completion_menu_footer(more_available));
+    const char* footer = (env->no_help ? "" : edit_completion_menu_footer);
     const ssize_t footer_rows = edit_menu_rendered_rows(env, eb, footer);
     char header[384];
-    const char* hint_suffix = (more_available ? " (more available)" : "");
+    const char* hint_suffix = (count >= IC_MAX_COMPLETIONS_TO_SHOW ? " (more available)" : "");
     (void)snprintf(header, sizeof(header), "[ic-info]Completions%s%s[/]\n", hint_suffix,
                    mouse_suffix);
     const ssize_t hint_help_rows = edit_menu_rendered_rows(env, eb, sbuf_string(eb->hint_help));
@@ -785,10 +776,8 @@ read_key:
         c = 0;
         char* old_selection =
             mem_strdup(env->mem, completions_get_replacement(env->completions, selected));
-        const ssize_t limit = IC_MAX_COMPLETIONS_TO_SHOW;
-        count =
-            completions_regenerate(env, env->completions, sbuf_string(eb->input), eb->pos, limit);
-        more_available = (count >= limit);
+        count = completions_regenerate(env, env->completions, sbuf_string(eb->input), eb->pos,
+                                       IC_MAX_COMPLETIONS_TO_SHOW);
         selected = (count > 0 ? 0 : -1);
         if (old_selection != NULL) {
             for (ssize_t i = 0; i < count; ++i) {
@@ -1003,8 +992,8 @@ read_key:
             edited = false;
         }
         if (edited) {
-            if (!edit_recompute_completion_list(env, eb, &count, &more_available, &selected,
-                                                &scroll_offset, false)) {
+            if (!edit_recompute_completion_list(env, eb, &count, &selected, &scroll_offset,
+                                                false)) {
                 sbuf_clear(eb->extra);
                 edit_refresh(env, eb);
                 c = 0;
@@ -1014,19 +1003,7 @@ read_key:
         }
     } else if (c == KEY_PAGEDOWN) {
         c = 0;
-        if (more_available) {
-            ssize_t prev_count = count;
-            count = completions_generate(env, env->completions, sbuf_string(eb->input), eb->pos,
-                                         IC_MAX_COMPLETIONS_TO_SHOW);
-            more_available = (count >= IC_MAX_COMPLETIONS_TO_SHOW);
-            if (selected >= count) {
-                selected = (env->completion_preview_lines == 0 ? 0 : -1);
-            }
-            if (count < prev_count && scroll_offset > 0 && scroll_offset >= count) {
-                scroll_offset = (count > 0 ? count - 1 : 0);
-            }
-            goto measure_candidates;
-        } else if (last_rows_visible > 0) {
+        if (last_rows_visible > 0) {
             (void)edit_menu_page_down(env, count_displayed, last_rows_visible,
                                       last_max_scroll_offset, &scroll_offset, &selected);
         }
@@ -1107,8 +1084,7 @@ static bool edit_handle_completion_auto_menu_key(ic_env_t* env, editor_t* eb, co
     }
 
     // Consume the activating gesture without accepting or skipping the first candidate.
-    const bool more_available = (completions_count(env->completions) >= IC_MAX_COMPLETIONS_TO_TRY);
-    edit_completion_menu(env, eb, more_available, 0);
+    edit_completion_menu(env, eb, 0);
     return true;
 }
 
@@ -1135,11 +1111,10 @@ static bool edit_activate_completion_auto_menu_on_click(ic_env_t* env, editor_t*
 
     const ssize_t item = menu_row - eb->completion_auto_menu_header_rows;
     const ssize_t selected = (item >= 0 && item < eb->completion_auto_menu_item_rows ? item : 0);
-    const bool more_available = (completions_count(env->completions) >= IC_MAX_COMPLETIONS_TO_TRY);
     // Activate from the displayed list, not regenerated candidates. Waiting for release consumes
     // the entire activating click, so click-to-accept cannot apply it in the newly active menu.
     // Smart-mode drag/selection handling runs before this helper in the main editor.
-    edit_completion_menu(env, eb, more_available, selected);
+    edit_completion_menu(env, eb, selected);
     return true;
 }
 
@@ -1154,11 +1129,10 @@ static void edit_generate_completions(ic_env_t* env, editor_t* eb, bool autotab)
     }
     ssize_t count = completions_generate(env, env->completions, sbuf_string(eb->input), eb->pos,
                                          IC_MAX_COMPLETIONS_TO_TRY);
-    bool more_available = (count >= IC_MAX_COMPLETIONS_TO_TRY);
     if (env->completion_auto_menu && !autotab && count > 1 && !edit_current_line_is_empty(eb)) {
         // The first explicit completion request activates when there are multiple candidates.
         // Do not insert a common prefix or apply spell corrections before activation.
-        edit_completion_menu(env, eb, more_available, 0);
+        edit_completion_menu(env, eb, 0);
         return;
     }
     if (env->completion_auto_menu && autotab && count > 1) {
@@ -1185,7 +1159,7 @@ static void edit_generate_completions(ic_env_t* env, editor_t* eb, bool autotab)
     }
     // A pending request can add candidates, so even one candidate is not yet unique.
     if (completions_awaits_candidates(env->completions)) {
-        edit_completion_menu(env, eb, more_available, 0);
+        edit_completion_menu(env, eb, 0);
     } else if (count <= 0) {
         if ((!autotab) && (!edit_try_spell_correct(env, eb))) {
             term_beep(env->term);
@@ -1199,10 +1173,10 @@ static void edit_generate_completions(ic_env_t* env, editor_t* eb, bool autotab)
             completions_clear(env->completions);
         }
     } else {
-        if (!more_available) {
+        if (count < IC_MAX_COMPLETIONS_TO_TRY) {
             edit_complete_longest_prefix(env, eb);
         }
-        edit_completion_menu(env, eb, more_available, 0);
+        edit_completion_menu(env, eb, 0);
     }
     if (env->completion_auto_menu) {
         edit_refresh_hint(env, eb);
