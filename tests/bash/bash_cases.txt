@@ -6695,9 +6695,12 @@ printf '%s' $'\E' $'\c\\' $'\c\\a' | od -An -tx1 | tr -s ' ' '\n' | grep -v '^$'
 set -- -abc; getopts abc o; OPTIND=1; getopts abc o; echo "$o"
 f() { local OPTIND=1 o; getopts xyz o; printf 'f=%s ' "$o"; }
 set -- -abc; OPTIND=1; getopts abc o; printf 'o1=%s ' "$o"; f -xyz; getopts abc o; printf 'o2=%s\n' "$o"
+g() { local OPTIND; getopts xyz o; printf 'g=%s ' "$o"; }
+set -- -abc; OPTIND=1; getopts abc q; g -xy; getopts abc q; printf 'after=%s\n' "$q"
 --- 0
 a
 o1=a f=x o2=b
+g=x after=b
 === umask --version fails with status 2
 out=$(umask --version 2>/dev/null); echo "rc=$? len=${#out}"
 --- 0

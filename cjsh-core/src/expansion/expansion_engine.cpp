@@ -647,8 +647,7 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
             }
             stride = std::llabs(stride);
             size_t range_size = static_cast<size_t>(std::llabs(distance) / stride) + 1U;
-            if (range_size > MAX_EXPANSION_SIZE ||
-                range_size > MAX_EXPANSION_SIZE / std::max<size_t>(1U, expanded_suffixes.size())) {
+            if (range_size > MAX_EXPANSION_SIZE) {
                 result.push_back(pattern);
                 return result;
             }
@@ -660,7 +659,10 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
             const size_t numeric_width = zero_padded(start_str) || zero_padded(end_str)
                                              ? std::max(start_str.size(), end_str.size())
                                              : 0;
-            result.reserve(range_size * expanded_suffixes.size());
+            if (!expanded_suffixes.empty() &&
+                range_size <= std::numeric_limits<size_t>::max() / expanded_suffixes.size()) {
+                result.reserve(range_size * expanded_suffixes.size());
+            }
             expand_range(start_value, end_value, prefix, expanded_suffixes, result, stride,
                          numeric_width);
             return result;
@@ -694,12 +696,11 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
                 stride = std::llabs(stride);
                 int char_diff = end_char - start_char;
                 size_t char_range_size = static_cast<size_t>(std::abs(char_diff) / stride) + 1U;
-                if (char_range_size >
-                    MAX_EXPANSION_SIZE / std::max<size_t>(1U, expanded_suffixes.size())) {
-                    result.push_back(pattern);
-                    return result;
+                if (!expanded_suffixes.empty() &&
+                    char_range_size <=
+                        std::numeric_limits<size_t>::max() / expanded_suffixes.size()) {
+                    result.reserve(char_range_size * expanded_suffixes.size());
                 }
-                result.reserve(char_range_size * expanded_suffixes.size());
                 expand_range(start_char, end_char, prefix, expanded_suffixes, result, stride);
                 return result;
             }
@@ -729,16 +730,16 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
         return result;
     }
 
-    result.reserve(options.size() * expanded_suffixes.size());
+    if (!expanded_suffixes.empty() &&
+        options.size() <= std::numeric_limits<size_t>::max() / expanded_suffixes.size()) {
+        result.reserve(options.size() * expanded_suffixes.size());
+    }
 
     for (const auto& option : options) {
         std::vector<std::string> expanded_options =
             option.empty() ? std::vector<std::string>{std::string{}} : expand_braces(option);
         for (const auto& expanded_option : expanded_options) {
             for (const auto& expanded_suffix : expanded_suffixes) {
-                if (result.size() >= MAX_EXPANSION_SIZE) {
-                    return {pattern};
-                }
                 std::string combined;
                 combined.reserve(prefix.size() + expanded_option.size() + expanded_suffix.size());
                 combined = prefix;

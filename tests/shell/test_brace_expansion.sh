@@ -307,6 +307,13 @@ else
     fail_test "nested braces inside unmatched outer braces (got: '$OUT')"
 fi
 
+OUT=$("$CJSH_PATH" --no-config --dialect bash -c 'set -- {a,b}{1..1000}{1..5001}; echo $#')
+if [ "$OUT" = "10002000" ]; then
+    pass_test "multi-group brace product above per-group limit still expands"
+else
+    fail_test "multi-group brace product above per-group limit (got: '$OUT')"
+fi
+
 # A step larger than the letter range gives only the first letter.
 OUT=$("$CJSH_PATH" -c 'printf "<%s>" {a..z..256} {z..a..-30} {a..e..9223372036854775807} {a..e..-9223372036854775808}' 2>&1)
 if [ "$OUT" = "<a><z><a><{a..e..-9223372036854775808}>" ]; then

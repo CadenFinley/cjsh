@@ -85,6 +85,16 @@ std::string_view trim_ascii_view(std::string_view text) {
     return text.substr(begin, end - begin);
 }
 
+void reset_getopts_pos_if_optind(const std::string& name, std::string_view value) {
+    if (name != "OPTIND") {
+        return;
+    }
+    int parsed_optind = 0;
+    if (!numeric_utils::parse_int_strict(value, parsed_optind) || parsed_optind <= 1) {
+        (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
+    }
+}
+
 }  // namespace
 
 void VariableManager::push_scope() {
@@ -214,12 +224,7 @@ void VariableManager::set_local_variable(const std::string& name, const std::str
             auto& slot = local->second;
             const std::string current = slot ? *slot : std::string{};
             slot = transform_assigned_value(name, top, current, value, false);
-            if (name == "OPTIND") {
-                int parsed_optind = 0;
-                if (!numeric_utils::parse_int_strict(*slot, parsed_optind) || parsed_optind <= 1) {
-                    (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-                }
-            }
+            reset_getopts_pos_if_optind(name, *slot);
             if (shell && shell->get_shell_option(ShellOption::Allexport)) {
                 mark_local_as_exported(name);
             }
@@ -266,6 +271,7 @@ void VariableManager::declare_local_unset(const std::string& name) {
     local_variable_stack.back().emplace(name, std::nullopt);
     inherit_export(name);
     save_local_getopts_pos(name);
+    reset_getopts_pos_if_optind(name, std::string_view{});
 }
 
 void VariableManager::save_local_getopts_pos(const std::string& name) {
@@ -879,12 +885,7 @@ void VariableManager::set_environment_variable(const std::string& name, const st
         if (name == "PATH") {
             cjsh_filesystem::reset_path_hash();
         }
-        if (name == "OPTIND") {
-            int parsed_optind = 0;
-            if (!numeric_utils::parse_int_strict(stored, parsed_optind) || parsed_optind <= 1) {
-                (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-            }
-        }
+        reset_getopts_pos_if_optind(name, stored);
         if (name == "PIPESTATUS" || name == "_") {
             cjsh_env::invalidate_special_var_cache();
         }
@@ -1520,9 +1521,7 @@ bool VariableManager::unset_local_variable(const std::string& name) {
     (void)local_associative_array_stack[frame].erase(name);
     (void)local_nameref_stack[frame].erase(name);
     (void)local_attribute_stack[frame].erase(name);
-    if (name == "OPTIND") {
-        (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-    }
+    reset_getopts_pos_if_optind(name, std::string_view{});
     return true;
 }
 
@@ -1617,9 +1616,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
     }
     removed = has_global_scalar_binding(parsed.name) || removed;
     remove_global_scalar_binding(parsed.name);
-    if (parsed.name == "OPTIND") {
-        (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-    }
+    reset_getopts_pos_if_optind(parsed.name, std::string_view{});
     return removed;
 }
 
@@ -1779,9 +1776,7 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
                     scalar.emplace();
                 }
                 scalar->assign(buffer, length);
-                if (name == "OPTIND" && value <= 1) {
-                    (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-                }
+                reset_getopts_pos_if_optind(name, value <= 1 ? "1" : "2");
                 const auto& exported = exported_locals_stack[frame];
                 if (!exported.empty() &&
                     std::find(exported.begin(), exported.end(), name) != exported.end()) {
@@ -1797,9 +1792,7 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
             auto& env_vars = cjsh_env::env_vars();
             if (const auto it = env_vars.find(name); it != env_vars.end()) {
                 it->second.assign(buffer, length);
-                if (name == "OPTIND" && value <= 1) {
-                    (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-                }
+                reset_getopts_pos_if_optind(name, value <= 1 ? "1" : "2");
                 if (name == "PIPESTATUS" || name == "_") {
                     cjsh_env::invalidate_special_var_cache();
                 }
@@ -1823,9 +1816,7 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
             (void)global_declared_unset.erase(name);
             auto& slot = env_vars[name];
             slot.assign(buffer, length);
-            if (name == "OPTIND" && value <= 1) {
-                (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-            }
+            reset_getopts_pos_if_optind(name, value <= 1 ? "1" : "2");
             if (name == "PIPESTATUS" || name == "_") {
                 cjsh_env::invalidate_special_var_cache();
             }
@@ -2503,13 +2494,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
             if (name == "PATH") {
                 cjsh_filesystem::reset_path_hash();
             }
-            if (name == "OPTIND") {
-                int parsed_optind = 0;
-                if (!numeric_utils::parse_int_strict(*it->second, parsed_optind) ||
-                    parsed_optind <= 1) {
-                    (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-                }
-            }
+            reset_getopts_pos_if_optind(name, *it->second);
             if (shell && shell->get_shell_option(ShellOption::Allexport)) {
                 mark_local_as_exported(name);
             }
@@ -2542,12 +2527,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         if (name == "PATH") {
             cjsh_filesystem::reset_path_hash();
         }
-        if (name == "OPTIND") {
-            int parsed_optind = 0;
-            if (!numeric_utils::parse_int_strict(*scalar, parsed_optind) || parsed_optind <= 1) {
-                (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-            }
-        }
+        reset_getopts_pos_if_optind(name, *scalar);
         const auto& exported = exported_locals_stack[frame];
         if (!exported.empty() &&
             std::find(exported.begin(), exported.end(), name) != exported.end()) {
@@ -2565,13 +2545,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
             if (name == "PATH") {
                 cjsh_filesystem::reset_path_hash();
             }
-            if (name == "OPTIND") {
-                int parsed_optind = 0;
-                if (!numeric_utils::parse_int_strict(it->second, parsed_optind) ||
-                    parsed_optind <= 1) {
-                    (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
-                }
-            }
+            reset_getopts_pos_if_optind(name, it->second);
             if (name == "PIPESTATUS" || name == "_") {
                 cjsh_env::invalidate_special_var_cache();
             }
