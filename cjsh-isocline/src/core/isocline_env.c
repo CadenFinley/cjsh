@@ -142,6 +142,8 @@ ic_private void ic_emit_continuation_indent(ic_env_t* env, const char* prompt_te
     }
 }
 
+static void ic_env_free(ic_env_t* env);
+
 static ic_env_t* ic_env_create(void) {
     const alloc_t allocator = ic_default_allocator();
     alloc_t* mem = allocator.malloc(sizeof(*mem));
@@ -164,6 +166,12 @@ static ic_env_t* ic_env_create(void) {
     env->bbcode = bbcode_new(env->mem, env->term);
     env->typeahead_input_buffer = sbuf_new(env->mem);
     env->typeahead_pending_raw_bytes = sbuf_new(env->mem);
+    if (env->term == NULL || env->history == NULL || env->completions == NULL ||
+        env->bbcode == NULL || env->typeahead_input_buffer == NULL ||
+        env->typeahead_pending_raw_bytes == NULL) {
+        ic_env_free(env);
+        return NULL;
+    }
 
     env->hint_delay = 0;                        // hint delay (0)
     env->idle_timeout = 0;                      // idle timeout disabled
@@ -213,11 +221,8 @@ static ic_env_t* ic_env_create(void) {
     env->terminal_region_marking_enabled = false;  // callers opt in to OSC 133 shell integration
     env->terminal_region_state = 0;
 
-    if (env->tty == NULL || env->term == NULL || env->completions == NULL || env->history == NULL ||
-        env->bbcode == NULL || env->typeahead_input_buffer == NULL ||
-        env->typeahead_pending_raw_bytes == NULL || !term_is_interactive(env->term)) {
-        env->noedit = true;
-    }
+    // The standard input can be something other than a terminal.
+    env->noedit = env->tty == NULL || !term_is_interactive(env->term);
     env->multiline_eol = '\\';
 
     bbcode_style_def(env->bbcode, "ic-prompt", "ansi-white");

@@ -294,8 +294,6 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     memset(&eb, 0, sizeof(eb));
     eb.mem = env->mem;
     eb.input = sbuf_new(env->mem);
-    // Show control bytes in the input as "^[" so they never reach the terminal raw.
-    sbuf_set_caret_controls(eb.input, true);
     eb.extra = sbuf_new(env->mem);
     eb.status = sbuf_new(env->mem);
     eb.status_shortcuts = sbuf_new(env->mem);
@@ -303,6 +301,14 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     eb.hint = sbuf_new(env->mem);
     eb.hint_help = sbuf_new(env->mem);
     eb.history_prefix = sbuf_new(env->mem);
+    if (eb.input == NULL || eb.extra == NULL || eb.status == NULL || eb.status_shortcuts == NULL ||
+        eb.mouse_status == NULL || eb.hint == NULL || eb.hint_help == NULL ||
+        eb.history_prefix == NULL) {
+        edit_release_editor(env, &eb);
+        return NULL;
+    }
+    // Show control bytes in the input as "^[" so they never reach the terminal raw.
+    sbuf_set_caret_controls(eb.input, true);
     // A foreground command can receive SIGWINCH while the editor is inactive.
     (void)term_update_dim(env->term);
     eb.termw = term_get_width(env->term);
@@ -407,14 +413,6 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
         }
     } else {
         seeded_multiline_lines = apply_default_multiline_start_lines(env, &eb);
-    }
-
-    if (eb.input == NULL || eb.extra == NULL || eb.status == NULL || eb.status_shortcuts == NULL ||
-        eb.mouse_status == NULL || eb.hint == NULL || eb.hint_help == NULL ||
-        eb.history_prefix == NULL) {
-        env->current_editor = NULL;
-        edit_release_editor(env, &eb);
-        return NULL;
     }
 
     if (!(env->no_highlight && env->no_bracematch)) {
