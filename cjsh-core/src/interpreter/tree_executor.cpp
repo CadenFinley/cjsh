@@ -2065,6 +2065,13 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         stage_counted = stage.span.begin;
         Command& stage_cmd = stage_count == 1 ? single_stage : pipeline_stages[i];
         stage_cmd.source_line = stage_line + 1;
+        // POSIX: jobs prints the command that the user gave, as Bash, yash, and zsh do. Bash
+        // also prints the text of each here-document. dash and yash print one line.
+        if (stage.kind == syntax::CommandKind::Simple &&
+            (terminator == "&" || shell->is_job_control_enabled())) {
+            stage_cmd.job_text = config::is_bash_mode() ? syntax::print_command(stage, source)
+                                                        : syntax::print_command_line(stage, source);
+        }
         // Expansions of a background command must not change the parent shell.
         if ((stage_count > 1 || terminator == "&") && !stage_can_prepare_in_parent(stage)) {
             stage_cmd.original_text =

@@ -200,6 +200,7 @@ With `-f` and `-v` together, `unset` applies the last option in POSIX mode. The 
 `unset LINENO` removes the special meaning of `LINENO`. A later assignment makes an ordinary variable.
 `kill -l 130` prints `INT`. Use `--` to end option parsing in `kill`.
 `jobs` prints nothing when no jobs exist. `export NAME` can export a readonly variable.
+`jobs` and each job notice show a simple command as the user gave it, such as `sleep $x > /dev/null`. The text does not show the expanded words. Only the `bash` dialect also shows the text of a here-document.
 In POSIX mode and the `bash` dialect, an interactive shell prints `[1] 1234` for a new background job, as POSIX requires. The number after the job number is the value of `$!`.
 In these two modes, the notice for a job that ended or stopped has the format of the `jobs` line, such as `[1] + Done sleep 1` in POSIX mode.
 The `cjsh` dialect adds the command name to the first notice and keeps its own format for the other notices.

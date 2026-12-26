@@ -201,6 +201,8 @@ struct PreparedCommand {
     bool default_path = false;
     // The caller wrote the xtrace line. The `command` builtin sets this for the command it runs.
     bool traced = false;
+    // The command as the user gave it, for the jobs list. Empty when the caller has only words.
+    std::string job_text;
 
     void set_args(std::vector<std::string> words, size_t assignment_count);
     const std::vector<std::string>& original_args() const {

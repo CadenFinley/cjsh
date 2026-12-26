@@ -86,6 +86,8 @@ struct Command {
     // Exit status from command substitutions when a simple command expands to no command name.
     int empty_command_status = 0;
     std::string original_text;
+    // A simple command as the user gave it, for the jobs list.
+    std::string job_text;
     std::function<int()> tree_action;
     // Expand a downstream stage after its child connects the pipeline input.
     std::function<int(Command&)> prepare_in_child;

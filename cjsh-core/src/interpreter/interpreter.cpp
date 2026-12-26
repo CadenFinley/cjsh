@@ -607,6 +607,7 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
 
     prepared.set_args(std::move(args), first);
     prepared.tail_exec = command.tail_exec;
+    prepared.job_text = std::move(command.job_text);
     return set_last_status(shell->execute_prepared_command(std::move(prepared)));
 }
 

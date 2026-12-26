@@ -582,6 +582,9 @@ bool is_background_command_job(const Command& cmd) {
 }
 
 std::string job_display_text(const Command& cmd) {
+    if (!cmd.job_text.empty()) {
+        return cmd.job_text;
+    }
     return cmd.tree_action || cmd.prepare_in_child ? cmd.original_text : join_arguments(cmd.args);
 }
 
@@ -2178,7 +2181,8 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
 
     int job_id = add_job(job);
 
-    std::string full_command = join_arguments(args);
+    std::string full_command =
+        command.job_text.empty() ? join_arguments(args) : std::move(command.job_text);
     int new_job_id = JobManager::instance().add_job(job, full_command);
 
     put_job_in_foreground(job_id);
@@ -2534,7 +2538,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                                             cmd.auto_background_on_stop_silent, false);
                 int job_id = add_job(job);
 
-                std::string full_command = join_arguments(cmd.args);
+                std::string full_command = job_display_text(cmd);
                 (void)JobManager::instance().add_job(job, full_command);
                 JobManager::instance().set_last_background_pid(pid);
 
@@ -2566,7 +2570,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         attach_output_relay_to_job(*job, output_pty, output_relay);
 
         int job_id = add_job(job);
-        std::string full_command = join_arguments(cmd.args);
+        std::string full_command = job_display_text(cmd);
         int managed_job_id = JobManager::instance().add_job(job, full_command);
         job->defer_stop_notification = cmd.auto_background_on_stop;
         put_job_in_foreground(job_id);
