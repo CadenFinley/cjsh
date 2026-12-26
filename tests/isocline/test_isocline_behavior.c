@@ -6130,8 +6130,9 @@ static bool test_plain_reader_holds_input_between_lines(void) {
     plain_reader_t reader;
     EXPECT_TRUE(plain_reader_start(&reader), "start a reader without the editor");
     // The pipe stays open, so a wait with a line in the buffer does not end.
-    bool matches = write(reader.writer, "one\ntwo\npar", 11) == 11 &&
+    bool matches = write(reader.writer, "one\n\ntwo\npar", 12) == 12 &&
                    plain_reader_gives("one", IC_READLINE_DISPOSITION_SUBMIT) &&
+                   plain_reader_gives("", IC_READLINE_DISPOSITION_SUBMIT) &&
                    plain_reader_gives("two", IC_READLINE_DISPOSITION_SUBMIT) &&
                    write(reader.writer, "tial\nend", 8) == 8 &&
                    plain_reader_gives("partial", IC_READLINE_DISPOSITION_SUBMIT);

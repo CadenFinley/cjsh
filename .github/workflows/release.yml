@@ -55,6 +55,10 @@ jobs:
     name: Resolve build version
     runs-on: ubuntu-22.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       version: ${{ steps.release.outputs.version }}
@@ -87,6 +91,26 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "archive_version=$archive_version" >> "$GITHUB_OUTPUT"
           echo "source_ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Create source archive
+        if: steps.release.outputs.tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: ./.github/scripts/create-source-archive.sh "$RELEASE_TAG" "$RUNNER_TEMP"
+
+      - name: Attest source archive
+        if: steps.release.outputs.tag != ''
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ runner.temp }}/cjsh-${{ steps.release.outputs.tag }}-source.tar.gz
+
+      - name: Upload source archive
+        if: steps.release.outputs.tag != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-source
+          path: ${{ runner.temp }}/cjsh-${{ steps.release.outputs.tag }}-source.tar.gz
+          if-no-files-found: error
 
   build-macos:
     name: Build ${{ matrix.target }}
@@ -383,6 +407,7 @@ jobs:
       - name: Verify release archive set
         env:
           ARCHIVE_VERSION: ${{ needs.prepare.outputs.archive_version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
           expected_assets=$(printf '%s\n' \
@@ -393,9 +418,12 @@ jobs:
             "cjsh-${ARCHIVE_VERSION}-macos-arm64.tar.gz" \
             "cjsh-${ARCHIVE_VERSION}-macos-universal2.tar.gz" \
             "cjsh-${ARCHIVE_VERSION}-macos-x86_64.tar.gz")
+          if [[ -n "$RELEASE_TAG" ]]; then
+            expected_assets+=$'\n'"cjsh-${ARCHIVE_VERSION}-source.tar.gz"
+          fi
           actual_assets=$(find dist -maxdepth 1 -type f -name '*.tar.gz' -exec basename {} \; | sort)
           if [[ "$actual_assets" != "$expected_assets" ]]; then
-            echo "Release archive set did not match the expected seven targets" >&2
+            echo "The release archives differ from the expected set." >&2
             diff <(printf '%s\n' "$expected_assets") <(printf '%s\n' "$actual_assets") || true
             exit 1
           fi

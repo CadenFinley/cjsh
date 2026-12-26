@@ -520,6 +520,24 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 terminal.send(b"echo out-$((1+1))\n", b"out-2\r\n$ ")
                 self.assertNotIn(b"\x1b", terminal.output)
 
+    def test_empty_lines_without_the_line_editor(self) -> None:
+        # An empty line keeps the shell, the status, and an incomplete command.
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect):
+                terminal = self.plain_terminal(*dialect)
+                terminal.send(b"false\n", b"\n$ ")
+                for _ in range(3):
+                    terminal.send(b"\n", b"\r\n$ ")
+                terminal.send(b"echo status-$?\n", b"status-1\r\n$ ")
+                terminal.send(b"if true; then\n", b"> ")
+                terminal.send(b"\n", b"\r\n> ")
+                terminal.send(b"echo in-$((2+2))\n", b"> ")
+                terminal.send(b"fi\n", b"in-4\r\n$ ")
+                terminal.send(b"cat <<END\n", b"> ")
+                terminal.send(b"\n", b"\r\n> ")
+                terminal.send(b"echo body-$((3+3))\n", b"> ")
+                terminal.send(b"END\n", b"\r\n\r\necho body-6\r\n$ ")
+
     def test_lines_typed_ahead_run_without_the_line_editor(self) -> None:
         # The terminal holds the second line while the shell reads the first line.
         for dialect in DIALECTS:
