@@ -41,18 +41,21 @@ See [known boundaries](#known-boundaries) before you migrate a script.
 
 ## Conformance tests
 
-The [macOS test run for PR #105](https://github.com/cjshell/cjsh/actions/runs/51997529346/job/160769856912) used [these versions of Oils and yash](https://github.com/cjshell/cjsh/blob/a3d85dd7e19c9de068c95537d83c8b7d7a07d772/tests/conformance/PINS).
-Each cell shows passes divided by cases that ran. The rates exclude 14 skipped yash cases in each mode.
+Each conformance badge compares two pass rates on the same 2,469 Oils cases. The first rate belongs to cjsh. The second belongs to the reference shell.
+The [test runner](https://github.com/cjshell/cjsh/blob/a3d85dd7e19c9de068c95537d83c8b7d7a07d772/tests/conformance/oils-spec/run_spec.py) applies the same expectations to both shells in each row.
 
-| Dialect | Oils shell specifications | yash POSIX tests |
-| --- | ---: | ---: |
-| Native | 2,284 / 2,469 (92.5%) | 10,446 / 11,071 (94.4%) |
-| POSIX | 1,484 / 2,469 (60.1%) | 11,054 / 11,071 (99.8%) |
-| Bash (experimental) | 2,323 / 2,469 (94.1%) | No yash suite |
+| Dialect | cjsh on Oils | Reference shell on Oils | cjsh on yash POSIX tests |
+| --- | ---: | ---: | ---: |
+| Native | 2,284 / 2,469 (92.5%) | Bash · 2,302 / 2,469 (93.2%) | 10,446 / 11,071 (94.4%) |
+| POSIX | 1,484 / 2,469 (60.1%) | dash · 1,475 / 2,469 (59.7%) | 11,054 / 11,071 (99.8%) |
+| Bash (experimental) | 2,323 / 2,469 (94.1%) | Bash · 2,305 / 2,469 (93.4%) | No yash suite |
 
-These percentages describe test results. They do not measure how much of a language cjsh implements.
-Oils includes shell extensions beyond POSIX. The runner accepts the default result or an annotated result for the reference shell, with [documented exceptions](https://github.com/cjshell/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests).
-Native and Bash modes use Bash as the reference. POSIX mode uses dash.
+Oils includes extensions beyond POSIX. These percentages describe the test cases that passed. They do not measure how much of a language cjsh implements.
+The runner accepts the default result or an annotated result for the reference shell, with [documented exceptions](https://github.com/cjshell/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests).
+Bash mode and native mode expect different results for three cases. Bash passes those three cases under the Bash mode rules.
+
+The Oils comparison used cjsh at [`a3d85dd7`](https://github.com/cjshell/cjsh/commit/a3d85dd7e19c9de068c95537d83c8b7d7a07d772), Bash 5.3.20, and dash 0.5.13.6 on macOS.
+The [macOS test run for PR #105](https://github.com/cjshell/cjsh/actions/runs/51997529346/job/160769856912) supplies the yash results. Each yash rate excludes 14 skipped cases.
 
 The release tests require each dialect to keep passing the cases on its [pass lists](https://github.com/cjshell/cjsh/tree/master/tests/conformance/baseline).
 If a listed case fails, the test runner repeats its file once in isolation.
