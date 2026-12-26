@@ -653,16 +653,16 @@ static bool edit_expand_abbreviation_if_needed(ic_env_t* env, editor_t* eb,
 
 static void edit_insert_char(ic_env_t* env, editor_t* eb, char c) {
     editor_start_modify(eb);
-    ssize_t nextpos = sbuf_insert_char_at(eb->input, c, eb->pos);
-    if (nextpos >= 0) {
+    const ssize_t nextpos = sbuf_insert_char_at(eb->input, c, eb->pos);
+    if (nextpos > eb->pos) {
         eb->pos = nextpos;
-    }
-    if (c == ' ' || c == '\n' || c == '\r') {
-        (void)edit_try_expand_abbreviation(env, eb, true, true);
-    }
-    edit_auto_brace(env, eb, c);
-    if (c == '\n') {
-        editor_auto_indent(eb, "{", "}");
+        if (c == ' ' || c == '\n' || c == '\r') {
+            (void)edit_try_expand_abbreviation(env, eb, true, true);
+        }
+        edit_auto_brace(env, eb, c);
+        if (c == '\n') {
+            editor_auto_indent(eb, "{", "}");
+        }
     }
     edit_refresh_hint(env, eb);
 }

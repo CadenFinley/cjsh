@@ -111,6 +111,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- The line editor keeps the text and its colors aligned when the system has no free memory.
 - A control key without a binding, such as Ctrl+X, no longer puts a control character in the line or in the query of a menu. Ctrl+U clears the query of the history search and of other menus.
 - The line editor uses the history again after a change of the history file, when an earlier access to the storage failed.
 - `bg` for a job that already runs in the background gives status 0 in all modes, as POSIX requires.

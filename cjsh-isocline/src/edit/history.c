@@ -159,12 +159,6 @@ static void history_arena_free(alloc_t* mem, history_arena_t* arena) {
 }
 
 static void* history_arena_alloc(alloc_t* mem, history_arena_t* arena, size_t size, size_t align) {
-    if (size == 0) {
-        size = 1;
-    }
-    if (align == 0) {
-        align = 1;
-    }
     history_arena_chunk_t* chunk = arena->head;
     if (chunk != NULL) {
         const size_t mask = align - 1;
@@ -210,9 +204,6 @@ static char* history_arena_strndup(alloc_t* mem, history_arena_t* arena, const c
 }
 
 static char* history_arena_strdup(alloc_t* mem, history_arena_t* arena, const char* s) {
-    if (s == NULL) {
-        return NULL;
-    }
     return history_arena_strndup(mem, arena, s, strlen(s));
 }
 
@@ -472,7 +463,7 @@ ic_private const char* history_entry_get_metadata(const history_entry_t* entry, 
 }
 
 static bool history_is_disabled(const history_t* h) {
-    return (h == NULL || h->max_entries == 0 || h->persistence_failed);
+    return (h->max_entries == 0 || h->persistence_failed);
 }
 
 static history_store_t* history_store_new(alloc_t* mem) {
@@ -637,7 +628,7 @@ static bool history_entries_same_identity(const history_entry_t* lhs, const hist
 }
 
 static bool history_store_remove_duplicates(history_t* h, history_store_t* store) {
-    if (h == NULL || store == NULL || h->allow_duplicates || store->count < 2) {
+    if (store == NULL || h->allow_duplicates || store->count < 2) {
         return true;
     }
 
@@ -839,9 +830,6 @@ static bool history_store_clone(history_t* h, const history_store_t* src,
 }
 
 ic_private bool history_snapshot_load(history_t* h, history_snapshot_t* snap, bool dedup) {
-    if (snap == NULL || h == NULL) {
-        return false;
-    }
     history_snapshot_free(h, snap);
     snap->dedup = dedup;
     snap->disabled = history_is_disabled(h);
@@ -901,7 +889,7 @@ ic_private bool history_snapshot_load(history_t* h, history_snapshot_t* snap, bo
 }
 
 ic_private bool history_snapshot_is_current(const history_t* h, const history_snapshot_t* snap) {
-    if (h == NULL || snap == NULL || !snap->loaded || snap->max_entries != h->max_entries ||
+    if (!snap->loaded || snap->max_entries != h->max_entries ||
         snap->disabled != history_is_disabled(h) || snap->allow_duplicates != h->allow_duplicates ||
         snap->directory_revision != h->directory_revision) {
         return false;
@@ -925,7 +913,7 @@ ic_private bool history_snapshot_is_current(const history_t* h, const history_sn
 }
 
 ic_private bool history_snapshot_refresh(history_t* h, history_snapshot_t* snap, bool dedup) {
-    if (snap != NULL && snap->dedup == dedup && history_snapshot_is_current(h, snap)) {
+    if (snap->dedup == dedup && history_snapshot_is_current(h, snap)) {
         return true;
     }
     return history_snapshot_load(h, snap, dedup);
@@ -941,7 +929,7 @@ ic_private void history_snapshot_free(history_t* h, history_snapshot_t* snap) {
 }
 
 ic_private const history_entry_t* history_snapshot_get(const history_snapshot_t* snap, ssize_t n) {
-    if (snap == NULL || n < 0 || n >= snap->count) {
+    if (n < 0 || n >= snap->count) {
         return NULL;
     }
     if (snap->had_pending) {
@@ -1088,9 +1076,6 @@ ic_private void history_free(history_t* h) {
 }
 
 ic_private bool history_enable_auto_add(history_t* h, bool enable) {
-    if (h == NULL) {
-        return false;
-    }
     bool previous = h->auto_add;
     h->auto_add = enable;
     return previous;
@@ -1109,16 +1094,10 @@ ic_private bool history_set_fuzzy_case_sensitive(history_t* h, bool enable) {
 }
 
 ic_private bool history_is_fuzzy_case_sensitive(const history_t* h) {
-    if (h == NULL) {
-        return true;
-    }
     return h->fuzzy_case_sensitive;
 }
 
 ic_private bool history_enable_directory(history_t* h, bool enable) {
-    if (h == NULL) {
-        return false;
-    }
     bool previous = h->directory_aware;
     if (previous != enable) {
         h->directory_aware = enable;
@@ -1128,13 +1107,10 @@ ic_private bool history_enable_directory(history_t* h, bool enable) {
 }
 
 ic_private bool history_directory_is_enabled(const history_t* h) {
-    return h != NULL && h->directory_aware;
+    return h->directory_aware;
 }
 
 ic_private bool history_enable_directory_subdirs(history_t* h, bool enable) {
-    if (h == NULL) {
-        return false;
-    }
     bool previous = h->directory_subdirs;
     if (previous != enable) {
         h->directory_subdirs = enable;
@@ -1144,7 +1120,7 @@ ic_private bool history_enable_directory_subdirs(history_t* h, bool enable) {
 }
 
 ic_private bool history_directory_subdirs_is_enabled(const history_t* h) {
-    return h != NULL && h->directory_subdirs;
+    return h->directory_subdirs;
 }
 
 ic_private bool history_enable_directory_parents(history_t* h, bool enable) {
@@ -1157,13 +1133,10 @@ ic_private bool history_enable_directory_parents(history_t* h, bool enable) {
 }
 
 ic_private bool history_directory_parents_is_enabled(const history_t* h) {
-    return h != NULL && h->directory_parents;
+    return h->directory_parents;
 }
 
 ic_private bool history_set_directory(history_t* h, const char* directory) {
-    if (h == NULL) {
-        return false;
-    }
     if (directory == NULL) {
         directory = "";
     }
@@ -1178,12 +1151,12 @@ ic_private bool history_set_directory(history_t* h, const char* directory) {
 }
 
 ic_private const char* history_get_filename(const history_t* h) {
-    return (h != NULL ? h->fname : NULL);
+    return h->fname;
 }
 
 ic_private bool history_visit_entries(history_t* h, ic_history_visit_fun_t* visitor, void* arg,
                                       bool newest_first) {
-    if (h == NULL || visitor == NULL || history_is_disabled(h)) {
+    if (visitor == NULL || history_is_disabled(h)) {
         return false;
     }
     if (!history_refresh_disk_entries(h)) {
@@ -1219,7 +1192,7 @@ static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
                                                 size_t metadata_count, bool last_attempt);
 
 static bool history_update_unlocked(history_t* h, const char* entry) {
-    if (h == NULL || entry == NULL || history_is_disabled(h)) {
+    if (entry == NULL || history_is_disabled(h)) {
         return false;
     }
 
@@ -1264,7 +1237,7 @@ ic_private bool history_push(history_t* h, const char* entry) {
 static bool history_push_with_metadata_unlocked(history_t* h, const char* entry,
                                                 const ic_history_metadata_t* metadata,
                                                 size_t metadata_count, bool last_attempt) {
-    if (h == NULL || entry == NULL || history_is_disabled(h)) {
+    if (entry == NULL || history_is_disabled(h)) {
         return false;
     }
 
@@ -1435,9 +1408,6 @@ ic_private void history_begin_edit(history_t* h) {
 }
 
 ic_private void history_end_edit(history_t* h, const char* entry) {
-    if (h == NULL) {
-        return;
-    }
     mem_free(h->mem, h->pending);
     h->pending = NULL;
     if (h->auto_add && entry != NULL && strlen(entry) > 1) {
@@ -1524,9 +1494,6 @@ ic_private bool history_remove_from_file(alloc_t* mem, const char* fname, ssize_
 }
 
 ic_private void history_remove_last(history_t* h) {
-    if (h == NULL) {
-        return;
-    }
     if (h->pending != NULL) {
         mem_free(h->mem, h->pending);
         h->pending = NULL;
@@ -1536,9 +1503,6 @@ ic_private void history_remove_last(history_t* h) {
 }
 
 ic_private void history_clear(history_t* h) {
-    if (h == NULL) {
-        return;
-    }
     mem_free(h->mem, h->pending);
     h->pending = NULL;
     const int fd = history_begin_transaction(h);
@@ -1605,7 +1569,7 @@ ic_private void history_set_file_limit(history_t* h, long max_records) {
 }
 
 ic_private void history_apply_file_limit(history_t* h) {
-    if (h == NULL || h->fname == NULL || history_is_disabled(h) || history_file_max(h) < 0) {
+    if (h->fname == NULL || history_is_disabled(h) || history_file_max(h) < 0) {
         return;
     }
     if (h->disk_store != NULL && h->disk_store->refcount > 1) {

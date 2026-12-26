@@ -204,6 +204,7 @@ static void prepare_defaults(void) {
     (void)ic_enable_spell_correct(false);
     (void)ic_enable_spell_correct_on_enter(false);
     (void)ic_enable_history_tag_expansion(false);
+    (void)ic_enable_history_directory(false);
     (void)ic_set_history_directory(NULL);
     (void)ic_set_idle_timeout(2000);
     ic_set_prompt_marker("> ", ">> ");
@@ -273,6 +274,45 @@ static void prepare_loop_requests(void) {
     }
 }
 
+static bool count_entry(const ic_history_record_view_t* record, void* arg) {
+    (void)record;
+    ++*(int*)arg;
+    return true;
+}
+
+// Use each function that changes the history, and show the number of entries that are left.
+static bool change_history(ic_keycode_t key, void* arg) {
+    (void)key;
+    (void)arg;
+    // The history keeps its text in blocks of 64 KiB, so a long text needs an allocation of its
+    // own.
+    static char long_text[66000];
+    memset(long_text, 'x', sizeof(long_text) - 1);
+    const ic_history_metadata_t metadata[] = {
+        {"directory", "/tmp"}, {"note", "a b=c\\\n%"}, {"long", long_text}, {"empty", NULL}};
+    ic_history_add_with_metadata(long_text, metadata, 4);
+    ic_history_add_with_metadata("cat <<END\n\ttext \\ \nEND", metadata, 4);
+    ic_history_add_with_metadata("ls -l /tmp", metadata, 4);
+    ic_history_add("one more command");
+    (void)ic_history_remove_at(NULL, 1, 1);
+    ic_set_history_file_limit(4);
+    ic_history_add("over the limit");
+    ic_history_apply_file_limit();
+    int count = 0;
+    (void)ic_history_visit_entries(count_entry, &count, true);
+    char text[16];
+    (void)snprintf(text, sizeof(text), "%d left", count);
+    return ic_set_buffer(text);
+}
+
+static void prepare_history_changes(void) {
+    ic_set_history_file_limit(1000);
+    prepare_history();
+    (void)ic_enable_history_directory(true);
+    (void)ic_set_history_directory("/tmp");
+    ic_set_unhandled_key_handler(change_history, NULL);
+}
+
 static void prepare_history_tags(void) {
     prepare_history();
     (void)ic_enable_history_tag_expansion(true);
@@ -337,6 +377,7 @@ static const session_t sessions[] = {
      "exit:1 \x1b"
      "d\x1bn\x1bp" WHEEL_DOWN CLICK(4, 3) "\x15"
                                           "echo\r\r"},
+    {"history changes", prepare_history_changes, "4 left", F3 "\r"},
     {"history search cancel", prepare_history, "ls",
      "ls\x12\x1bp\x1b"
      "d\x03"

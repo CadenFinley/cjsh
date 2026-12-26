@@ -365,13 +365,16 @@ ic_private ssize_t attrbuf_append_n(stringbuf_t* sb, attrbuf_t* ab, const char* 
     if (s == NULL || len == 0) {
         return sbuf_len(sb);
     }
-    if (ab != NULL) {
-        if (!attrbuf_ensure_extra(ab, len)) {
-            return sbuf_len(sb);
-        }
-        attrbuf_set_at(ab, ab->count, len, attr);
+    if (ab != NULL && !attrbuf_ensure_extra(ab, len)) {
+        return sbuf_len(sb);
     }
-    return sbuf_append_n(sb, s, len);
+    // Both buffers keep the same length when the text does not fit.
+    const ssize_t start = sbuf_len(sb);
+    const ssize_t end = sbuf_append_n(sb, s, len);
+    if (ab != NULL) {
+        attrbuf_set_at(ab, ab->count, sbuf_len(sb) - start, attr);
+    }
+    return end;
 }
 
 ic_private attr_t attrbuf_attr_at(attrbuf_t* ab, ssize_t pos) {

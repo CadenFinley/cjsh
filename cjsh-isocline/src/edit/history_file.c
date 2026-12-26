@@ -42,10 +42,6 @@ static bool history_set_filename(history_t* h, const char* fname) {
 }
 
 ic_private void history_load_from(history_t* h, const char* fname, long max_entries) {
-    if (h == NULL) {
-        return;
-    }
-
     history_store_release(h->disk_store);
     h->disk_store = NULL;
     h->disk_lock_gen = 0;
@@ -779,9 +775,6 @@ static bool history_load_records(history_t* h, history_store_t* store, ssize_t w
 
 static bool history_collect_disk_entries(history_t* h, history_store_t** store_out) {
     *store_out = NULL;
-    if (h == NULL) {
-        return false;
-    }
     history_store_t* store = NULL;
     ssize_t want = h->max_entries;
     while (true) {
@@ -829,7 +822,7 @@ static bool history_collect_disk_entries(history_t* h, history_store_t** store_o
 }
 
 ic_private bool history_matches_directory(const history_t* h, const char* cwd) {
-    if (h == NULL || !h->directory_aware) {
+    if (!h->directory_aware) {
         return true;
     }
     if (h->directory == NULL || h->directory[0] != '/' || cwd == NULL || cwd[0] != '/') {
@@ -1027,7 +1020,7 @@ static bool history_append_single_entry(history_t* h, history_store_t* store,
                                         history_entry_t* new_entry, const char* record_buf,
                                         size_t record_len, bool* appended_out) {
     *appended_out = false;
-    if (h == NULL || h->fname == NULL || store == NULL || record_buf == NULL || record_len == 0) {
+    if (h->fname == NULL || store == NULL || record_buf == NULL || record_len == 0) {
         return true;
     }
     if ((store->file_status.st_mode & 07777) != 0600) {
@@ -1418,7 +1411,7 @@ static bool history_move_late_records(history_t* h, int old_file, off_t offset, 
 // did not load. A negative `keep` keeps all records.
 static bool history_write_store(history_t* h, history_store_t* store, ssize_t keep,
                                 bool cache_result) {
-    if (h == NULL || h->fname == NULL || store == NULL) {
+    if (h->fname == NULL || store == NULL) {
         return false;
     }
 
