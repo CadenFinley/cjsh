@@ -111,7 +111,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
-- Page Down moves in the completion menu also when the list has the maximum of 10,000 completions. Before, it made the same list again.
+- Page Down moves in the completion menu also when the list has the maximum of 10,000 completions.
+  Before, it made the same list again.
 - In the `cjsh` and `bash` dialects, `$?` after a command substitution in the same command gives the
   status of that substitution, as in Bash. `echo $(exit 3) $?` prints `3`.
 - A local scalar that becomes an array loses its value, as in Bash. `local s=1; local s[1]=2` gives
