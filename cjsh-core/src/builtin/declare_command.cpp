@@ -215,12 +215,11 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
 
     if (opts.function_mode && (opts.array_action == AttributeAction::Set ||
                                opts.associative_action == AttributeAction::Set ||
-                               opts.nameref_action == AttributeAction::Set || opts.global_scope ||
-                               opts.export_action != AttributeAction::NoChange)) {
+                               opts.nameref_action == AttributeAction::Set || opts.global_scope)) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      command_name,
                      "incompatible option combination for function mode",
-                     {"Use -f/-F with optional -r or -p"}});
+                     {"Use -f/-F with optional -r, -x, or -p"}});
         return false;
     }
 
@@ -233,8 +232,14 @@ bool target_has_index(const std::string& target) {
 }
 
 void print_function_attributes(const std::string& name) {
-    std::cout << (readonly_function_manager_is(name) ? "declare -fr " : "declare -f ") << name
-              << '\n';
+    std::string flags = "f";
+    if (readonly_function_manager_is(name)) {
+        flags += 'r';
+    }
+    if (exported_function_manager_is(name)) {
+        flags += 'x';
+    }
+    std::cout << "declare -" << flags << ' ' << name << '\n';
 }
 
 int handle_function_mode(const std::vector<std::string>& args, size_t operand_start,
@@ -275,11 +280,31 @@ int handle_function_mode(const std::vector<std::string>& args, size_t operand_st
                 readonly_function_manager_set(function_name);
             }
         }
+        if (opts.export_action == AttributeAction::Set) {
+            if (operand_start >= args.size()) {
+                if (!exported_function_manager_is(function_name)) {
+                    continue;  // -x without a name lists only the exported functions
+                }
+            } else {
+                exported_function_manager_set(
+                    function_name, interpreter->get_function_definition_text(function_name)
+                                       .value_or(function_name));
+            }
+        } else if (opts.export_action == AttributeAction::Clear) {
+            if (operand_start >= args.size()) {
+                if (exported_function_manager_is(function_name)) {
+                    continue;
+                }
+            } else {
+                exported_function_manager_clear(function_name);
+            }
+        }
         found_names.push_back(function_name);
     }
 
     if ((operand_start >= args.size() || opts.print_mode || opts.function_name_only ||
-         opts.readonly_action == AttributeAction::NoChange) &&
+         (opts.readonly_action == AttributeAction::NoChange &&
+          opts.export_action == AttributeAction::NoChange)) &&
         !found_names.empty()) {
         // Like Bash, -F with a name operand prints only the name.
         const bool names_only =
@@ -296,8 +321,10 @@ int handle_function_mode(const std::vector<std::string>& args, size_t operand_st
             if (!opts.function_name_only) {
                 std::cout << interpreter->get_function_definition_text(name).value_or(name) << '\n';
             }
+            const bool has_extra_attrs =
+                readonly_function_manager_is(name) || exported_function_manager_is(name);
             if (opts.function_name_only ||
-                (operand_start >= args.size() && readonly_function_manager_is(name))) {
+                ((operand_start >= args.size() || opts.print_mode) && has_extra_attrs)) {
                 print_function_attributes(name);
             }
         }

@@ -52,8 +52,8 @@ enum class QuoteMode : std::uint8_t {
     Dollar
 };
 
-constexpr std::string_view kEscapeNames = "abefnrtv";
-constexpr std::string_view kEscapeBytes = "\a\b\x1b\f\n\r\t\v";
+constexpr std::string_view kEscapeNames = "abefnrtvE";
+constexpr std::string_view kEscapeBytes = "\a\b\x1b\f\n\r\t\v\x1b";
 
 bool is_control_byte(char c) {
     const auto byte = static_cast<unsigned char>(c);

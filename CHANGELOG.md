@@ -107,6 +107,17 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- Print all aliases in reusable form, ignore operands, and return status 0 for `alias -p`, as Bash 5.3 does.
+- Support flags, field width, precision, embedded NUL bytes, and `\c` termination in `printf %b`. Accept one to four hex digits for `\u`, one to eight hex digits for `\U`, and `\E` in `printf` and `$'...'`.
+- Fail with status 1 and an error on standard error for `pwd -P` in a deleted directory, and for `pwd`, `pwd -L`, and `pwd -P` in POSIX mode. Keep printing the last known path for `pwd` and `pwd -L` outside POSIX mode.
+- Run the `mapfile -C` callback before assigning the array element, as Bash does.
+- Allow `declare -fx` and `declare -f +x` to manage exported functions instead of rejecting `-x` with `-f`.
+- Expand nested brace expressions inside unmatched outer braces, such as `{a{b,c}`, without re-expanding literal prefixes.
+- Parse `$'\c\\'` as control-backslash (byte `0x1c`) in ANSI-C quotes instead of reporting a syntax error.
+- Reset the mid-word `getopts` character position when `OPTIND` is assigned `1` or unset, and restore the caller position after `local OPTIND` returns.
+- Reject `umask --version` with status 2 instead of returning status 0 with no output.
+- Respect `enable -n` in standalone builtin fast paths and inline command substitutions.
+- Resolve nameref targets in temporary command-prefix assignments, including `name+=value cmd` and `name=value cmd`.
 - Match Bash 5.3 in `compgen`, `complete`, and `compopt`. A word list expands braces, parameters, and command substitutions. Filters accept `&` and extended patterns. The user, group, service, host, job, signal, and help topic actions produce names. `compgen -V` stores the matches in an array.
 - Keep the interactive shell open when a completion word list has an expansion error. Tab ended the shell.
 - Print the error of a failed redirection for a negated builtin or function. `! </no/such/file true` printed no message, and a POSIX shell ended without a message when the command was a special builtin.

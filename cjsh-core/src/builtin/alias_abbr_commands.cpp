@@ -126,7 +126,7 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
                             {"Usage: alias [-p] [NAME[=VALUE] ...]", "List or define aliases.",
                              "With no operands, display all aliases.",
                              "NAME=VALUE defines an alias, NAME shows its definition.",
-                             "-p prints aliases in reusable form."})) {
+                             "-p prints all aliases in reusable form and ignores operands."})) {
         return 0;
     }
     bool print_mode = false;
@@ -150,28 +150,13 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
 
     const bool posix_format = config::is_posix_mode() && !print_mode;
 
-    if (start_index >= args.size()) {
+    if (print_mode || start_index >= args.size()) {
         auto& aliases = shell->get_aliases();
         print_named_mapping(aliases, "alias", "", posix_format);
         return 0;
     }
 
     auto& aliases = shell->get_aliases();
-
-    if (print_mode) {
-        bool all_successful = true;
-        for (size_t i = start_index; i < args.size(); ++i) {
-            auto it = aliases.find(args[i]);
-            if (it != aliases.end()) {
-                std::cout << "alias " << it->first << "=" << cjsh_env::quote_shell_value(it->second)
-                          << '\n';
-            } else {
-                print_error({ErrorType::UNKNOWN_ERROR, "alias", args[i] + ": not found", {}});
-                all_successful = false;
-            }
-        }
-        return all_successful ? 0 : 1;
-    }
 
     // A word with one of these characters is not a command name, so no alias has such a name.
     // Bash also rejects a slash.

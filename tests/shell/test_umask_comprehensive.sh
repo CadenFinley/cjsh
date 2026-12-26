@@ -263,6 +263,18 @@ else
     fail_test "umask -S with a mode returned '$OUT' in POSIX mode"
 fi
 
+for mode in "" --posix "--dialect bash"; do
+    out_file="$TEST_TMPDIR/umask_ver_out"
+    err_file="$TEST_TMPDIR/umask_ver_err"
+    "$CJSH_PATH" --no-config $mode -c 'umask --version' >"$out_file" 2>"$err_file"
+    rc=$?
+    if [ "$rc" -eq 2 ] && [ ! -s "$out_file" ] && [ -s "$err_file" ]; then
+        pass_test "umask --version fails with status 2 (${mode:-native})"
+    else
+        fail_test "umask --version returned status $rc (${mode:-native})"
+    fi
+done
+
 umask "$ORIGINAL_UMASK"
 
 echo ""

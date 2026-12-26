@@ -1119,6 +1119,7 @@ bool ShellScriptInterpreter::unset_function(const std::string& name) {
         print_error({ErrorType::INVALID_ARGUMENT, "unset", name + ": readonly function", {}});
         return false;
     }
+    exported_function_manager_clear(name);
     functions.erase(name);
     return true;
 }

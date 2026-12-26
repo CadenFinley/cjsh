@@ -103,6 +103,12 @@ check "comma delimiter" "<p><q><r
 >" 'mapfile -t -d , a <<< "p,q,r"; printf "<%s>" "${a[@]}"'
 check "record longer than a read block" "2:20000:tail" \
     'mapfile -t a < long; printf "%s:%s:%s" "${#a[@]}" "${#a[0]}" "${a[1]}"'
+check "callback runs before element assignment" "[0 l1 UNSET][1 l2 UNSET]<l1><l2>" \
+    'cb() { printf "[%s %s %s]" "$1" "$2" "${a[$1]-UNSET}"; }; mapfile -t -n 2 -c 1 -C cb a < seven; printf "<%s>" "${a[@]}"'
+check "callback runs before assignment with origin and quantum" "[11 l2 UNSET]<l1><l2><l3>" \
+    'cb() { printf "[%s %s %s]" "$1" "$2" "${a[$1]-UNSET}"; }; mapfile -t -n 3 -O 10 -c 2 -C cb a < seven; printf "<%s>" "${a[@]}"'
+check "assignment after callback overwrites callback write" "<l1>" \
+    'cb() { a[$1]=override; }; mapfile -t -n 1 -c 1 -C cb a < seven; printf "<%s>" "${a[@]}"'
 
 printf 'CJSH_TEST_COUNTS passed=%s failed=%s skipped=0\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

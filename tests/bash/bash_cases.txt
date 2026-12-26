@@ -6627,3 +6627,105 @@ trapped
 trap 'echo a' EXIT >/dev/null & wait; { trap 'echo b' EXIT; :; } >/dev/null & wait; f() { trap 'echo c' EXIT; }; f >/dev/null & wait; eval 'trap "echo d" EXIT' >/dev/null & wait; trap 'echo e' EXIT >/dev/null | cat; { trap 'echo f' EXIT; :; } >/dev/null | cat; echo end
 --- 0
 end
+=== alias -p prints all aliases and ignores operands
+alias a=1 b=2; alias -p zz=1; echo "rc1=$?"; alias zz >/dev/null 2>&1; echo "zz=$?"; alias -p nope; echo "rc2=$?"; alias -p a; echo "rc3=$?"
+--- 0
+alias a='1'
+alias b='2'
+rc1=0
+zz=1
+alias a='1'
+alias b='2'
+rc2=0
+alias a='1'
+alias b='2'
+rc3=0
+=== printf %b supports flags, width, precision, \c, and embedded NUL
+printf '[%5b][%-5b][%.2b][%5.1b][%*b][%5b]\n' a a abc xyz 4 z
+printf '[%5b]' 'a\cb' X
+printf '\n'
+printf '[%-5b]' 'a\cb' X
+printf '\n'
+printf '[%5b][%.3b]' 'a\0b' 'a\0b' | od -An -tx1 | tr -s ' ' '\n' | grep -v '^$' | tr '\n' ' '; echo
+printf '\u41|\U41|\u41x|%b|\E\n' '\u41' | od -An -tx1 | tr -s ' ' '\n' | grep -v '^$' | tr '\n' ' '; echo
+--- 0
+[    a][a    ][ab][    x][   z][     ]
+[    a
+[a    
+5b 20 20 61 00 62 5d 5b 61 00 62 5d 
+41 7c 41 7c 41 78 7c 41 7c 1b 0a 
+=== pwd in a deleted directory matches Bash
+mkdir g; cd g; expected=$(pwd -L); rm -rf ../g
+out=$(pwd); echo "pwd:$?:$([ "$out" = "$expected" ] && echo ok || echo bad)"
+out=$(pwd -L); echo "pwdL:$?:$([ "$out" = "$expected" ] && echo ok || echo bad)"
+out=$(pwd -P 2>/dev/null); echo "pwdP:$?:len=${#out}"
+--- 0
+pwd:0:ok
+pwdL:0:ok
+pwdP:1:len=0
+=== mapfile -C runs callback before element assignment
+cb() { printf 'cb:%s:%s:%s\n' "$1" "$2" "${a[$1]-UNSET}"; a[$1]=override; }
+printf 'one\ntwo\n' | { mapfile -t -c 1 -C cb a; printf 'after:%s:%s\n' "${a[0]}" "${a[1]}"; }
+--- 0
+cb:0:one:UNSET
+cb:1:two:UNSET
+after:one:two
+=== declare -fx exports functions and returns 0
+f() { echo hi; }
+declare -fx f; echo "rc1=$?"
+declare -Fx | grep -F 'declare -fx f'
+declare -f +x f; echo "rc2=$?"
+declare -Fx | grep -F 'declare -fx f' || echo cleared
+declare -fx no_such_fn 2>/dev/null; echo "rc3=$?"
+--- 0
+rc1=0
+declare -fx f
+rc2=0
+cleared
+rc3=1
+=== nested braces expand inside unmatched outer braces
+echo {a{b,c} {a{b,c}d {a{1..3} {a,b{c,d} {1..{2..3}}
+--- 0
+{ab {ac {abd {acd {a1 {a2 {a3 {a,bc {a,bd {1..2} {1..3}
+=== ANSI-C quotes decode \E and \c\\
+printf '%s' $'\E' $'\c\\' $'\c\\a' | od -An -tx1 | tr -s ' ' '\n' | grep -v '^$' | tr '\n' ' '; echo
+--- 0
+1b 1c 1c 61 
+=== OPTIND=1 resets mid-group getopts position
+set -- -abc; getopts abc o; OPTIND=1; getopts abc o; echo "$o"
+f() { local OPTIND=1 o; getopts xyz o; printf 'f=%s ' "$o"; }
+set -- -abc; OPTIND=1; getopts abc o; printf 'o1=%s ' "$o"; f -xyz; getopts abc o; printf 'o2=%s\n' "$o"
+--- 0
+a
+o1=a f=x o2=b
+=== umask --version fails with status 2
+out=$(umask --version 2>/dev/null); echo "rc=$? len=${#out}"
+--- 0
+rc=2 len=0
+=== enable -n applies to standalone commands and command substitutions
+enable -n echo; type -t echo; x=$(type -t echo); echo "$x"
+mkdir mybin; printf '#!/bin/sh\nprintf "EXT_ECHO:%%s\\n" "$*"\n' > mybin/echo; printf '#!/bin/sh\nprintf "EXT_PRINTF:%%s\\n" "$*"\n' > mybin/printf; chmod +x mybin/echo mybin/printf
+old_path=$PATH; PATH="$PWD/mybin:$PATH"
+x=$(echo hi); printf '<%s>\n' "$x"
+enable -n printf
+x=$(printf ok); enable printf; printf '<%s>\n' "$x"
+PATH=$old_path; rm -rf mybin
+--- 0
+file
+file
+<EXT_ECHO:hi>
+<EXT_PRINTF:ok>
+=== temporary prefix assignments resolve namerefs
+declare -n n=v; v=1
+n+=2 env | grep -E '^(n|v)=' | sort
+n=2 env | grep -E '^(n|v)=' | sort
+n=2 n+=3 env | grep -E '^(n|v)=' | sort
+f() { printf 'in:%s:%s\n' "$v" "$n"; }
+n+=2 f
+printf 'after:%s\n' "$v"
+--- 0
+v=12
+v=2
+v=23
+in:12:12
+after:1

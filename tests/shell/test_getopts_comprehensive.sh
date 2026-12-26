@@ -337,6 +337,41 @@ else
     fail_test "getopts moves a late OPTIND to the end of the list (got '$OUT')"
 fi
 
+# Assigning OPTIND=1 resets mid-word option parsing; local OPTIND preserves outer state.
+OUT=$("$CJSH_PATH" --no-config --dialect bash -c '
+    set -- -abc
+    getopts abc o
+    printf "%s:" "$o"
+    OPTIND=1
+    getopts abc o
+    printf "%s:" "$o"
+    OPTIND=0
+    getopts abc o
+    printf "%s:" "$o"
+    unset OPTIND
+    getopts abc o
+    printf "%s\n" "$o"
+    f() {
+        local OPTIND=1 o
+        getopts xyz o
+        printf "f=%s:" "$o"
+    }
+    set -- -abc
+    OPTIND=1
+    getopts abc o
+    printf "o1=%s:" "$o"
+    f -xyz
+    getopts abc o
+    printf "o2=%s\n" "$o"
+' 2>&1)
+EXPECTED="a:a:a:a
+o1=a:f=x:o2=b"
+if [ "$OUT" = "$EXPECTED" ]; then
+    pass_test "OPTIND=1 and local OPTIND reset and preserve mid-group getopts position"
+else
+    fail_test "OPTIND mid-group reset (got '$OUT', expected '$EXPECTED')"
+fi
+
 echo ""
 echo "Getopts Comprehensive Tests Summary:"
 echo "Passed: $TESTS_PASSED"

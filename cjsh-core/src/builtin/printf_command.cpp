@@ -91,6 +91,19 @@ static void printf_putchar(int value) {
     }
 }
 
+static void printf_write_spaces(size_t count) {
+    static constexpr char kSpaces[64] = {
+        ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ',
+        ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ',
+        ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ',
+        ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '};
+    while (count > 0) {
+        const size_t chunk = std::min(count, sizeof(kSpaces));
+        printf_write({kSpaces, chunk});
+        count -= chunk;
+    }
+}
+
 constexpr long long kMaxPrintfFieldWidth = 1'000'000;
 constexpr long long kMaxPrintfPrecision = 1'000'000;
 constexpr long long kMaxPrintfPositionalIndex = 1024;
@@ -215,6 +228,7 @@ static void print_esc_char(char c) {
             output_stopped = true;
             break;
         case 'e':
+        case 'E':
             printf_putchar('\x1B');
             break;
         case 'f':
@@ -281,25 +295,28 @@ static int print_esc(const char* escstart, bool octal_0) {
             esc_value = esc_value * 8 + from_octal(*p);
         }
         printf_putchar(esc_value);
-    } else if (*p != '\0' && (strchr("\\abefnrtv", *p) != nullptr || *p == (octal_0 ? 'c' : '"'))) {
+    } else if (*p != '\0' &&
+               (strchr("\\abEefnrtv", *p) != nullptr || *p == (octal_0 ? 'c' : '"'))) {
         // Only a %b operand stops the output with \c, as in Bash and dash. Only the format
         // reads \" as a quote, as in Bash.
         print_esc_char(*p++);
     } else if (*p == 'u' || *p == 'U') {
         char esc_char = *p;
         uint32_t uni_value = 0;
+        const int max_digits = esc_char == 'u' ? 4 : 8;
 
-        for (esc_length = (esc_char == 'u' ? 4 : 8), ++p; esc_length > 0; --esc_length, ++p) {
-            if (!is_hex_digit(*p)) {
-                print_error({ErrorType::INVALID_ARGUMENT,
-                             "printf",
-                             "missing hexadecimal number in escape",
-                             {}});
-                exit_status = 1;
-                output_stopped = true;
-                return static_cast<int>(p - escstart - 1);
-            }
+        for (esc_length = 0, ++p; esc_length < max_digits && is_hex_digit(*p); ++esc_length, ++p) {
             uni_value = uni_value * 16 + static_cast<uint32_t>(from_hex_digit(*p));
+        }
+
+        if (esc_length == 0) {
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         "printf",
+                         "missing hexadecimal number in escape",
+                         {}});
+            exit_status = 1;
+            output_stopped = true;
+            return static_cast<int>(p - escstart - 1);
         }
 
         if (uni_value >= 0xD800 && uni_value <= 0xDFFF) {
@@ -617,21 +634,6 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 return -1;
             }
 
-            if (*ac.f == 'b') {
-                get_curr_arg(3, ac);
-                if (ac.error) {
-                    report_format_error(ac.error_msg);
-                    return -1;
-                }
-                if (ac.curr_arg >= 0 && ac.curr_arg < argc) {
-                    print_esc_string(argv[ac.curr_arg]);
-                }
-                if (output_stopped) {
-                    break;
-                }
-                continue;
-            }
-
             if (*ac.f == 'q') {
                 get_curr_arg(3, ac);
                 if (ac.error) {
@@ -645,9 +647,9 @@ static int print_formatted(const char* format, int argc, char** argv) {
             }
 
             (void)memset(ok, 0, sizeof(ok));
-            ok['a'] = ok['A'] = ok['c'] = ok['d'] = ok['e'] = ok['E'] = ok['f'] = ok['F'] =
-                ok['g'] = ok['G'] = ok['i'] = ok['o'] = ok['q'] = ok['s'] = ok['u'] = ok['x'] =
-                    ok['X'] = true;
+            ok['a'] = ok['A'] = ok['b'] = ok['c'] = ok['d'] = ok['e'] = ok['E'] = ok['f'] =
+                ok['F'] = ok['g'] = ok['G'] = ok['i'] = ok['o'] = ok['q'] = ok['s'] = ok['u'] =
+                    ok['x'] = ok['X'] = true;
 
             const char* flags_start = ac.f;
             while (*ac.f && strchr("-+ #0'", *ac.f)) {
@@ -827,7 +829,46 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 return -1;
             }
 
-            if (conversion == 'q') {
+            if (conversion == 'b') {
+                const char* raw_arg =
+                    ac.curr_arg >= 0 && ac.curr_arg < argc ? argv[ac.curr_arg] : "";
+                if (flags.empty() && !field_width && !precision) {
+                    if (*raw_arg != '\0') {
+                        print_esc_string(raw_arg);
+                    }
+                    if (output_stopped) {
+                        break;
+                    }
+                    continue;
+                }
+                std::string decoded;
+                {
+                    const ScopedPrintfCapture scoped_decode(decoded);
+                    if (*raw_arg != '\0') {
+                        print_esc_string(raw_arg);
+                    }
+                }
+                // Apply byte-based precision and width after escape decoding, as in Bash.
+                const size_t out_len =
+                    precision ? std::min(decoded.size(), static_cast<size_t>(*precision))
+                              : decoded.size();
+                const int width = field_width.value_or(0);
+                const bool left = width < 0 || flags.find('-') != std::string_view::npos;
+                const size_t min_width = static_cast<size_t>(std::abs(width));
+                const size_t pad = min_width > out_len ? (min_width - out_len) : 0;
+                if (!left && pad > 0) {
+                    printf_write_spaces(pad);
+                }
+                if (out_len > 0) {
+                    printf_write({decoded.data(), out_len});
+                }
+                if (left && pad > 0) {
+                    printf_write_spaces(pad);
+                }
+                if (output_stopped) {
+                    break;
+                }
+            } else if (conversion == 'q') {
                 const char* raw_arg =
                     ac.curr_arg >= 0 && ac.curr_arg < argc ? argv[ac.curr_arg] : "";
                 const std::string escaped = shell_escape(raw_arg);
@@ -865,7 +906,7 @@ int printf_command(const std::vector<std::string>& args) {
              "  \\\\       backslash",
              "  \\a       alert (BEL)",
              "  \\b       backspace",
-             "  \\e       escape",
+             "  \\e, \\E   escape",
              "  \\f       form feed",
              "  \\n       new line",
              "  \\r       carriage return",
@@ -873,8 +914,8 @@ int printf_command(const std::vector<std::string>& args) {
              "  \\v       vertical tab",
              "  \\NNN     byte with octal value NNN (1 to 3 digits)",
              "  \\xHH     byte with hexadecimal value HH (1 to 2 digits)",
-             "  \\uHHHH   Unicode character with hex value HHHH (4 digits)",
-             "  \\UHHHHHHHH Unicode character with hex value HHHHHHHH (8 digits)",
+             "  \\uHHHH   Unicode character with hex value HHHH (1 to 4 digits)",
+             "  \\UHHHHHHHH Unicode character with hex value HHHHHHHH (1 to 8 digits)",
              "",
              "  %%       a single %",
              "  %b       ARGUMENT as a string with '\\' escapes interpreted",

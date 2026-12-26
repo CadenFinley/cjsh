@@ -299,6 +299,14 @@ else
     fail_test "zero-padded ranges count the sign in the width (got: '$OUT')"
 fi
 
+OUT=$("$CJSH_PATH" --no-config --dialect bash -c 'printf "<%s>" {a{b,c} {a{b,c}d {a{1..3} {a,b{c,d} {a,{b,c} {a{b,c}{d,e} {1..{2..3}}')
+EXPECTED='<{ab><{ac><{abd><{acd><{a1><{a2><{a3><{a,bc><{a,bd><{a,b><{a,c><{abd><{abe><{acd><{ace><{1..2}><{1..3}>'
+if [ "$OUT" = "$EXPECTED" ]; then
+    pass_test "nested braces expand inside unmatched outer braces"
+else
+    fail_test "nested braces inside unmatched outer braces (got: '$OUT')"
+fi
+
 # A step larger than the letter range gives only the first letter.
 OUT=$("$CJSH_PATH" -c 'printf "<%s>" {a..z..256} {z..a..-30} {a..e..9223372036854775807} {a..e..-9223372036854775808}' 2>&1)
 if [ "$OUT" = "<a><z><a><{a..e..-9223372036854775808}>" ]; then

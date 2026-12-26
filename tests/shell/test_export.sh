@@ -238,6 +238,32 @@ for mode in "" --posix; do
     fi
 done
 
+OUTPUT=$("$CJSH_PATH" --no-config --dialect bash -c '
+    declare -n n=v
+    v=1
+    n+=2 env | grep -E "^(n|v)=" | sort
+    n=2 env | grep -E "^(n|v)=" | sort
+    n=2 n+=3 env | grep -E "^(n|v)=" | sort
+    f() { printf "in:%s:%s\n" "$v" "$n"; }
+    n+=2 f
+    printf "after:%s\n" "$v"
+    declare -n p=q
+    declare -n q=w
+    w=a
+    p+=b env | grep -E "^(p|q|w)=" | sort
+' 2>&1)
+EXPECTED="v=12
+v=2
+v=23
+in:12:12
+after:1
+w=ab"
+if [ "$OUTPUT" = "$EXPECTED" ]; then
+    pass_test "temporary prefix assignments resolve namerefs for external commands and functions"
+else
+    fail_test "nameref temporary prefix assignments returned '$OUTPUT'"
+fi
+
 echo ""
 echo "Export Tests Summary:"
 echo "Passed: $TESTS_PASSED"

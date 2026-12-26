@@ -126,7 +126,12 @@ run_expect_fail "declare rejects conflicting array attributes" "declare -aA arr"
     "cannot combine indexed and associative array attributes"
 run_expect_fail "declare rejects a nameref array" "declare -nA arr" \
     "cannot combine nameref and array attributes"
-run_expect_fail "declare function mode rejects -x combination" "declare -fx fn" "incompatible option combination for function mode"
+run_expect_output "declare -fx exports a function and returns 0" \
+    'f() { echo hi; }; declare -fx f; printf "rc=%d|" "$?"; declare -Fx | grep -F "declare -fx f" | tr -d "\n"; printf "|"; declare -f +x f; printf "rc2=%d|" "$?"; declare -Fx | grep -F "declare -fx f" || printf "cleared"' \
+    "rc=0|declare -fx f|rc2=0|cleared"
+run_expect_output "declare -fx returns 1 for a missing function" \
+    'declare -fx missing_exported_fn 2>/dev/null; printf "%d" "$?"' \
+    "1"
 run_expect_fail "declare function mode rejects -g combination" "declare -fg fn" "incompatible option combination for function mode"
 
 run_expect_fail "declare rejects invalid assignment identifier" "declare 1bad=value" "invalid variable name"

@@ -249,6 +249,7 @@ class VariableManager {
     VariableMap recycled_local_scalars_;
     // The scope depth and name of each local variable that has an effect on the shell.
     std::vector<std::pair<size_t, std::string>> effective_locals_;
+    std::vector<std::pair<size_t, std::string>> saved_getopts_pos_stack_;
     ArrayStack local_array_stack;
     ArrayMap global_array_variables;
     AssociativeArrayStack local_associative_array_stack;
@@ -330,6 +331,7 @@ class VariableManager {
     std::string get_global_scalar_value(const std::string& name) const;
     // A new local variable is exported when the variable that it hides is exported.
     void inherit_export(const std::string& name);
+    void save_local_getopts_pos(const std::string& name);
     void mark_local_as_exported(const std::string& name, size_t frame);
     bool is_exported_local(const std::string& name, size_t frame) const;
     void hide_exported_array(const std::string& name, size_t frame) const;

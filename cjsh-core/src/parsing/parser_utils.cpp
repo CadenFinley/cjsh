@@ -70,6 +70,7 @@ bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end
                     c = '\b';
                     break;
                 case 'e':
+                case 'E':
                     c = '\x1b';
                     break;
                 case 'f':

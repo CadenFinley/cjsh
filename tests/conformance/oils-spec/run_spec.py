@@ -149,6 +149,8 @@ def parse(path):
                         cur['bash_stdout'] = json.loads(val)
                     elif key == 'status':
                         cur['bash_status'] = int(val)
+            elif qual == 'BUG' and 'bash' in shells.split('/') and key == 'stdout':
+                cur['bash_bug_stdout'] = val + '\n'
             elif qual is None:
                 if key in ('stdout', 'stderr'):
                     cur[key] = val + '\n'
@@ -192,6 +194,9 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         elif (spec, case['line']) == ('bugs', 45):
             # The case turns POSIX mode on. See READONLY_ASSIGNMENT_CASES.
             expected_status = case['dash_status']
+        elif (spec, case['line']) == ('brace-expansion', 91):
+            # Native and Bash modes expand inner braces inside an unmatched outer {, as Bash 5.3 does.
+            expected_stdout = case['bash_bug_stdout']
     if sh_label == 'cjsh_bash':
         for field in BASH_VARIANT_CASES.get((spec, case['line']), ()):
             if field.endswith('_status'):
@@ -231,6 +236,9 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
             expected_status = 2
         elif (spec, case['line']) in READONLY_ASSIGNMENT_CASES:
             expected_status = case['dash_status']
+        elif (spec, case['line']) == ('builtin-cd', 194):
+            # POSIX mode fails with status 1 for pwd in a deleted directory, as bash --posix does.
+            expected_stdout = '/tmp/oil-spec-test/pwd\nstatus=0\nstatus=1\n'
     if spec == 'builtin-type-bash' and 'touch /tmp/{mv,tar,grep}\n' in code:
         # Both type cases need three executables. POSIX shells keep the fixture braces literal.
         code = code.replace('/tmp/{mv,tar,grep}', '"$TMP/mv" "$TMP/tar" "$TMP/grep"')
