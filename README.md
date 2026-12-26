@@ -48,7 +48,7 @@ See [how cjsh tests conformance and performance](https://cjshell.github.io/cjsh/
 Use Homebrew on macOS or Linux.
 
 ```sh
-brew install CadenFinley/tap/cjsh
+brew install cjshell/tap/cjsh
 cjsh
 ```
 
