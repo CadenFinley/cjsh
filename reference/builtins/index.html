@@ -1,0 +1,2430 @@
+<!DOCTYPE html><html lang="en" class="no-js"><head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A POSIX-first shell with built-in completions, syntax highlighting, and multiline editing.">
+      
+      
+        <meta name="author" content="Caden Finley">
+      
+      
+        <link rel="canonical" href="https://cjshell.github.io/cjsh/reference/builtins/">
+      
+      
+        <link rel="prev" href="../../how-to/scripting/">
+      
+      
+        <link rel="next" href="../cjshopt/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/prompt.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Builtins - CJ's Shell Documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  <link href="../../assets/stylesheets/glightbox.min.css" rel="stylesheet"><script src="../../assets/javascripts/glightbox.min.js"></script><style id="glightbox-style">
+            html.glightbox-open { overflow: initial; height: 100%; }
+            .gslide-title { margin-top: 0px; user-select: text; }
+            .gslide-desc { color: #666; user-select: text; }
+            .gslide-image img { background: white; }
+            .gscrollbar-fixer { padding-right: 15px; }
+            .gdesc-inner { font-size: 0.75rem; }
+            body[data-md-color-scheme="slate"] .gdesc-inner { background: var(--md-default-bg-color); }
+            body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
+            body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
+        </style></head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#builtins" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      <header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Site">
+    <button class="md-header__button md-icon" data-toggle="__drawer" aria-label="Open navigation">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 2.75A.75.75 0 0 1 1.75 2h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 2.75m0 5A.75.75 0 0 1 1.75 7h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 7.75M1.75 12h12.5a.75.75 0 0 1 0 1.5H1.75a.75.75 0 0 1 0-1.5"></path></svg>
+    </button>
+    <a class="wordmark" href="../.." aria-label="cjsh home" data-md-component="logo">
+      <svg viewBox="0 0 77 28" fill="currentColor" aria-hidden="true">
+        <path d="M0 6h15v5H5v6h10v5H0zM23 0h5v4h-5zm-5 6h10v22H16v-5h7V11h-5zM32 6h16v4H37v2h11v10H32v-4h11v-2H32zM52 0h5v6h10v16h-5V11h-5v11h-5z"></path>
+        <path fill="var(--accent)" d="M71 6h6v16h-6z"></path>
+      </svg>
+    </a>
+    <a class="release" href="../../changelog/#203-2026-12-09" aria-label="Release notes for v2.0.3">v2.0.3</a>
+    <div class="md-header__title" data-md-component="header-title">Documentation</div>
+    <button class="md-header__button md-icon" data-toggle="__search" aria-label="Search documentation">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7"></path></svg>
+    </button>
+    <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required="">
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7"></path></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"></path></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"></path></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix="">
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    <a href="https://github.com/cjshell/cjsh" class="repository md-icon" aria-label="cjsh on GitHub">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27s-1.36.09-2 .27c-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8"></path></svg><span>GitHub</span>
+    </a>
+    <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="Switch to light mode" type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8m0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5m5.657-8.157a.75.75 0 0 1 0 1.061l-1.061 1.06a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734l1.06-1.06a.75.75 0 0 1 1.06 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0M8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0M3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8m13 0a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8m-8 5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13m3.536-1.464a.75.75 0 0 1 1.06 0l1.061 1.06a.75.75 0 0 1-1.06 1.061l-1.061-1.06a.75.75 0 0 1 0-1.061M2.343 2.343a.75.75 0 0 1 1.061 0l1.06 1.061a.75.75 0 0 1-.018 1.042.75.75 0 0 1-1.042.018l-1.06-1.06a.75.75 0 0 1 0-1.06Z"></path></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="Switch to dark mode" type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M9.598 1.591a.75.75 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786m1.616 1.945a7 7 0 0 1-7.678 7.678 5.499 5.499 0 1 0 7.678-7.678"></path></svg>
+      </label>
+    
+  
+</form>
+    <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+  </nav>
+</header>
+<button class="back-to-top md-icon" type="button" aria-label="Back to top" title="Back to top" hidden="">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.47 7.78a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1-.018 1.042.75.75 0 0 1-1.042.018L9 4.81v7.44a.75.75 0 0 1-1.5 0V4.81L4.53 7.78a.75.75 0 0 1-1.06 0"></path></svg>
+</button>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    <nav class="md-nav md-nav--primary manual" aria-label="Documentation" data-md-level="0">
+  <button class="md-nav__title" data-toggle="__drawer" aria-label="Documentation — Close navigation">
+    Documentation
+    <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.75.75 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215L8 9.06l-3.22 3.22a.75.75 0 0 1-1.042-.018.75.75 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06"></path></svg></span>
+  </button>
+  
+    <h2>Get started</h2>
+    <ul>
+      
+        <li>
+          <a href="../..">
+            <span aria-hidden="true">[ ]</span>
+            Overview
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/install/">
+            <span aria-hidden="true">[ ]</span>
+            Installation
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/quick-start/">
+            <span aria-hidden="true">[ ]</span>
+            Quick start
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../playground/">
+            <span aria-hidden="true">[ ]</span>
+            Playground
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/using-cjsh/">
+            <span aria-hidden="true">[ ]</span>
+            Using cjsh
+            
+          </a>
+        </li>
+      
+      
+    </ul>
+  
+    <h2>Guides</h2>
+    <ul>
+      
+        <li>
+          <a href="../../how-to/editing/">
+            <span aria-hidden="true">[ ]</span>
+            Line editing
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/configuring/">
+            <span aria-hidden="true">[ ]</span>
+            Configuration
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/cookbook/">
+            <span aria-hidden="true">[ ]</span>
+            Cookbook
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/migration/">
+            <span aria-hidden="true">[ ]</span>
+            Migration
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/scripting/">
+            <span aria-hidden="true">[ ]</span>
+            Scripting
+            
+          </a>
+        </li>
+      
+      
+    </ul>
+  
+    <h2>Reference</h2>
+    <ul>
+      
+        <li>
+          <a href="./" aria-current="page">
+            <span aria-hidden="true">[x]</span>
+            Builtins
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../cjshopt/">
+            <span aria-hidden="true">[ ]</span>
+            cjshopt
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../language-compatibility/">
+            <span aria-hidden="true">[ ]</span>
+            Compatibility
+            
+          </a>
+        </li>
+      
+      
+        <li>
+          <a href="../../how-to/using-cjsh/#keyboard-cheat-sheet">
+            <span aria-hidden="true">[ ]</span> Keyboard shortcuts
+          </a>
+        </li>
+      
+    </ul>
+  
+    <h2>Resources</h2>
+    <ul>
+      
+        <li>
+          <a href="https://github.com/cjshell/cjsh/releases">
+            <span aria-hidden="true">[ ]</span>
+            Releases
+            
+              <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.53 4.75A.75.75 0 0 1 5.28 4h6.01a.75.75 0 0 1 .75.75v6.01a.75.75 0 0 1-1.5 0v-4.2l-5.26 5.261a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734L9.48 5.5h-4.2a.75.75 0 0 1-.75-.75"></path></svg></span>
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../changelog/">
+            <span aria-hidden="true">[ ]</span>
+            Changelog
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="https://github.com/cjshell/cjsh/issues">
+            <span aria-hidden="true">[ ]</span>
+            Report an issue
+            
+              <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.53 4.75A.75.75 0 0 1 5.28 4h6.01a.75.75 0 0 1 .75.75v6.01a.75.75 0 0 1-1.5 0v-4.2l-5.26 5.261a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734L9.48 5.5h-4.2a.75.75 0 0 1-.75-.75"></path></svg></span>
+            
+          </a>
+        </li>
+      
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+  
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix="">
+      
+        <li class="md-nav__item">
+  <a href="#dot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        .
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#colon" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        :
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bracket" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#abbr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        abbr
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#abbreviate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        abbreviate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alias" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        alias
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#approot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        approot
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bg" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        bg
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bind" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        bind
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#break" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        break
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#builtin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        builtin
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bye" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        bye
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#caller" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        caller
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        cd
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cjsh-widget" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        cjsh-widget
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cjshopt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        cjshopt
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#command" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        command
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#compgen" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        compgen
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#complete" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        complete
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#compopt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        compopt
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#continue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        continue
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#coproc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        coproc
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#declare" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        declare
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dirs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        dirs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#disown" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        disown
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#echo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        echo
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#enable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        enable
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#eval" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        eval
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        exec
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        exit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#export" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        export
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#false" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        false
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        fc
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fg" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        fg
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#firstboot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        firstboot
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#generate-completions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        generate-completions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#getopts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        getopts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hash" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hash
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#help" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        help
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#history" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        history
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hook" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hook
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#jobname" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        jobname
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#jobs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        jobs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#kill" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        kill
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#let" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        let
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#local" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        local
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#logout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        logout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mapfile" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        mapfile
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#popd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        popd
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#printf" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        printf
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pushd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        pushd
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pwd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        pwd
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#quit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        quit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        read
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#readarray" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        readarray
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#readonly" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        readonly
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#restart" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        restart
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#return" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        return
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#set" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        set
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shift" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        shift
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shopt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        shopt
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        source
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#suspend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        suspend
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#test" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        test
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#times" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        times
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        trap
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#true" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        true
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#type" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        type
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#typeset" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        typeset
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ulimit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ulimit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#umask" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        umask
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unabbr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        unabbr
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unabbreviate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        unabbreviate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unalias" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        unalias
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unset" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        unset
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#version" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        version
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#wait" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        wait
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#which" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        which
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="builtins">Builtins</h1>
+<p>Search for a command or choose a name in the page contents.
+The usage blocks show cjsh's built-in help. Square brackets mark optional arguments.</p>
+<p>Check the previous command's exit status with <code>echo "$?"</code>.
+For editor settings, see the <a href="../cjshopt/">cjshopt reference</a>.</p>
+<h2 id="dot">.</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>Usage: . [-p PATH] [--] FILE [ARG ...]
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>Execute commands from FILE in the current shell environment.
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>  -p PATH  find FILE in the directories of PATH, not of $PATH
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>.<span class="w"> </span>./setup.sh
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns the sourced file's status. Returns nonzero if the file cannot be read.</p>
+<h2 id="colon">:</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>Usage: :
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>Null command that does nothing and succeeds.
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>Any additional arguments are ignored.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>:
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Always returns status 0.</p>
+<h2 id="bracket">[</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>Usage: [ EXPRESSION ]
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>Check a file, string, or integer expression.
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>  -e, -a                       Check whether a path exists.
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>  -f, -d, -s                   Check for a regular file, directory, or nonzero size.
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>  -r, -w, -x                   Check read, write, or execute access.
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>  -L, -h                       Check for a symbolic link.
+</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>  -p, -S                       Check for a FIFO or socket.
+</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>  -b, -c                       Check for a block or character device.
+</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>  -u, -g, -k                   Check the setuid, setgid, or sticky bit.
+</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>  -O, -G                       Check for the effective user or group as owner.
+</span><span id="__span-4-11"><a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>  -N                           Check for changes since the last read.
+</span><span id="__span-4-12"><a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>  -t FD                        Check whether FD refers to a terminal.
+</span><span id="__span-4-13"><a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a>  -ef, -nt, -ot                Compare file identity, newer time, or older time.
+</span><span id="__span-4-14"><a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a>  -z STRING, -n STRING         Check for empty or nonempty strings.
+</span><span id="__span-4-15"><a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a>  =, ==, !=, '&lt;', '&gt;'          Compare strings. Quote the angle brackets.
+</span><span id="__span-4-16"><a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a>  -eq, -ne, -lt, -le, -gt, -ge  Compare integers.
+</span><span id="__span-4-17"><a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a>  ! EXPRESSION                 Negate the result.
+</span><span id="__span-4-18"><a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>  -a, -o                       Combine two expressions with AND or OR.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="o">[</span><span class="w"> </span>-n<span class="w"> </span><span class="s2">"</span><span class="nv">$HOME</span><span class="s2">"</span><span class="w"> </span><span class="o">]</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns 0 for true, 1 for false, or 2 for invalid syntax.</p>
+<h2 id="abbr">abbr</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>Usage: abbr [NAME=EXPANSION ...]
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>List or define abbreviations.
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>With no operands, display all abbreviations.
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>NAME=EXPANSION defines an abbreviation, NAME shows its expansion.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>abbr<span class="w"> </span><span class="nv">gs</span><span class="o">=</span><span class="s1">'git status'</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when the abbreviation is added. Returns nonzero on an error.</p>
+<h2 id="abbreviate">abbreviate</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>Usage: abbreviate [NAME=EXPANSION ...]
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>List or define abbreviations.
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>With no operands, display all abbreviations.
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>NAME=EXPANSION defines an abbreviation, NAME shows its expansion.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>abbreviate<span class="w"> </span><span class="nv">gs</span><span class="o">=</span><span class="s1">'git status'</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when the abbreviation is added. Returns nonzero on an error.</p>
+<h2 id="alias">alias</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>Usage: alias [-p] [NAME[=VALUE] ...]
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>List or define aliases.
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>With no operands, display all aliases.
+</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>NAME=VALUE defines an alias, NAME shows its definition.
+</span><span id="__span-10-5"><a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>-p prints all aliases in reusable form and ignores operands.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="nb">alias</span><span class="w"> </span><span class="nv">ll</span><span class="o">=</span><span class="s1">'ls -l'</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when the alias is set. Returns nonzero on an error.</p>
+<h2 id="approot">approot</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>Usage: approot [-p|--print] [-f|--file] [TARGET]
+</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>Change to a cjsh application directory.
+</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>Use -p/--print to print the resolved directory without changing it.
+</span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>Use -f/--file to print file-backed target paths (implies --print).
+</span><span id="__span-12-5"><a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>Generated-file targets jump to the directory containing the file.
+</span><span id="__span-12-6"><a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>Targets: config (default), cache, history, firstboot/first_boot, completions, env/cjshenv, profile/cjprofile, rc/cjshrc, logout/cjlogout, home, cjsh.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>approot<span class="w"> </span>--print<span class="w"> </span>config
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns 0 on success or nonzero for an invalid target or unavailable directory.</p>
+<h2 id="bg">bg</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>Usage: bg [JOB_SPEC|PID ...]
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>Resume stopped jobs in the background.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="nb">bg</span><span class="w"> </span>%1
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it resumes the job. Returns nonzero if the job cannot resume.</p>
+<h2 id="bind">bind</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>Usage: bind [-lpsvPSVX] [-m keymap] [-f filename] [-q name] [-u name] [-r keyseq] [-x keyseq:shell-command] [readline-line ...]
+</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>Set or display Readline key bindings and variables.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="nb">bind</span><span class="w"> </span>-x<span class="w"> </span><span class="s1">'"\C-t": fzf-file-widget'</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it updates or prints Readline bindings. Returns nonzero on an error.</p>
+<h2 id="break">break</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>Usage: break [N]
+</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>Exit N levels of enclosing loops (default 1).
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="k">while</span><span class="w"> </span>true<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span><span class="k">break</span><span class="p">;</span><span class="w"> </span><span class="k">done</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it exits a loop. Returns nonzero outside a loop or on invalid input.</p>
+<h2 id="builtin">builtin</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>Usage: builtin COMMAND [ARGS...]
+</span><span id="__span-20-2"><a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>Invoke a builtin command bypassing functions and PATH lookup.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="nb">builtin</span><span class="w"> </span><span class="nb">true</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns the invoked builtin's status. Returns nonzero if the name is not a builtin.</p>
+<h2 id="bye">bye</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-22-1"><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>Usage: bye [-f|--force] [--] [N]
+</span><span id="__span-22-2"><a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>Exit the shell with status N (default last command).
+</span><span id="__span-22-3"><a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>Use --force to bypass confirmation and run normal exit cleanup.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-23-1"><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="o">(</span>bye<span class="w"> </span><span class="m">0</span><span class="o">)</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Exits with the requested status or the previous command's status.</p>
+<h2 id="caller">caller</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-24-1"><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>Usage: caller [EXPR]
+</span><span id="__span-24-2"><a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a>Return the context of the current subroutine call.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-25-1"><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="nb">caller</span><span class="w"> </span><span class="m">0</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when the call frame exists. Returns 1 outside a function or out of range.</p>
+<h2 id="cd">cd</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-26-1"><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>Usage: cd [-L|-P] [-e] [DIR]
+</span><span id="__span-26-2"><a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>Change the current directory.
+</span><span id="__span-26-3"><a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a>Use '-' to switch to the previous directory.
+</span><span id="__span-26-4"><a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a>-L keeps logical paths (default).
+</span><span id="__span-26-5"><a id="__codelineno-26-5" name="__codelineno-26-5" href="#__codelineno-26-5"></a>-P resolves symbolic links to physical paths.
+</span><span id="__span-26-6"><a id="__codelineno-26-6" name="__codelineno-26-6" href="#__codelineno-26-6"></a>With -P, -e returns 1 if the new physical path is unknown.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-27-1"><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a><span class="nb">cd</span><span class="w"> </span>/tmp
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when the directory change succeeds. Returns nonzero on an error.</p>
+<h2 id="cjsh-widget">cjsh-widget</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-28-1"><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>Usage: cjsh-widget &lt;subcommand&gt; [args...]
+</span><span id="__span-28-2"><a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>
+</span><span id="__span-28-3"><a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a>Subcommands:
+</span><span id="__span-28-4"><a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>  get-buffer         Get current input buffer content
+</span><span id="__span-28-5"><a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a>  set-buffer &lt;text&gt;  Set input buffer to specified text
+</span><span id="__span-28-6"><a id="__codelineno-28-6" name="__codelineno-28-6" href="#__codelineno-28-6"></a>  get-cursor         Get current cursor position
+</span><span id="__span-28-7"><a id="__codelineno-28-7" name="__codelineno-28-7" href="#__codelineno-28-7"></a>  set-cursor &lt;pos&gt;   Set cursor position (byte offset)
+</span><span id="__span-28-8"><a id="__codelineno-28-8" name="__codelineno-28-8" href="#__codelineno-28-8"></a>  insert &lt;text&gt;      Insert text at cursor position
+</span><span id="__span-28-9"><a id="__codelineno-28-9" name="__codelineno-28-9" href="#__codelineno-28-9"></a>  append &lt;text&gt;      Append text to end of buffer
+</span><span id="__span-28-10"><a id="__codelineno-28-10" name="__codelineno-28-10" href="#__codelineno-28-10"></a>  clear              Clear the input buffer
+</span><span id="__span-28-11"><a id="__codelineno-28-11" name="__codelineno-28-11" href="#__codelineno-28-11"></a>  open-browser       Open the input buffer in the browser
+</span><span id="__span-28-12"><a id="__codelineno-28-12" name="__codelineno-28-12" href="#__codelineno-28-12"></a>  action &lt;name&gt;      Execute a built-in editor action
+</span><span id="__span-28-13"><a id="__codelineno-28-13" name="__codelineno-28-13" href="#__codelineno-28-13"></a>  accept             Accept the current line (like pressing Enter)
+</span><span id="__span-28-14"><a id="__codelineno-28-14" name="__codelineno-28-14" href="#__codelineno-28-14"></a>
+</span><span id="__span-28-15"><a id="__codelineno-28-15" name="__codelineno-28-15" href="#__codelineno-28-15"></a>Environment variables available in keybindings:
+</span><span id="__span-28-16"><a id="__codelineno-28-16" name="__codelineno-28-16" href="#__codelineno-28-16"></a>  CJSH_LINE          Current buffer content (like READLINE_LINE/BUFFER)
+</span><span id="__span-28-17"><a id="__codelineno-28-17" name="__codelineno-28-17" href="#__codelineno-28-17"></a>  CJSH_POINT         Current cursor position (like READLINE_POINT/CURSOR)
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-29-1"><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>cjsh-widget<span class="w"> </span>get-buffer
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns 0 on success or nonzero if the widget fails or lacks an active editor.</p>
+<h2 id="cjshopt">cjshopt</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-30-1"><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>Usage: cjshopt SUBCOMMAND [OPTIONS]
+</span><span id="__span-30-2"><a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a>Configure shell behavior and interactive editing.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-31-1"><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>cjshopt<span class="w"> </span>hint<span class="w"> </span>status
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns 0 on success or nonzero for an invalid setting or value.</p>
+<h2 id="command">command</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-32-1"><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a>Usage: command [-pVv] COMMAND [ARG ...]
+</span><span id="__span-32-2"><a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a>Execute COMMAND with arguments, bypassing shell functions.
+</span><span id="__span-32-3"><a id="__codelineno-32-3" name="__codelineno-32-3" href="#__codelineno-32-3"></a>
+</span><span id="__span-32-4"><a id="__codelineno-32-4" name="__codelineno-32-4" href="#__codelineno-32-4"></a>Options:
+</span><span id="__span-32-5"><a id="__codelineno-32-5" name="__codelineno-32-5" href="#__codelineno-32-5"></a>  -p    Use a default PATH value
+</span><span id="__span-32-6"><a id="__codelineno-32-6" name="__codelineno-32-6" href="#__codelineno-32-6"></a>  -v    Print a description of COMMAND (similar to type)
+</span><span id="__span-32-7"><a id="__codelineno-32-7" name="__codelineno-32-7" href="#__codelineno-32-7"></a>  -V    Print a more verbose description of COMMAND
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-33-1"><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a><span class="nb">command</span><span class="w"> </span>-v<span class="w"> </span><span class="nb">cd</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns the command's status. With <code>-v</code>, returns 0 if the name resolves or nonzero otherwise.</p>
+<h2 id="compgen">compgen</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-34-1"><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a>Usage: compgen [-V varname] [-abcdefgjksuv] [-o option] [-A action] [-G globpat] [-W wordlist] [-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [word]
+</span><span id="__span-34-2"><a id="__codelineno-34-2" name="__codelineno-34-2" href="#__codelineno-34-2"></a>Generate possible completion matches for WORD.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-35-1"><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a><span class="nb">compgen</span><span class="w"> </span>-W<span class="w"> </span><span class="s1">'alpha beta'</span><span class="w"> </span>--<span class="w"> </span>a
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when at least one match prints. Returns 1 when no match prints.</p>
+<h2 id="complete">complete</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-36-1"><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a>Usage: complete [-abcdefgjksuv] [-pr] [-DEI] [-o option] [-A action] [-G globpat] [-W wordlist] [-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [name ...]
+</span><span id="__span-36-2"><a id="__codelineno-36-2" name="__codelineno-36-2" href="#__codelineno-36-2"></a>Specify how arguments are completed for each NAME.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-37-1"><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a><span class="nb">complete</span><span class="w"> </span>-W<span class="w"> </span><span class="s1">'start stop'</span><span class="w"> </span>svc
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it updates or prints completion rules. Returns nonzero on an error.</p>
+<h2 id="compopt">compopt</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-38-1"><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a>Usage: compopt [-o|+o option] [-DEI] [name ...]
+</span><span id="__span-38-2"><a id="__codelineno-38-2" name="__codelineno-38-2" href="#__codelineno-38-2"></a>Modify or display completion options.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-39-1"><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a>compopt<span class="w"> </span>-o<span class="w"> </span>nospace<span class="w"> </span>svc
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it updates completion options. Returns nonzero on an error.</p>
+<h2 id="continue">continue</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-40-1"><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a>Usage: continue [N]
+</span><span id="__span-40-2"><a id="__codelineno-40-2" name="__codelineno-40-2" href="#__codelineno-40-2"></a>Skip to the next iteration of the current loop or Nth enclosing loop.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-41-1"><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a><span class="k">for</span><span class="w"> </span>n<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="m">3</span><span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="s2">"</span><span class="nv">$n</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="o">]</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="k">continue</span><span class="p">;</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$n</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="k">done</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns 0 inside a loop or nonzero for invalid input or use outside a loop.</p>
+<h2 id="coproc">coproc</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-42-1"><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a>Usage: coproc COMMAND [ARG ...]
+</span><span id="__span-42-2"><a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a>       coproc [NAME] COMPOUND_COMMAND
+</span><span id="__span-42-3"><a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a>Run a command asynchronously with a two-way pipe.
+</span><span id="__span-42-4"><a id="__codelineno-42-4" name="__codelineno-42-4" href="#__codelineno-42-4"></a>Descriptors are NAME[0]/NAME[1] and the process ID is NAME_PID.
+</span><span id="__span-42-5"><a id="__codelineno-42-5" name="__codelineno-42-5" href="#__codelineno-42-5"></a>The default NAME is COPROC.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-43-1"><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>coproc<span class="w"> </span><span class="nb">echo</span><span class="w"> </span>ready
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns 0 if the coprocess starts or nonzero if startup fails.</p>
+<h2 id="declare">declare</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-44-1"><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>Usage: declare [-aAcFfgIilnprxu] [NAME[=VALUE] ...]
+</span><span id="__span-44-2"><a id="__codelineno-44-2" name="__codelineno-44-2" href="#__codelineno-44-2"></a>Set variable attributes and values.
+</span><span id="__span-44-3"><a id="__codelineno-44-3" name="__codelineno-44-3" href="#__codelineno-44-3"></a>-a declare indexed arrays.
+</span><span id="__span-44-4"><a id="__codelineno-44-4" name="__codelineno-44-4" href="#__codelineno-44-4"></a>-A declare associative arrays.
+</span><span id="__span-44-5"><a id="__codelineno-44-5" name="__codelineno-44-5" href="#__codelineno-44-5"></a>-i treat values as integers.
+</span><span id="__span-44-6"><a id="__codelineno-44-6" name="__codelineno-44-6" href="#__codelineno-44-6"></a>-l convert values to lowercase on assignment.
+</span><span id="__span-44-7"><a id="__codelineno-44-7" name="__codelineno-44-7" href="#__codelineno-44-7"></a>-u convert values to uppercase on assignment.
+</span><span id="__span-44-8"><a id="__codelineno-44-8" name="__codelineno-44-8" href="#__codelineno-44-8"></a>-c capitalize values on assignment.
+</span><span id="__span-44-9"><a id="__codelineno-44-9" name="__codelineno-44-9" href="#__codelineno-44-9"></a>-I inherit the value and attributes of the previous scope.
+</span><span id="__span-44-10"><a id="__codelineno-44-10" name="__codelineno-44-10" href="#__codelineno-44-10"></a>-n make names references to variables.
+</span><span id="__span-44-11"><a id="__codelineno-44-11" name="__codelineno-44-11" href="#__codelineno-44-11"></a>-f/-F operate on shell functions.
+</span><span id="__span-44-12"><a id="__codelineno-44-12" name="__codelineno-44-12" href="#__codelineno-44-12"></a>-g force global scope inside functions.
+</span><span id="__span-44-13"><a id="__codelineno-44-13" name="__codelineno-44-13" href="#__codelineno-44-13"></a>-p print declarations.
+</span><span id="__span-44-14"><a id="__codelineno-44-14" name="__codelineno-44-14" href="#__codelineno-44-14"></a>-r mark names readonly.
+</span><span id="__span-44-15"><a id="__codelineno-44-15" name="__codelineno-44-15" href="#__codelineno-44-15"></a>-x mark names exported.
+</span><span id="__span-44-16"><a id="__codelineno-44-16" name="__codelineno-44-16" href="#__codelineno-44-16"></a>+x remove export attribute.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-45-1"><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a><span class="nb">declare</span><span class="w"> </span>-a<span class="w"> </span><span class="nv">colors</span><span class="o">=(</span>red<span class="w"> </span>blue<span class="o">)</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns 0 on success or nonzero on an error.</p>
+<h2 id="dirs">dirs</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-46-1"><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a>Usage: dirs [-clpv] [+N] [-N]
+</span><span id="__span-46-2"><a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>Display or manage the directory stack.
+</span><span id="__span-46-3"><a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a>  -c  clear the directory stack
+</span><span id="__span-46-4"><a id="__codelineno-46-4" name="__codelineno-46-4" href="#__codelineno-46-4"></a>  -l  do not abbreviate HOME with ~
+</span><span id="__span-46-5"><a id="__codelineno-46-5" name="__codelineno-46-5" href="#__codelineno-46-5"></a>  -p  print one entry per line
+</span><span id="__span-46-6"><a id="__codelineno-46-6" name="__codelineno-46-6" href="#__codelineno-46-6"></a>  -v  print one numbered entry per line
+</span><span id="__span-46-7"><a id="__codelineno-46-7" name="__codelineno-46-7" href="#__codelineno-46-7"></a>  +N  display the Nth entry from the left (zero-based)
+</span><span id="__span-46-8"><a id="__codelineno-46-8" name="__codelineno-46-8" href="#__codelineno-46-8"></a>  -N  display the Nth entry from the right (zero-based)
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-47-1"><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a><span class="nb">dirs</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it displays the directory stack. Returns nonzero on an error.</p>
+<h2 id="disown">disown</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-48-1"><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a>Usage: disown [-arh] [JOB_SPEC|PID ...]
+</span><span id="__span-48-2"><a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>       disown [--all|--running] [-h]
+</span><span id="__span-48-3"><a id="__codelineno-48-3" name="__codelineno-48-3" href="#__codelineno-48-3"></a>Remove jobs, or mark them to be excluded from SIGHUP.
+</span><span id="__span-48-4"><a id="__codelineno-48-4" name="__codelineno-48-4" href="#__codelineno-48-4"></a>  -a, --all      Select every job
+</span><span id="__span-48-5"><a id="__codelineno-48-5" name="__codelineno-48-5" href="#__codelineno-48-5"></a>  -r, --running  Select running jobs only
+</span><span id="__span-48-6"><a id="__codelineno-48-6" name="__codelineno-48-6" href="#__codelineno-48-6"></a>  -h             Keep jobs but suppress SIGHUP
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-49-1"><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a><span class="nb">disown</span><span class="w"> </span>%1
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it removes the job from the shell job table. Returns nonzero if the job is unavailable.</p>
+<h2 id="echo">echo</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-50-1"><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a>Usage: echo [-neE] [STRING ...]
+</span><span id="__span-50-2"><a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>Display the STRING(s) to standard output.
+</span><span id="__span-50-3"><a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a>
+</span><span id="__span-50-4"><a id="__codelineno-50-4" name="__codelineno-50-4" href="#__codelineno-50-4"></a>  -n     do not output the trailing newline
+</span><span id="__span-50-5"><a id="__codelineno-50-5" name="__codelineno-50-5" href="#__codelineno-50-5"></a>  -e     enable interpretation of backslash escapes
+</span><span id="__span-50-6"><a id="__codelineno-50-6" name="__codelineno-50-6" href="#__codelineno-50-6"></a>  -E     disable interpretation of backslash escapes (default)
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-51-1"><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a><span class="nb">echo</span><span class="w"> </span>hello
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it writes the text. Returns nonzero on a write error.</p>
+<h2 id="enable">enable</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-52-1"><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a>Usage: enable [-anps] [NAME ...]
+</span><span id="__span-52-2"><a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a>Enable and disable shell builtins.
+</span><span id="__span-52-3"><a id="__codelineno-52-3" name="__codelineno-52-3" href="#__codelineno-52-3"></a>  -a  Print a list of builtins showing enabled status
+</span><span id="__span-52-4"><a id="__codelineno-52-4" name="__codelineno-52-4" href="#__codelineno-52-4"></a>  -n  Disable each NAME or display disabled builtins
+</span><span id="__span-52-5"><a id="__codelineno-52-5" name="__codelineno-52-5" href="#__codelineno-52-5"></a>  -p  Print a list of shell builtins in reusable format
+</span><span id="__span-52-6"><a id="__codelineno-52-6" name="__codelineno-52-6" href="#__codelineno-52-6"></a>  -s  Restrict output to POSIX special builtins
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-53-1"><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a><span class="nb">enable</span><span class="w"> </span>-a
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it updates or lists builtins. Returns nonzero for an unknown builtin.</p>
+<h2 id="eval">eval</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-54-1"><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a>Usage: eval STRING [STRING ...]
+</span><span id="__span-54-2"><a id="__codelineno-54-2" name="__codelineno-54-2" href="#__codelineno-54-2"></a>Join STRING operands with spaces and evaluate them in the current shell.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-55-1"><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a><span class="nb">eval</span><span class="w"> </span><span class="s1">'echo hello'</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns the status of the evaluated command. Returns nonzero if evaluation fails.</p>
+<h2 id="exec">exec</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-56-1"><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a>Usage: exec [-cl] [-a NAME] [COMMAND [ARG ...]]
+</span><span id="__span-56-2"><a id="__codelineno-56-2" name="__codelineno-56-2" href="#__codelineno-56-2"></a>Replace the current shell with COMMAND.
+</span><span id="__span-56-3"><a id="__codelineno-56-3" name="__codelineno-56-3" href="#__codelineno-56-3"></a>If COMMAND is omitted, apply redirections to the shell.
+</span><span id="__span-56-4"><a id="__codelineno-56-4" name="__codelineno-56-4" href="#__codelineno-56-4"></a>  -a NAME  give NAME to COMMAND as its argument zero
+</span><span id="__span-56-5"><a id="__codelineno-56-5" name="__codelineno-56-5" href="#__codelineno-56-5"></a>  -c       run COMMAND with an empty environment
+</span><span id="__span-56-6"><a id="__codelineno-56-6" name="__codelineno-56-6" href="#__codelineno-56-6"></a>  -l       put a dash before the argument zero of COMMAND
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-57-1"><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a><span class="o">(</span><span class="nb">exec</span><span class="w"> </span>/bin/echo<span class="w"> </span>hello<span class="o">)</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+A successful replacement never returns. A failed replacement gives a nonzero status.</p>
+<h2 id="exit">exit</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-58-1"><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a>Usage: exit [-f|--force] [--] [N]
+</span><span id="__span-58-2"><a id="__codelineno-58-2" name="__codelineno-58-2" href="#__codelineno-58-2"></a>Exit the shell with status N (default last command).
+</span><span id="__span-58-3"><a id="__codelineno-58-3" name="__codelineno-58-3" href="#__codelineno-58-3"></a>Use --force to bypass confirmation and run normal exit cleanup.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-59-1"><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a><span class="o">(</span><span class="nb">exit</span><span class="w"> </span><span class="m">0</span><span class="o">)</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Exits with the requested status or the previous command's status.</p>
+<h2 id="export">export</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-60-1"><a id="__codelineno-60-1" name="__codelineno-60-1" href="#__codelineno-60-1"></a>Usage: export [-fnp] [NAME[=VALUE] ...]
+</span><span id="__span-60-2"><a id="__codelineno-60-2" name="__codelineno-60-2" href="#__codelineno-60-2"></a>Set environment variables for the shell and subprocesses.
+</span><span id="__span-60-3"><a id="__codelineno-60-3" name="__codelineno-60-3" href="#__codelineno-60-3"></a>Without operands, list exported variables.
+</span><span id="__span-60-4"><a id="__codelineno-60-4" name="__codelineno-60-4" href="#__codelineno-60-4"></a>-f exports functions, or lists them without operands.
+</span><span id="__span-60-5"><a id="__codelineno-60-5" name="__codelineno-60-5" href="#__codelineno-60-5"></a>-n removes the export attribute from each NAME.
+</span><span id="__span-60-6"><a id="__codelineno-60-6" name="__codelineno-60-6" href="#__codelineno-60-6"></a>-p prints exported variables in reusable form.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-61-1"><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">APP_MODE</span><span class="o">=</span>dev
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when the variable is exported. Returns nonzero on an error.</p>
+<h2 id="false">false</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-62-1"><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a>Usage: false
+</span><span id="__span-62-2"><a id="__codelineno-62-2" name="__codelineno-62-2" href="#__codelineno-62-2"></a>Return a failing status (exit code 1).
+</span><span id="__span-62-3"><a id="__codelineno-62-3" name="__codelineno-62-3" href="#__codelineno-62-3"></a>Any additional arguments are ignored.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-63-1"><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a><span class="nb">false</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Always returns status 1.</p>
+<h2 id="fc">fc</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-64-1"><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a>Usage: fc [-e editor] [-lnr] [first [last]]
+</span><span id="__span-64-2"><a id="__codelineno-64-2" name="__codelineno-64-2" href="#__codelineno-64-2"></a>       fc -s [old=new] [command]
+</span><span id="__span-64-3"><a id="__codelineno-64-3" name="__codelineno-64-3" href="#__codelineno-64-3"></a>       fc (-c|--command) command_string
+</span><span id="__span-64-4"><a id="__codelineno-64-4" name="__codelineno-64-4" href="#__codelineno-64-4"></a>
+</span><span id="__span-64-5"><a id="__codelineno-64-5" name="__codelineno-64-5" href="#__codelineno-64-5"></a>Fix Command - Edit and re-execute commands from history.
+</span><span id="__span-64-6"><a id="__codelineno-64-6" name="__codelineno-64-6" href="#__codelineno-64-6"></a>
+</span><span id="__span-64-7"><a id="__codelineno-64-7" name="__codelineno-64-7" href="#__codelineno-64-7"></a>Options:
+</span><span id="__span-64-8"><a id="__codelineno-64-8" name="__codelineno-64-8" href="#__codelineno-64-8"></a>  -e editor   Use specified editor (default: $FCEDIT, $EDITOR, or nano)
+</span><span id="__span-64-9"><a id="__codelineno-64-9" name="__codelineno-64-9" href="#__codelineno-64-9"></a>  -l          List commands instead of editing
+</span><span id="__span-64-10"><a id="__codelineno-64-10" name="__codelineno-64-10" href="#__codelineno-64-10"></a>  -n          Suppress line numbers when listing
+</span><span id="__span-64-11"><a id="__codelineno-64-11" name="__codelineno-64-11" href="#__codelineno-64-11"></a>  -r          Reverse order of commands when listing
+</span><span id="__span-64-12"><a id="__codelineno-64-12" name="__codelineno-64-12" href="#__codelineno-64-12"></a>  -s          Re-execute command with optional substitution
+</span><span id="__span-64-13"><a id="__codelineno-64-13" name="__codelineno-64-13" href="#__codelineno-64-13"></a>  -c, --command string  Open editor with the provided string
+</span><span id="__span-64-14"><a id="__codelineno-64-14" name="__codelineno-64-14" href="#__codelineno-64-14"></a>
+</span><span id="__span-64-15"><a id="__codelineno-64-15" name="__codelineno-64-15" href="#__codelineno-64-15"></a>Arguments:
+</span><span id="__span-64-16"><a id="__codelineno-64-16" name="__codelineno-64-16" href="#__codelineno-64-16"></a>  first       First command to edit/list (default: previous command)
+</span><span id="__span-64-17"><a id="__codelineno-64-17" name="__codelineno-64-17" href="#__codelineno-64-17"></a>  last        Last command to edit/list (default: same as first)
+</span><span id="__span-64-18"><a id="__codelineno-64-18" name="__codelineno-64-18" href="#__codelineno-64-18"></a>  old=new     String substitution (for -s option)
+</span><span id="__span-64-19"><a id="__codelineno-64-19" name="__codelineno-64-19" href="#__codelineno-64-19"></a>  command     Command pattern to match (for -s option)
+</span><span id="__span-64-20"><a id="__codelineno-64-20" name="__codelineno-64-20" href="#__codelineno-64-20"></a>
+</span><span id="__span-64-21"><a id="__codelineno-64-21" name="__codelineno-64-21" href="#__codelineno-64-21"></a>Examples:
+</span><span id="__span-64-22"><a id="__codelineno-64-22" name="__codelineno-64-22" href="#__codelineno-64-22"></a>  fc              Edit the previous command
+</span><span id="__span-64-23"><a id="__codelineno-64-23" name="__codelineno-64-23" href="#__codelineno-64-23"></a>  fc -l           List recent history
+</span><span id="__span-64-24"><a id="__codelineno-64-24" name="__codelineno-64-24" href="#__codelineno-64-24"></a>  fc -l 10 20     List commands 10 through 20
+</span><span id="__span-64-25"><a id="__codelineno-64-25" name="__codelineno-64-25" href="#__codelineno-64-25"></a>  fc 53           Edit command 53
+</span><span id="__span-64-26"><a id="__codelineno-64-26" name="__codelineno-64-26" href="#__codelineno-64-26"></a>  fc -e nano      Edit previous command with nano
+</span><span id="__span-64-27"><a id="__codelineno-64-27" name="__codelineno-64-27" href="#__codelineno-64-27"></a>  fc -s           Re-execute the previous command
+</span><span id="__span-64-28"><a id="__codelineno-64-28" name="__codelineno-64-28" href="#__codelineno-64-28"></a>  fc -s echo      Re-execute most recent 'echo' command
+</span><span id="__span-64-29"><a id="__codelineno-64-29" name="__codelineno-64-29" href="#__codelineno-64-29"></a>  fc -s old=new   Re-execute previous command, replacing 'old' with 'new'
+</span><span id="__span-64-30"><a id="__codelineno-64-30" name="__codelineno-64-30" href="#__codelineno-64-30"></a>  fc -c 'echo hello'  Open editor with 'echo hello' as initial content
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-65-1"><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a><span class="nb">fc</span><span class="w"> </span>-l
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it lists history. Returns nonzero on an error.</p>
+<h2 id="fg">fg</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-66-1"><a id="__codelineno-66-1" name="__codelineno-66-1" href="#__codelineno-66-1"></a>Usage: fg [JOB_SPEC|PID]
+</span><span id="__span-66-2"><a id="__codelineno-66-2" name="__codelineno-66-2" href="#__codelineno-66-2"></a>Bring a job to the foreground.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-67-1"><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a><span class="nb">fg</span><span class="w"> </span>%1
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns the foreground job's status. Returns nonzero if the job cannot resume.</p>
+<h2 id="firstboot">firstboot</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-68-1"><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a>Usage: firstboot
+</span><span id="__span-68-2"><a id="__codelineno-68-2" name="__codelineno-68-2" href="#__codelineno-68-2"></a>Create the first-boot marker and suppress the welcome banner.
+</span><span id="__span-68-3"><a id="__codelineno-68-3" name="__codelineno-68-3" href="#__codelineno-68-3"></a>This command succeeds only while the marker does not exist.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-69-1"><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a>firstboot<span class="w"> </span>--help
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when the command succeeds. Returns nonzero on an error.</p>
+<h2 id="generate-completions">generate-completions</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-70-1"><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a>Usage: generate-completions [OPTIONS] [COMMAND ...]
+</span><span id="__span-70-2"><a id="__codelineno-70-2" name="__codelineno-70-2" href="#__codelineno-70-2"></a>Regenerate cached completion data for commands.
+</span><span id="__span-70-3"><a id="__codelineno-70-3" name="__codelineno-70-3" href="#__codelineno-70-3"></a>With no COMMAND, all executables in PATH are processed.
+</span><span id="__span-70-4"><a id="__codelineno-70-4" name="__codelineno-70-4" href="#__codelineno-70-4"></a>Options:
+</span><span id="__span-70-5"><a id="__codelineno-70-5" name="__codelineno-70-5" href="#__codelineno-70-5"></a>  --quiet, -q       Suppress progress; report failures on stderr
+</span><span id="__span-70-6"><a id="__codelineno-70-6" name="__codelineno-70-6" href="#__codelineno-70-6"></a>  --no-force        Keep current cache entries, replace outdated ones (default)
+</span><span id="__span-70-7"><a id="__codelineno-70-7" name="__codelineno-70-7" href="#__codelineno-70-7"></a>  --force, -f       Replace cache entries after successful generation
+</span><span id="__span-70-8"><a id="__codelineno-70-8" name="__codelineno-70-8" href="#__codelineno-70-8"></a>  --subcommands, -s Also generate caches for discovered subcommands
+</span><span id="__span-70-9"><a id="__codelineno-70-9" name="__codelineno-70-9" href="#__codelineno-70-9"></a>  --jobs, -j &lt;N&gt;    Process up to N commands in parallel
+</span><span id="__span-70-10"><a id="__codelineno-70-10" name="__codelineno-70-10" href="#__codelineno-70-10"></a>  --                Treat remaining arguments as command names
+</span><span id="__span-70-11"><a id="__codelineno-70-11" name="__codelineno-70-11" href="#__codelineno-70-11"></a>IMPORTANT: This can take significant time and system resources.
+</span><span id="__span-70-12"><a id="__codelineno-70-12" name="__codelineno-70-12" href="#__codelineno-70-12"></a>Tip: Use -j/--jobs to tune parallelism (defaults to CPU count).
+</span><span id="__span-70-13"><a id="__codelineno-70-13" name="__codelineno-70-13" href="#__codelineno-70-13"></a>Progress is redrawn beneath live status lines when stdout is a terminal.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-71-1"><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a>generate-completions<span class="w"> </span>--help
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when generation succeeds. Returns nonzero on an error.</p>
+<h2 id="getopts">getopts</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-72-1"><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a>Usage: getopts OPTSTRING NAME [ARG ...]
+</span><span id="__span-72-2"><a id="__codelineno-72-2" name="__codelineno-72-2" href="#__codelineno-72-2"></a>Parse positional parameters as options, storing results in NAME.
+</span><span id="__span-72-3"><a id="__codelineno-72-3" name="__codelineno-72-3" href="#__codelineno-72-3"></a>With no ARG values, uses the shell's positional parameters.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-73-1"><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a><span class="nb">getopts</span><span class="w"> </span>ab<span class="w"> </span>option<span class="w"> </span>-a
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns 0 for an option, 1 at the end, or 2 for invalid usage or a read-only destination.</p>
+<h2 id="hash">hash</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-74-1"><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a>Usage: hash [-lr] [-p pathname] [-dt] [NAME ...]
+</span><span id="__span-74-2"><a id="__codelineno-74-2" name="__codelineno-74-2" href="#__codelineno-74-2"></a>Display or populate the command path hash cache.
+</span><span id="__span-74-3"><a id="__codelineno-74-3" name="__codelineno-74-3" href="#__codelineno-74-3"></a>  -r           forget all remembered locations
+</span><span id="__span-74-4"><a id="__codelineno-74-4" name="__codelineno-74-4" href="#__codelineno-74-4"></a>  -d           forget the remembered location of each NAME
+</span><span id="__span-74-5"><a id="__codelineno-74-5" name="__codelineno-74-5" href="#__codelineno-74-5"></a>  -l           display in a format that can be reused as input
+</span><span id="__span-74-6"><a id="__codelineno-74-6" name="__codelineno-74-6" href="#__codelineno-74-6"></a>  -p pathname  use PATHNAME as the full path for NAME
+</span><span id="__span-74-7"><a id="__codelineno-74-7" name="__codelineno-74-7" href="#__codelineno-74-7"></a>  -t           print the remembered location of each NAME
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-75-1"><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a><span class="nb">hash</span><span class="w"> </span>-r
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it updates the command hash. Returns nonzero on an error.</p>
+<h2 id="help">help</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-76-1"><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a>Usage: help [BUILTIN ...]
+</span><span id="__span-76-2"><a id="__codelineno-76-2" name="__codelineno-76-2" href="#__codelineno-76-2"></a>Display the CJSH overview or detailed usage for each named BUILTIN.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-77-1"><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a><span class="nb">help</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it displays help. Returns nonzero on an error.</p>
+<h2 id="history">history</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-78-1"><a id="__codelineno-78-1" name="__codelineno-78-1" href="#__codelineno-78-1"></a>Usage: history [COUNT | -c | -d OFFSET | -a [FILE] | -w [FILE] | -r [FILE] | -n [FILE] | -s ARG... | -p ARG...]
+</span><span id="__span-78-2"><a id="__codelineno-78-2" name="__codelineno-78-2" href="#__codelineno-78-2"></a>Display or manipulate command history.
+</span><span id="__span-78-3"><a id="__codelineno-78-3" name="__codelineno-78-3" href="#__codelineno-78-3"></a>  -c           clear the history list
+</span><span id="__span-78-4"><a id="__codelineno-78-4" name="__codelineno-78-4" href="#__codelineno-78-4"></a>  -d OFFSET    delete the history entry at OFFSET
+</span><span id="__span-78-5"><a id="__codelineno-78-5" name="__codelineno-78-5" href="#__codelineno-78-5"></a>  -a [FILE]    append new history lines to FILE
+</span><span id="__span-78-6"><a id="__codelineno-78-6" name="__codelineno-78-6" href="#__codelineno-78-6"></a>  -w [FILE]    write current history to FILE
+</span><span id="__span-78-7"><a id="__codelineno-78-7" name="__codelineno-78-7" href="#__codelineno-78-7"></a>  -r [FILE]    read history from FILE and append to list
+</span><span id="__span-78-8"><a id="__codelineno-78-8" name="__codelineno-78-8" href="#__codelineno-78-8"></a>  -n [FILE]    read unread lines from FILE and append to list
+</span><span id="__span-78-9"><a id="__codelineno-78-9" name="__codelineno-78-9" href="#__codelineno-78-9"></a>  -s ARG...    append ARG... to history as a single entry
+</span><span id="__span-78-10"><a id="__codelineno-78-10" name="__codelineno-78-10" href="#__codelineno-78-10"></a>  -p ARG...    display ARG... without storing in history
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-79-1"><a id="__codelineno-79-1" name="__codelineno-79-1" href="#__codelineno-79-1"></a><span class="nb">history</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it displays history. Returns nonzero on an error.</p>
+<h2 id="hook">hook</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-80-1"><a id="__codelineno-80-1" name="__codelineno-80-1" href="#__codelineno-80-1"></a>Usage: hook add|remove|list|clear [hook_type] [function_name]
+</span><span id="__span-80-2"><a id="__codelineno-80-2" name="__codelineno-80-2" href="#__codelineno-80-2"></a>Manage shell hooks for custom behavior.
+</span><span id="__span-80-3"><a id="__codelineno-80-3" name="__codelineno-80-3" href="#__codelineno-80-3"></a>
+</span><span id="__span-80-4"><a id="__codelineno-80-4" name="__codelineno-80-4" href="#__codelineno-80-4"></a>Hook types:
+</span><span id="__span-80-5"><a id="__codelineno-80-5" name="__codelineno-80-5" href="#__codelineno-80-5"></a>  precmd   - Run before displaying the prompt
+</span><span id="__span-80-6"><a id="__codelineno-80-6" name="__codelineno-80-6" href="#__codelineno-80-6"></a>  preexec  - Run before executing a command
+</span><span id="__span-80-7"><a id="__codelineno-80-7" name="__codelineno-80-7" href="#__codelineno-80-7"></a>  chpwd    - Run after changing directory
+</span><span id="__span-80-8"><a id="__codelineno-80-8" name="__codelineno-80-8" href="#__codelineno-80-8"></a>  idle     - Run after the configured terminal inactivity timeout
+</span><span id="__span-80-9"><a id="__codelineno-80-9" name="__codelineno-80-9" href="#__codelineno-80-9"></a>
+</span><span id="__span-80-10"><a id="__codelineno-80-10" name="__codelineno-80-10" href="#__codelineno-80-10"></a>Commands:
+</span><span id="__span-80-11"><a id="__codelineno-80-11" name="__codelineno-80-11" href="#__codelineno-80-11"></a>  hook add &lt;type&gt; &lt;function&gt;    - Register a function as a hook
+</span><span id="__span-80-12"><a id="__codelineno-80-12" name="__codelineno-80-12" href="#__codelineno-80-12"></a>  hook remove &lt;type&gt; &lt;function&gt; - Unregister a function
+</span><span id="__span-80-13"><a id="__codelineno-80-13" name="__codelineno-80-13" href="#__codelineno-80-13"></a>  hook list [type]              - List registered hooks
+</span><span id="__span-80-14"><a id="__codelineno-80-14" name="__codelineno-80-14" href="#__codelineno-80-14"></a>  hook clear &lt;type&gt;             - Clear all hooks of a type
+</span><span id="__span-80-15"><a id="__codelineno-80-15" name="__codelineno-80-15" href="#__codelineno-80-15"></a>
+</span><span id="__span-80-16"><a id="__codelineno-80-16" name="__codelineno-80-16" href="#__codelineno-80-16"></a>Example:
+</span><span id="__span-80-17"><a id="__codelineno-80-17" name="__codelineno-80-17" href="#__codelineno-80-17"></a>  function my_precmd() { echo "Ready for command"; }
+</span><span id="__span-80-18"><a id="__codelineno-80-18" name="__codelineno-80-18" href="#__codelineno-80-18"></a>  hook add precmd my_precmd
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-81-1"><a id="__codelineno-81-1" name="__codelineno-81-1" href="#__codelineno-81-1"></a>hook<span class="w"> </span>list
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns 0 on success or nonzero on an error.</p>
+<h2 id="jobname">jobname</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-82-1"><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a>Usage: jobname JOB_SPEC NEW_NAME
+</span><span id="__span-82-2"><a id="__codelineno-82-2" name="__codelineno-82-2" href="#__codelineno-82-2"></a>       jobname JOB_SPEC [-c|--clear]
+</span><span id="__span-82-3"><a id="__codelineno-82-3" name="__codelineno-82-3" href="#__codelineno-82-3"></a>Assign a temporary display name to a job, or clear it.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-83-1"><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a>jobname<span class="w"> </span>%1<span class="w"> </span>example
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns 0 on success or nonzero for an invalid job or name.</p>
+<h2 id="jobs">jobs</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-84-1"><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a>Usage: jobs [-lprs] [JOB_SPEC|PID ...]
+</span><span id="__span-84-2"><a id="__codelineno-84-2" name="__codelineno-84-2" href="#__codelineno-84-2"></a>List jobs.
+</span><span id="__span-84-3"><a id="__codelineno-84-3" name="__codelineno-84-3" href="#__codelineno-84-3"></a>  -l  Show process-group leaders and status
+</span><span id="__span-84-4"><a id="__codelineno-84-4" name="__codelineno-84-4" href="#__codelineno-84-4"></a>  -p  Print process-group leaders only
+</span><span id="__span-84-5"><a id="__codelineno-84-5" name="__codelineno-84-5" href="#__codelineno-84-5"></a>  -r  Show running jobs only
+</span><span id="__span-84-6"><a id="__codelineno-84-6" name="__codelineno-84-6" href="#__codelineno-84-6"></a>  -s  Show stopped jobs only
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-85-1"><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a><span class="nb">jobs</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it lists jobs. Returns nonzero on an error.</p>
+<h2 id="kill">kill</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-86-1"><a id="__codelineno-86-1" name="__codelineno-86-1" href="#__codelineno-86-1"></a>Usage: kill [-s SIGNAL|-n SIGNUM|-SIGNAL] ID ...
+</span><span id="__span-86-2"><a id="__codelineno-86-2" name="__codelineno-86-2" href="#__codelineno-86-2"></a>       kill -l [SIGNAL | EXIT_STATUS]
+</span><span id="__span-86-3"><a id="__codelineno-86-3" name="__codelineno-86-3" href="#__codelineno-86-3"></a>Send a signal to processes or jobs.
+</span><span id="__span-86-4"><a id="__codelineno-86-4" name="__codelineno-86-4" href="#__codelineno-86-4"></a>  -s SIGNAL  Specify a signal by name or number
+</span><span id="__span-86-5"><a id="__codelineno-86-5" name="__codelineno-86-5" href="#__codelineno-86-5"></a>  -n SIGNUM  Specify a signal number
+</span><span id="__span-86-6"><a id="__codelineno-86-6" name="__codelineno-86-6" href="#__codelineno-86-6"></a>  -SIGNAL    Specify a signal by name or number
+</span><span id="__span-86-7"><a id="__codelineno-86-7" name="__codelineno-86-7" href="#__codelineno-86-7"></a>  -l          List signals or translate a signal operand
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-87-1"><a id="__codelineno-87-1" name="__codelineno-87-1" href="#__codelineno-87-1"></a><span class="nb">kill</span><span class="w"> </span>-l
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it lists signal names. Returns nonzero on an error.</p>
+<h2 id="let">let</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-88-1"><a id="__codelineno-88-1" name="__codelineno-88-1" href="#__codelineno-88-1"></a>Usage: let ARG [ARG ...]
+</span><span id="__span-88-2"><a id="__codelineno-88-2" name="__codelineno-88-2" href="#__codelineno-88-2"></a>Evaluate arithmetic expressions.
+</span><span id="__span-88-3"><a id="__codelineno-88-3" name="__codelineno-88-3" href="#__codelineno-88-3"></a>Returns 0 if the last expression evaluates to non-zero, otherwise 1.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-89-1"><a id="__codelineno-89-1" name="__codelineno-89-1" href="#__codelineno-89-1"></a><span class="nb">let</span><span class="w"> </span><span class="s1">'count = 1 + 2'</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns 0 if the last expression is nonzero. Returns 1 if the last expression is zero.</p>
+<h2 id="local">local</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-90-1"><a id="__codelineno-90-1" name="__codelineno-90-1" href="#__codelineno-90-1"></a>Usage: local [-aAIilnprux] NAME[=VALUE] ...
+</span><span id="__span-90-2"><a id="__codelineno-90-2" name="__codelineno-90-2" href="#__codelineno-90-2"></a>Define local variables within a function scope.
+</span><span id="__span-90-3"><a id="__codelineno-90-3" name="__codelineno-90-3" href="#__codelineno-90-3"></a>Attributes: -a indexed array, -A associative array, -n nameref,
+</span><span id="__span-90-4"><a id="__codelineno-90-4" name="__codelineno-90-4" href="#__codelineno-90-4"></a>            -i integer, -l lowercase, -u uppercase,
+</span><span id="__span-90-5"><a id="__codelineno-90-5" name="__codelineno-90-5" href="#__codelineno-90-5"></a>            -r readonly, -x exported.
+</span><span id="__span-90-6"><a id="__codelineno-90-6" name="__codelineno-90-6" href="#__codelineno-90-6"></a>-I inherits the value and attributes from the previous scope.
+</span><span id="__span-90-7"><a id="__codelineno-90-7" name="__codelineno-90-7" href="#__codelineno-90-7"></a>-p prints local variables.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-91-1"><a id="__codelineno-91-1" name="__codelineno-91-1" href="#__codelineno-91-1"></a>f<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span><span class="nb">local</span><span class="w"> </span><span class="nv">value</span><span class="o">=</span>ok<span class="p">;</span><span class="w"> </span><span class="o">}</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it declares a function-local variable. Returns nonzero outside a function or on an error.</p>
+<h2 id="logout">logout</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-92-1"><a id="__codelineno-92-1" name="__codelineno-92-1" href="#__codelineno-92-1"></a>Usage: logout [N]
+</span><span id="__span-92-2"><a id="__codelineno-92-2" name="__codelineno-92-2" href="#__codelineno-92-2"></a>Exit a login shell.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-93-1"><a id="__codelineno-93-1" name="__codelineno-93-1" href="#__codelineno-93-1"></a><span class="nb">logout</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Exits a login shell with the requested status. Returns nonzero outside a login shell.</p>
+<h2 id="mapfile">mapfile</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-94-1"><a id="__codelineno-94-1" name="__codelineno-94-1" href="#__codelineno-94-1"></a>Usage: mapfile [-d delim] [-n count] [-O origin] [-s count] [-t] [-u fd] [array]
+</span><span id="__span-94-2"><a id="__codelineno-94-2" name="__codelineno-94-2" href="#__codelineno-94-2"></a>Read lines from standard input or a file descriptor into an indexed array.
+</span><span id="__span-94-3"><a id="__codelineno-94-3" name="__codelineno-94-3" href="#__codelineno-94-3"></a>  -d DELIM   Terminate records with DELIM (default newline)
+</span><span id="__span-94-4"><a id="__codelineno-94-4" name="__codelineno-94-4" href="#__codelineno-94-4"></a>  -n COUNT   Read at most COUNT records (0 means all)
+</span><span id="__span-94-5"><a id="__codelineno-94-5" name="__codelineno-94-5" href="#__codelineno-94-5"></a>  -O ORIGIN  Begin assigning at index ORIGIN
+</span><span id="__span-94-6"><a id="__codelineno-94-6" name="__codelineno-94-6" href="#__codelineno-94-6"></a>  -s COUNT   Discard the first COUNT records
+</span><span id="__span-94-7"><a id="__codelineno-94-7" name="__codelineno-94-7" href="#__codelineno-94-7"></a>  -t         Remove a trailing DELIM from each record
+</span><span id="__span-94-8"><a id="__codelineno-94-8" name="__codelineno-94-8" href="#__codelineno-94-8"></a>  -u FD      Read from file descriptor FD instead of stdin
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-95-1"><a id="__codelineno-95-1" name="__codelineno-95-1" href="#__codelineno-95-1"></a>mapfile<span class="w"> </span>-t<span class="w"> </span>lines<span class="w"> </span><span class="o">&lt;&lt;&lt;</span><span class="w"> </span><span class="s1">$'one\ntwo'</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it reads lines into an array. Returns nonzero on invalid input.</p>
+<h2 id="popd">popd</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-96-1"><a id="__codelineno-96-1" name="__codelineno-96-1" href="#__codelineno-96-1"></a>Usage: popd [-n] [+N | -N]
+</span><span id="__span-96-2"><a id="__codelineno-96-2" name="__codelineno-96-2" href="#__codelineno-96-2"></a>Pop the top entry from the directory stack.
+</span><span id="__span-96-3"><a id="__codelineno-96-3" name="__codelineno-96-3" href="#__codelineno-96-3"></a>  -n  change only the stack, not the current directory
+</span><span id="__span-96-4"><a id="__codelineno-96-4" name="__codelineno-96-4" href="#__codelineno-96-4"></a>  +N  remove entry N from the left (zero-based)
+</span><span id="__span-96-5"><a id="__codelineno-96-5" name="__codelineno-96-5" href="#__codelineno-96-5"></a>  -N  remove entry N from the right (zero-based)
+</span><span id="__span-96-6"><a id="__codelineno-96-6" name="__codelineno-96-6" href="#__codelineno-96-6"></a>After a change, print the stack.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-97-1"><a id="__codelineno-97-1" name="__codelineno-97-1" href="#__codelineno-97-1"></a><span class="nb">popd</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it removes a directory from the stack and prints the stack. Returns nonzero on an error.</p>
+<h2 id="printf">printf</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-98-1"><a id="__codelineno-98-1" name="__codelineno-98-1" href="#__codelineno-98-1"></a>Usage: printf [-v VAR] [--] FORMAT [ARGUMENT]...
+</span><span id="__span-98-2"><a id="__codelineno-98-2" name="__codelineno-98-2" href="#__codelineno-98-2"></a>Format and print ARGUMENT(s) according to FORMAT.
+</span><span id="__span-98-3"><a id="__codelineno-98-3" name="__codelineno-98-3" href="#__codelineno-98-3"></a>
+</span><span id="__span-98-4"><a id="__codelineno-98-4" name="__codelineno-98-4" href="#__codelineno-98-4"></a>  -v VAR   store output in VAR without writing to standard output
+</span><span id="__span-98-5"><a id="__codelineno-98-5" name="__codelineno-98-5" href="#__codelineno-98-5"></a>FORMAT controls the output as in C printf. Interpreted sequences:
+</span><span id="__span-98-6"><a id="__codelineno-98-6" name="__codelineno-98-6" href="#__codelineno-98-6"></a>  \"       double quote
+</span><span id="__span-98-7"><a id="__codelineno-98-7" name="__codelineno-98-7" href="#__codelineno-98-7"></a>  \\       backslash
+</span><span id="__span-98-8"><a id="__codelineno-98-8" name="__codelineno-98-8" href="#__codelineno-98-8"></a>  \a       alert (BEL)
+</span><span id="__span-98-9"><a id="__codelineno-98-9" name="__codelineno-98-9" href="#__codelineno-98-9"></a>  \b       backspace
+</span><span id="__span-98-10"><a id="__codelineno-98-10" name="__codelineno-98-10" href="#__codelineno-98-10"></a>  \e, \E   escape
+</span><span id="__span-98-11"><a id="__codelineno-98-11" name="__codelineno-98-11" href="#__codelineno-98-11"></a>  \f       form feed
+</span><span id="__span-98-12"><a id="__codelineno-98-12" name="__codelineno-98-12" href="#__codelineno-98-12"></a>  \n       new line
+</span><span id="__span-98-13"><a id="__codelineno-98-13" name="__codelineno-98-13" href="#__codelineno-98-13"></a>  \r       carriage return
+</span><span id="__span-98-14"><a id="__codelineno-98-14" name="__codelineno-98-14" href="#__codelineno-98-14"></a>  \t       horizontal tab
+</span><span id="__span-98-15"><a id="__codelineno-98-15" name="__codelineno-98-15" href="#__codelineno-98-15"></a>  \v       vertical tab
+</span><span id="__span-98-16"><a id="__codelineno-98-16" name="__codelineno-98-16" href="#__codelineno-98-16"></a>  \NNN     byte with octal value NNN (1 to 3 digits)
+</span><span id="__span-98-17"><a id="__codelineno-98-17" name="__codelineno-98-17" href="#__codelineno-98-17"></a>  \xHH     byte with hexadecimal value HH (1 to 2 digits)
+</span><span id="__span-98-18"><a id="__codelineno-98-18" name="__codelineno-98-18" href="#__codelineno-98-18"></a>  \uHHHH   Unicode character with hex value HHHH (1 to 4 digits)
+</span><span id="__span-98-19"><a id="__codelineno-98-19" name="__codelineno-98-19" href="#__codelineno-98-19"></a>  \UHHHHHHHH Unicode character with hex value HHHHHHHH (1 to 8 digits)
+</span><span id="__span-98-20"><a id="__codelineno-98-20" name="__codelineno-98-20" href="#__codelineno-98-20"></a>
+</span><span id="__span-98-21"><a id="__codelineno-98-21" name="__codelineno-98-21" href="#__codelineno-98-21"></a>  %%       a single %
+</span><span id="__span-98-22"><a id="__codelineno-98-22" name="__codelineno-98-22" href="#__codelineno-98-22"></a>  %b       ARGUMENT as a string with '\' escapes interpreted
+</span><span id="__span-98-23"><a id="__codelineno-98-23" name="__codelineno-98-23" href="#__codelineno-98-23"></a>           In ARGUMENT, \c stops the output and \" is not a sequence.
+</span><span id="__span-98-24"><a id="__codelineno-98-24" name="__codelineno-98-24" href="#__codelineno-98-24"></a>  %q       ARGUMENT is printed in shell-quoted format
+</span><span id="__span-98-25"><a id="__codelineno-98-25" name="__codelineno-98-25" href="#__codelineno-98-25"></a>
+</span><span id="__span-98-26"><a id="__codelineno-98-26" name="__codelineno-98-26" href="#__codelineno-98-26"></a>All C format specifications ending with diouxXfeEgGaAcs are supported,
+</span><span id="__span-98-27"><a id="__codelineno-98-27" name="__codelineno-98-27" href="#__codelineno-98-27"></a>with ARGUMENTs converted to proper type first. Variable widths are handled.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-99-1"><a id="__codelineno-99-1" name="__codelineno-99-1" href="#__codelineno-99-1"></a><span class="nb">printf</span><span class="w"> </span><span class="s1">'%s\n'</span><span class="w"> </span>hello
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it writes the formatted text. Returns nonzero on a format or write error.</p>
+<h2 id="pushd">pushd</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-100-1"><a id="__codelineno-100-1" name="__codelineno-100-1" href="#__codelineno-100-1"></a>Usage: pushd [-n] [DIR | +N | -N]
+</span><span id="__span-100-2"><a id="__codelineno-100-2" name="__codelineno-100-2" href="#__codelineno-100-2"></a>Push the current directory on a stack.
+</span><span id="__span-100-3"><a id="__codelineno-100-3" name="__codelineno-100-3" href="#__codelineno-100-3"></a>  -n  change only the stack, not the current directory
+</span><span id="__span-100-4"><a id="__codelineno-100-4" name="__codelineno-100-4" href="#__codelineno-100-4"></a>  +N  turn the stack to put entry N from the left on top (zero-based)
+</span><span id="__span-100-5"><a id="__codelineno-100-5" name="__codelineno-100-5" href="#__codelineno-100-5"></a>  -N  turn the stack to put entry N from the right on top (zero-based)
+</span><span id="__span-100-6"><a id="__codelineno-100-6" name="__codelineno-100-6" href="#__codelineno-100-6"></a>With no arguments, swap the current directory with the top of the stack.
+</span><span id="__span-100-7"><a id="__codelineno-100-7" name="__codelineno-100-7" href="#__codelineno-100-7"></a>After a change, print the stack.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-101-1"><a id="__codelineno-101-1" name="__codelineno-101-1" href="#__codelineno-101-1"></a><span class="nb">pushd</span><span class="w"> </span>/tmp
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it changes the stack and prints it. Returns nonzero on an error.</p>
+<h2 id="pwd">pwd</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-102-1"><a id="__codelineno-102-1" name="__codelineno-102-1" href="#__codelineno-102-1"></a>Usage: pwd [OPTION]...
+</span><span id="__span-102-2"><a id="__codelineno-102-2" name="__codelineno-102-2" href="#__codelineno-102-2"></a>Print the current working directory.
+</span><span id="__span-102-3"><a id="__codelineno-102-3" name="__codelineno-102-3" href="#__codelineno-102-3"></a>
+</span><span id="__span-102-4"><a id="__codelineno-102-4" name="__codelineno-102-4" href="#__codelineno-102-4"></a>  -L, --logical   use PWD from environment, even if it contains symlinks
+</span><span id="__span-102-5"><a id="__codelineno-102-5" name="__codelineno-102-5" href="#__codelineno-102-5"></a>  -P, --physical  avoid all symlinks
+</span><span id="__span-102-6"><a id="__codelineno-102-6" name="__codelineno-102-6" href="#__codelineno-102-6"></a>  --version       print version information
+</span><span id="__span-102-7"><a id="__codelineno-102-7" name="__codelineno-102-7" href="#__codelineno-102-7"></a>
+</span><span id="__span-102-8"><a id="__codelineno-102-8" name="__codelineno-102-8" href="#__codelineno-102-8"></a>If no option is specified, -L is assumed.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-103-1"><a id="__codelineno-103-1" name="__codelineno-103-1" href="#__codelineno-103-1"></a><span class="nb">pwd</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it displays the current directory. Returns nonzero on an error.</p>
+<h2 id="quit">quit</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-104-1"><a id="__codelineno-104-1" name="__codelineno-104-1" href="#__codelineno-104-1"></a>Usage: quit [-f|--force] [--] [N]
+</span><span id="__span-104-2"><a id="__codelineno-104-2" name="__codelineno-104-2" href="#__codelineno-104-2"></a>Exit the shell with status N (default last command).
+</span><span id="__span-104-3"><a id="__codelineno-104-3" name="__codelineno-104-3" href="#__codelineno-104-3"></a>Use --force to bypass confirmation and run normal exit cleanup.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-105-1"><a id="__codelineno-105-1" name="__codelineno-105-1" href="#__codelineno-105-1"></a><span class="o">(</span>quit<span class="w"> </span><span class="m">0</span><span class="o">)</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Exits with the requested status or the previous command's status.</p>
+<h2 id="read">read</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-106-1"><a id="__codelineno-106-1" name="__codelineno-106-1" href="#__codelineno-106-1"></a>Usage: read [-ers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] [-t timeout] [-u fd] [name ...]
+</span><span id="__span-106-2"><a id="__codelineno-106-2" name="__codelineno-106-2" href="#__codelineno-106-2"></a>Read a line from standard input and split it into fields.
+</span><span id="__span-106-3"><a id="__codelineno-106-3" name="__codelineno-106-3" href="#__codelineno-106-3"></a>With no name or array, assign the record to REPLY without splitting it.
+</span><span id="__span-106-4"><a id="__codelineno-106-4" name="__codelineno-106-4" href="#__codelineno-106-4"></a>
+</span><span id="__span-106-5"><a id="__codelineno-106-5" name="__codelineno-106-5" href="#__codelineno-106-5"></a>Options:
+</span><span id="__span-106-6"><a id="__codelineno-106-6" name="__codelineno-106-6" href="#__codelineno-106-6"></a>  -r            do not allow backslashes to escape any characters
+</span><span id="__span-106-7"><a id="__codelineno-106-7" name="__codelineno-106-7" href="#__codelineno-106-7"></a>  -s            do not echo input coming from a terminal
+</span><span id="__span-106-8"><a id="__codelineno-106-8" name="__codelineno-106-8" href="#__codelineno-106-8"></a>  -e            accept for Bash scripts, the terminal supplies the line editing
+</span><span id="__span-106-9"><a id="__codelineno-106-9" name="__codelineno-106-9" href="#__codelineno-106-9"></a>  -i text       accept for Bash scripts, but fail with -e on a terminal
+</span><span id="__span-106-10"><a id="__codelineno-106-10" name="__codelineno-106-10" href="#__codelineno-106-10"></a>  -a array      assign each field to an array element
+</span><span id="__span-106-11"><a id="__codelineno-106-11" name="__codelineno-106-11" href="#__codelineno-106-11"></a>  -p prompt     output PROMPT without a trailing newline before reading
+</span><span id="__span-106-12"><a id="__codelineno-106-12" name="__codelineno-106-12" href="#__codelineno-106-12"></a>  -n nchars     read up to NCHARS characters before the delimiter
+</span><span id="__span-106-13"><a id="__codelineno-106-13" name="__codelineno-106-13" href="#__codelineno-106-13"></a>  -N nchars     read exactly NCHARS characters, ignoring the delimiter
+</span><span id="__span-106-14"><a id="__codelineno-106-14" name="__codelineno-106-14" href="#__codelineno-106-14"></a>  -d delim      continue until the first character of DELIM is read, rather than newline
+</span><span id="__span-106-15"><a id="__codelineno-106-15" name="__codelineno-106-15" href="#__codelineno-106-15"></a>  -t timeout    time out after TIMEOUT seconds (fractional allowed)
+</span><span id="__span-106-16"><a id="__codelineno-106-16" name="__codelineno-106-16" href="#__codelineno-106-16"></a>                A timeout of zero checks readiness without reading input.
+</span><span id="__span-106-17"><a id="__codelineno-106-17" name="__codelineno-106-17" href="#__codelineno-106-17"></a>  -u fd         read from file descriptor FD instead of standard input
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-107-1"><a id="__codelineno-107-1" name="__codelineno-107-1" href="#__codelineno-107-1"></a><span class="nb">read</span><span class="w"> </span>name
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it reads input. Returns nonzero at end of input or on an error.</p>
+<h2 id="readarray">readarray</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-108-1"><a id="__codelineno-108-1" name="__codelineno-108-1" href="#__codelineno-108-1"></a>Usage: readarray [-d delim] [-n count] [-O origin] [-s count] [-t] [-u fd] [array]
+</span><span id="__span-108-2"><a id="__codelineno-108-2" name="__codelineno-108-2" href="#__codelineno-108-2"></a>Read lines from standard input or a file descriptor into an indexed array.
+</span><span id="__span-108-3"><a id="__codelineno-108-3" name="__codelineno-108-3" href="#__codelineno-108-3"></a>  -d DELIM   Terminate records with DELIM (default newline)
+</span><span id="__span-108-4"><a id="__codelineno-108-4" name="__codelineno-108-4" href="#__codelineno-108-4"></a>  -n COUNT   Read at most COUNT records (0 means all)
+</span><span id="__span-108-5"><a id="__codelineno-108-5" name="__codelineno-108-5" href="#__codelineno-108-5"></a>  -O ORIGIN  Begin assigning at index ORIGIN
+</span><span id="__span-108-6"><a id="__codelineno-108-6" name="__codelineno-108-6" href="#__codelineno-108-6"></a>  -s COUNT   Discard the first COUNT records
+</span><span id="__span-108-7"><a id="__codelineno-108-7" name="__codelineno-108-7" href="#__codelineno-108-7"></a>  -t         Remove a trailing DELIM from each record
+</span><span id="__span-108-8"><a id="__codelineno-108-8" name="__codelineno-108-8" href="#__codelineno-108-8"></a>  -u FD      Read from file descriptor FD instead of stdin
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-109-1"><a id="__codelineno-109-1" name="__codelineno-109-1" href="#__codelineno-109-1"></a>readarray<span class="w"> </span>-t<span class="w"> </span>lines<span class="w"> </span><span class="o">&lt;&lt;&lt;</span><span class="w"> </span><span class="s1">$'one\ntwo'</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it reads lines into an array. Returns nonzero on invalid input.</p>
+<h2 id="readonly">readonly</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-110-1"><a id="__codelineno-110-1" name="__codelineno-110-1" href="#__codelineno-110-1"></a>Usage: readonly [-pf] NAME[=VALUE] ...
+</span><span id="__span-110-2"><a id="__codelineno-110-2" name="__codelineno-110-2" href="#__codelineno-110-2"></a>Mark shell variables as readonly and optionally assign values.
+</span><span id="__span-110-3"><a id="__codelineno-110-3" name="__codelineno-110-3" href="#__codelineno-110-3"></a>-p prints readonly variables.
+</span><span id="__span-110-4"><a id="__codelineno-110-4" name="__codelineno-110-4" href="#__codelineno-110-4"></a>-f operates on shell functions instead of variables.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-111-1"><a id="__codelineno-111-1" name="__codelineno-111-1" href="#__codelineno-111-1"></a><span class="nb">readonly</span><span class="w"> </span><span class="nv">SITE</span><span class="o">=</span><span class="nb">local</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it marks the variable read-only. Returns nonzero on an error.</p>
+<h2 id="restart">restart</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-112-1"><a id="__codelineno-112-1" name="__codelineno-112-1" href="#__codelineno-112-1"></a>Usage: restart [-n|--no-flags]
+</span><span id="__span-112-2"><a id="__codelineno-112-2" name="__codelineno-112-2" href="#__codelineno-112-2"></a>Re-exec the current cjsh process.
+</span><span id="__span-112-3"><a id="__codelineno-112-3" name="__codelineno-112-3" href="#__codelineno-112-3"></a>By default, restart reuses the shell's original startup arguments.
+</span><span id="__span-112-4"><a id="__codelineno-112-4" name="__codelineno-112-4" href="#__codelineno-112-4"></a>Use --no-flags to relaunch as plain cjsh with no original startup arguments.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-113-1"><a id="__codelineno-113-1" name="__codelineno-113-1" href="#__codelineno-113-1"></a>restart<span class="w"> </span>--help
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when the restart command succeeds. Returns nonzero on an error.</p>
+<h2 id="return">return</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-114-1"><a id="__codelineno-114-1" name="__codelineno-114-1" href="#__codelineno-114-1"></a>Usage: return [--] [N]
+</span><span id="__span-114-2"><a id="__codelineno-114-2" name="__codelineno-114-2" href="#__codelineno-114-2"></a>Exit a function with status N (default uses last command status).
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-115-1"><a id="__codelineno-115-1" name="__codelineno-115-1" href="#__codelineno-115-1"></a>check<span class="o">()</span><span class="w"> </span><span class="o">{</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="m">0</span><span class="p">;</span><span class="w"> </span><span class="o">}</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns the requested status or the previous status. Requires a function or sourced file.</p>
+<h2 id="set">set</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-116-1"><a id="__codelineno-116-1" name="__codelineno-116-1" href="#__codelineno-116-1"></a>Usage: set [-+abBCEefhHmnuvx] [-+o [option]] [--|-] [ARG ...]
+</span><span id="__span-116-2"><a id="__codelineno-116-2" name="__codelineno-116-2" href="#__codelineno-116-2"></a>Set or unset shell options and positional parameters.
+</span><span id="__span-116-3"><a id="__codelineno-116-3" name="__codelineno-116-3" href="#__codelineno-116-3"></a>
+</span><span id="__span-116-4"><a id="__codelineno-116-4" name="__codelineno-116-4" href="#__codelineno-116-4"></a>Options:
+</span><span id="__span-116-5"><a id="__codelineno-116-5" name="__codelineno-116-5" href="#__codelineno-116-5"></a>  -a              Auto-export modified variables (allexport)
+</span><span id="__span-116-6"><a id="__codelineno-116-6" name="__codelineno-116-6" href="#__codelineno-116-6"></a>  -b              Report background job status immediately (notify)
+</span><span id="__span-116-7"><a id="__codelineno-116-7" name="__codelineno-116-7" href="#__codelineno-116-7"></a>  -B              Enable brace expansion (braceexpand)
+</span><span id="__span-116-8"><a id="__codelineno-116-8" name="__codelineno-116-8" href="#__codelineno-116-8"></a>  -C              Prevent file overwriting (noclobber)
+</span><span id="__span-116-9"><a id="__codelineno-116-9" name="__codelineno-116-9" href="#__codelineno-116-9"></a>  -E              Inherit the ERR trap in functions and subshells (errtrace)
+</span><span id="__span-116-10"><a id="__codelineno-116-10" name="__codelineno-116-10" href="#__codelineno-116-10"></a>  -e              Exit on error (errexit)
+</span><span id="__span-116-11"><a id="__codelineno-116-11" name="__codelineno-116-11" href="#__codelineno-116-11"></a>  -f              Disable pathname expansion (noglob)
+</span><span id="__span-116-12"><a id="__codelineno-116-12" name="__codelineno-116-12" href="#__codelineno-116-12"></a>  -h              Cache command locations during lookup (hashall)
+</span><span id="__span-116-13"><a id="__codelineno-116-13" name="__codelineno-116-13" href="#__codelineno-116-13"></a>  -H              Enable ! style history expansion (histexpand)
+</span><span id="__span-116-14"><a id="__codelineno-116-14" name="__codelineno-116-14" href="#__codelineno-116-14"></a>  -m              Enable job-control monitor mode (monitor)
+</span><span id="__span-116-15"><a id="__codelineno-116-15" name="__codelineno-116-15" href="#__codelineno-116-15"></a>  -n              Read commands without executing them (noexec)
+</span><span id="__span-116-16"><a id="__codelineno-116-16" name="__codelineno-116-16" href="#__codelineno-116-16"></a>  -u              Treat unset variables as errors (nounset)
+</span><span id="__span-116-17"><a id="__codelineno-116-17" name="__codelineno-116-17" href="#__codelineno-116-17"></a>  -v              Print shell input lines as they are read (verbose)
+</span><span id="__span-116-18"><a id="__codelineno-116-18" name="__codelineno-116-18" href="#__codelineno-116-18"></a>  -x              Print commands before execution (xtrace)
+</span><span id="__span-116-19"><a id="__codelineno-116-19" name="__codelineno-116-19" href="#__codelineno-116-19"></a>  -o [option]     Enable option by name (or list current settings)
+</span><span id="__span-116-20"><a id="__codelineno-116-20" name="__codelineno-116-20" href="#__codelineno-116-20"></a>  +o [option]     Disable option by name (or print reusable commands)
+</span><span id="__span-116-21"><a id="__codelineno-116-21" name="__codelineno-116-21" href="#__codelineno-116-21"></a>                  Named options include pipefail, ignoreeof, nolog, vi, emacs
+</span><span id="__span-116-22"><a id="__codelineno-116-22" name="__codelineno-116-22" href="#__codelineno-116-22"></a>                  Use shopt for globstar, huponexit, extglob, and glob options
+</span><span id="__span-116-23"><a id="__codelineno-116-23" name="__codelineno-116-23" href="#__codelineno-116-23"></a>  +&lt;option&gt;       Disable the specified short option
+</span><span id="__span-116-24"><a id="__codelineno-116-24" name="__codelineno-116-24" href="#__codelineno-116-24"></a>  -               Disable -x and -v, then set positional parameters if given
+</span><span id="__span-116-25"><a id="__codelineno-116-25" name="__codelineno-116-25" href="#__codelineno-116-25"></a>  --              End options, then set positional parameters $1, $2, ...
+</span><span id="__span-116-26"><a id="__codelineno-116-26" name="__codelineno-116-26" href="#__codelineno-116-26"></a>
+</span><span id="__span-116-27"><a id="__codelineno-116-27" name="__codelineno-116-27" href="#__codelineno-116-27"></a>With no arguments, print all shell variables in reusable format.
+</span><span id="__span-116-28"><a id="__codelineno-116-28" name="__codelineno-116-28" href="#__codelineno-116-28"></a>
+</span><span id="__span-116-29"><a id="__codelineno-116-29" name="__codelineno-116-29" href="#__codelineno-116-29"></a>Special options:
+</span><span id="__span-116-30"><a id="__codelineno-116-30" name="__codelineno-116-30" href="#__codelineno-116-30"></a>  --errexit-severity=LEVEL  Set errexit sensitivity level
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-117-1"><a id="__codelineno-117-1" name="__codelineno-117-1" href="#__codelineno-117-1"></a><span class="nb">set</span><span class="w"> </span>-o
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it displays or changes shell settings. Returns nonzero on invalid input.</p>
+<h2 id="shift">shift</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-118-1"><a id="__codelineno-118-1" name="__codelineno-118-1" href="#__codelineno-118-1"></a>Usage: shift [--] [N]
+</span><span id="__span-118-2"><a id="__codelineno-118-2" name="__codelineno-118-2" href="#__codelineno-118-2"></a>Discard the first N positional parameters (default 1).
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-119-1"><a id="__codelineno-119-1" name="__codelineno-119-1" href="#__codelineno-119-1"></a><span class="nb">shift</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it shifts positional parameters. Returns nonzero when too few parameters remain.</p>
+<h2 id="shopt">shopt</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-120-1"><a id="__codelineno-120-1" name="__codelineno-120-1" href="#__codelineno-120-1"></a>Usage: shopt [-pqsu] [-o] [NAME ...]
+</span><span id="__span-120-2"><a id="__codelineno-120-2" name="__codelineno-120-2" href="#__codelineno-120-2"></a>  -p  Print commands that restore the current settings.
+</span><span id="__span-120-3"><a id="__codelineno-120-3" name="__codelineno-120-3" href="#__codelineno-120-3"></a>  -q  Check the settings silently.
+</span><span id="__span-120-4"><a id="__codelineno-120-4" name="__codelineno-120-4" href="#__codelineno-120-4"></a>  -s  Enable named options or list enabled options.
+</span><span id="__span-120-5"><a id="__codelineno-120-5" name="__codelineno-120-5" href="#__codelineno-120-5"></a>  -u  Disable named options or list disabled options.
+</span><span id="__span-120-6"><a id="__codelineno-120-6" name="__codelineno-120-6" href="#__codelineno-120-6"></a>  -o  Use the options from set -o.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-121-1"><a id="__codelineno-121-1" name="__codelineno-121-1" href="#__codelineno-121-1"></a><span class="nb">shopt</span><span class="w"> </span>-q<span class="w"> </span>extglob
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+A query returns 0 if all named options are on. A disabled or unknown option returns 1.</p>
+<h2 id="source">source</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-122-1"><a id="__codelineno-122-1" name="__codelineno-122-1" href="#__codelineno-122-1"></a>Usage: source [-p PATH] [--] FILE [ARG ...]
+</span><span id="__span-122-2"><a id="__codelineno-122-2" name="__codelineno-122-2" href="#__codelineno-122-2"></a>Execute commands from FILE in the current shell environment.
+</span><span id="__span-122-3"><a id="__codelineno-122-3" name="__codelineno-122-3" href="#__codelineno-122-3"></a>  -p PATH  find FILE in the directories of PATH, not of $PATH
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-123-1"><a id="__codelineno-123-1" name="__codelineno-123-1" href="#__codelineno-123-1"></a><span class="nb">source</span><span class="w"> </span>./setup.sh
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns the sourced file's status. Returns nonzero if the file cannot be read.</p>
+<h2 id="suspend">suspend</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-124-1"><a id="__codelineno-124-1" name="__codelineno-124-1" href="#__codelineno-124-1"></a>Usage: suspend [-f]
+</span><span id="__span-124-2"><a id="__codelineno-124-2" name="__codelineno-124-2" href="#__codelineno-124-2"></a>Suspend this interactive shell until continued.
+</span><span id="__span-124-3"><a id="__codelineno-124-3" name="__codelineno-124-3" href="#__codelineno-124-3"></a>-f allows suspension of a login shell.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-125-1"><a id="__codelineno-125-1" name="__codelineno-125-1" href="#__codelineno-125-1"></a><span class="nb">suspend</span><span class="w"> </span>--help
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when the command succeeds. Returns nonzero if it cannot suspend the shell.</p>
+<h2 id="test">test</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-126-1"><a id="__codelineno-126-1" name="__codelineno-126-1" href="#__codelineno-126-1"></a>Usage: test EXPRESSION
+</span><span id="__span-126-2"><a id="__codelineno-126-2" name="__codelineno-126-2" href="#__codelineno-126-2"></a>Check a file, string, or integer expression.
+</span><span id="__span-126-3"><a id="__codelineno-126-3" name="__codelineno-126-3" href="#__codelineno-126-3"></a>  -e, -a                       Check whether a path exists.
+</span><span id="__span-126-4"><a id="__codelineno-126-4" name="__codelineno-126-4" href="#__codelineno-126-4"></a>  -f, -d, -s                   Check for a regular file, directory, or nonzero size.
+</span><span id="__span-126-5"><a id="__codelineno-126-5" name="__codelineno-126-5" href="#__codelineno-126-5"></a>  -r, -w, -x                   Check read, write, or execute access.
+</span><span id="__span-126-6"><a id="__codelineno-126-6" name="__codelineno-126-6" href="#__codelineno-126-6"></a>  -L, -h                       Check for a symbolic link.
+</span><span id="__span-126-7"><a id="__codelineno-126-7" name="__codelineno-126-7" href="#__codelineno-126-7"></a>  -p, -S                       Check for a FIFO or socket.
+</span><span id="__span-126-8"><a id="__codelineno-126-8" name="__codelineno-126-8" href="#__codelineno-126-8"></a>  -b, -c                       Check for a block or character device.
+</span><span id="__span-126-9"><a id="__codelineno-126-9" name="__codelineno-126-9" href="#__codelineno-126-9"></a>  -u, -g, -k                   Check the setuid, setgid, or sticky bit.
+</span><span id="__span-126-10"><a id="__codelineno-126-10" name="__codelineno-126-10" href="#__codelineno-126-10"></a>  -O, -G                       Check for the effective user or group as owner.
+</span><span id="__span-126-11"><a id="__codelineno-126-11" name="__codelineno-126-11" href="#__codelineno-126-11"></a>  -N                           Check for changes since the last read.
+</span><span id="__span-126-12"><a id="__codelineno-126-12" name="__codelineno-126-12" href="#__codelineno-126-12"></a>  -t FD                        Check whether FD refers to a terminal.
+</span><span id="__span-126-13"><a id="__codelineno-126-13" name="__codelineno-126-13" href="#__codelineno-126-13"></a>  -ef, -nt, -ot                Compare file identity, newer time, or older time.
+</span><span id="__span-126-14"><a id="__codelineno-126-14" name="__codelineno-126-14" href="#__codelineno-126-14"></a>  -z STRING, -n STRING         Check for empty or nonempty strings.
+</span><span id="__span-126-15"><a id="__codelineno-126-15" name="__codelineno-126-15" href="#__codelineno-126-15"></a>  =, ==, !=, '&lt;', '&gt;'          Compare strings. Quote the angle brackets.
+</span><span id="__span-126-16"><a id="__codelineno-126-16" name="__codelineno-126-16" href="#__codelineno-126-16"></a>  -eq, -ne, -lt, -le, -gt, -ge  Compare integers.
+</span><span id="__span-126-17"><a id="__codelineno-126-17" name="__codelineno-126-17" href="#__codelineno-126-17"></a>  ! EXPRESSION                 Negate the result.
+</span><span id="__span-126-18"><a id="__codelineno-126-18" name="__codelineno-126-18" href="#__codelineno-126-18"></a>  -a, -o                       Combine two expressions with AND or OR.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-127-1"><a id="__codelineno-127-1" name="__codelineno-127-1" href="#__codelineno-127-1"></a><span class="nb">test</span><span class="w"> </span>-n<span class="w"> </span><span class="s2">"</span><span class="nv">$HOME</span><span class="s2">"</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns 0 for true, 1 for false, or 2 for invalid syntax.</p>
+<h2 id="times">times</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-128-1"><a id="__codelineno-128-1" name="__codelineno-128-1" href="#__codelineno-128-1"></a>Usage: times
+</span><span id="__span-128-2"><a id="__codelineno-128-2" name="__codelineno-128-2" href="#__codelineno-128-2"></a>Print accumulated process times for the shell and its children.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-129-1"><a id="__codelineno-129-1" name="__codelineno-129-1" href="#__codelineno-129-1"></a><span class="nb">times</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it displays process times. Returns nonzero on an error.</p>
+<h2 id="trap">trap</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-130-1"><a id="__codelineno-130-1" name="__codelineno-130-1" href="#__codelineno-130-1"></a>Usage: trap [ARG] [SIGNAL ...]
+</span><span id="__span-130-2"><a id="__codelineno-130-2" name="__codelineno-130-2" href="#__codelineno-130-2"></a>       trap -l
+</span><span id="__span-130-3"><a id="__codelineno-130-3" name="__codelineno-130-3" href="#__codelineno-130-3"></a>       trap -p
+</span><span id="__span-130-4"><a id="__codelineno-130-4" name="__codelineno-130-4" href="#__codelineno-130-4"></a>Set a command to execute when SIGNAL is received.
+</span><span id="__span-130-5"><a id="__codelineno-130-5" name="__codelineno-130-5" href="#__codelineno-130-5"></a>With no arguments or with -p, list active traps. -l lists available signals.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-131-1"><a id="__codelineno-131-1" name="__codelineno-131-1" href="#__codelineno-131-1"></a><span class="nb">trap</span><span class="w"> </span><span class="s1">'echo done'</span><span class="w"> </span>EXIT
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it sets the trap. Returns nonzero on invalid input.</p>
+<h2 id="true">true</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-132-1"><a id="__codelineno-132-1" name="__codelineno-132-1" href="#__codelineno-132-1"></a>Usage: true
+</span><span id="__span-132-2"><a id="__codelineno-132-2" name="__codelineno-132-2" href="#__codelineno-132-2"></a>Return a successful status (exit code 0).
+</span><span id="__span-132-3"><a id="__codelineno-132-3" name="__codelineno-132-3" href="#__codelineno-132-3"></a>Any additional arguments are ignored.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-133-1"><a id="__codelineno-133-1" name="__codelineno-133-1" href="#__codelineno-133-1"></a><span class="nb">true</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Always returns status 0.</p>
+<h2 id="type">type</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-134-1"><a id="__codelineno-134-1" name="__codelineno-134-1" href="#__codelineno-134-1"></a>Usage: type [-afptP] NAME [NAME ...]
+</span><span id="__span-134-2"><a id="__codelineno-134-2" name="__codelineno-134-2" href="#__codelineno-134-2"></a>Display how the shell resolves each NAME.
+</span><span id="__span-134-3"><a id="__codelineno-134-3" name="__codelineno-134-3" href="#__codelineno-134-3"></a>  -a       List all matching command types.
+</span><span id="__span-134-4"><a id="__codelineno-134-4" name="__codelineno-134-4" href="#__codelineno-134-4"></a>  -f       Skip keywords, functions, and aliases.
+</span><span id="__span-134-5"><a id="__codelineno-134-5" name="__codelineno-134-5" href="#__codelineno-134-5"></a>  -p, -P   Search executable paths.
+</span><span id="__span-134-6"><a id="__codelineno-134-6" name="__codelineno-134-6" href="#__codelineno-134-6"></a>  -t       Print the command type only.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-135-1"><a id="__codelineno-135-1" name="__codelineno-135-1" href="#__codelineno-135-1"></a><span class="nb">type</span><span class="w"> </span><span class="nb">cd</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it identifies the name. Returns nonzero when the name is not found.</p>
+<h2 id="typeset">typeset</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-136-1"><a id="__codelineno-136-1" name="__codelineno-136-1" href="#__codelineno-136-1"></a>Usage: typeset [-aAcFfgIilnprxu] [NAME[=VALUE] ...]
+</span><span id="__span-136-2"><a id="__codelineno-136-2" name="__codelineno-136-2" href="#__codelineno-136-2"></a>Set variable attributes and values.
+</span><span id="__span-136-3"><a id="__codelineno-136-3" name="__codelineno-136-3" href="#__codelineno-136-3"></a>-a declare indexed arrays.
+</span><span id="__span-136-4"><a id="__codelineno-136-4" name="__codelineno-136-4" href="#__codelineno-136-4"></a>-A declare associative arrays.
+</span><span id="__span-136-5"><a id="__codelineno-136-5" name="__codelineno-136-5" href="#__codelineno-136-5"></a>-i treat values as integers.
+</span><span id="__span-136-6"><a id="__codelineno-136-6" name="__codelineno-136-6" href="#__codelineno-136-6"></a>-l convert values to lowercase on assignment.
+</span><span id="__span-136-7"><a id="__codelineno-136-7" name="__codelineno-136-7" href="#__codelineno-136-7"></a>-u convert values to uppercase on assignment.
+</span><span id="__span-136-8"><a id="__codelineno-136-8" name="__codelineno-136-8" href="#__codelineno-136-8"></a>-c capitalize values on assignment.
+</span><span id="__span-136-9"><a id="__codelineno-136-9" name="__codelineno-136-9" href="#__codelineno-136-9"></a>-I inherit the value and attributes of the previous scope.
+</span><span id="__span-136-10"><a id="__codelineno-136-10" name="__codelineno-136-10" href="#__codelineno-136-10"></a>-n make names references to variables.
+</span><span id="__span-136-11"><a id="__codelineno-136-11" name="__codelineno-136-11" href="#__codelineno-136-11"></a>-f/-F operate on shell functions.
+</span><span id="__span-136-12"><a id="__codelineno-136-12" name="__codelineno-136-12" href="#__codelineno-136-12"></a>-g force global scope inside functions.
+</span><span id="__span-136-13"><a id="__codelineno-136-13" name="__codelineno-136-13" href="#__codelineno-136-13"></a>-p print declarations.
+</span><span id="__span-136-14"><a id="__codelineno-136-14" name="__codelineno-136-14" href="#__codelineno-136-14"></a>-r mark names readonly.
+</span><span id="__span-136-15"><a id="__codelineno-136-15" name="__codelineno-136-15" href="#__codelineno-136-15"></a>-x mark names exported.
+</span><span id="__span-136-16"><a id="__codelineno-136-16" name="__codelineno-136-16" href="#__codelineno-136-16"></a>+x remove export attribute.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-137-1"><a id="__codelineno-137-1" name="__codelineno-137-1" href="#__codelineno-137-1"></a><span class="nb">typeset</span><span class="w"> </span><span class="nv">count</span><span class="o">=</span><span class="m">3</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when the variable is declared. Returns nonzero on an error.</p>
+<h2 id="ulimit">ulimit</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-138-1"><a id="__codelineno-138-1" name="__codelineno-138-1" href="#__codelineno-138-1"></a>Usage: ulimit [options] [limit]
+</span><span id="__span-138-2"><a id="__codelineno-138-2" name="__codelineno-138-2" href="#__codelineno-138-2"></a>Display or change resource limits for the current shell.
+</span><span id="__span-138-3"><a id="__codelineno-138-3" name="__codelineno-138-3" href="#__codelineno-138-3"></a>
+</span><span id="__span-138-4"><a id="__codelineno-138-4" name="__codelineno-138-4" href="#__codelineno-138-4"></a>Options:
+</span><span id="__span-138-5"><a id="__codelineno-138-5" name="__codelineno-138-5" href="#__codelineno-138-5"></a>  -a, --all          list all current limits
+</span><span id="__span-138-6"><a id="__codelineno-138-6" name="__codelineno-138-6" href="#__codelineno-138-6"></a>  -H, --hard         operate on hard limits
+</span><span id="__span-138-7"><a id="__codelineno-138-7" name="__codelineno-138-7" href="#__codelineno-138-7"></a>  -S, --soft         operate on soft limits
+</span><span id="__span-138-8"><a id="__codelineno-138-8" name="__codelineno-138-8" href="#__codelineno-138-8"></a>  --help             display this help and exit
+</span><span id="__span-138-9"><a id="__codelineno-138-9" name="__codelineno-138-9" href="#__codelineno-138-9"></a>
+</span><span id="__span-138-10"><a id="__codelineno-138-10" name="__codelineno-138-10" href="#__codelineno-138-10"></a>Resource selectors:
+</span><span id="__span-138-11"><a id="__codelineno-138-11" name="__codelineno-138-11" href="#__codelineno-138-11"></a>  -b, --socket-buffers    Maximum size of socket buffers
+</span><span id="__span-138-12"><a id="__codelineno-138-12" name="__codelineno-138-12" href="#__codelineno-138-12"></a>  -c, --core-size    Maximum size of core files created
+</span><span id="__span-138-13"><a id="__codelineno-138-13" name="__codelineno-138-13" href="#__codelineno-138-13"></a>  -d, --data-size    Maximum size of a process's data segment
+</span><span id="__span-138-14"><a id="__codelineno-138-14" name="__codelineno-138-14" href="#__codelineno-138-14"></a>  -e, --nice    Control of maximum nice priority
+</span><span id="__span-138-15"><a id="__codelineno-138-15" name="__codelineno-138-15" href="#__codelineno-138-15"></a>  -f, --file-size    Maximum size of files created by the shell
+</span><span id="__span-138-16"><a id="__codelineno-138-16" name="__codelineno-138-16" href="#__codelineno-138-16"></a>  -i, --pending-signals    Maximum number of pending signals
+</span><span id="__span-138-17"><a id="__codelineno-138-17" name="__codelineno-138-17" href="#__codelineno-138-17"></a>  -l, --lock-size    Maximum size that may be locked into memory
+</span><span id="__span-138-18"><a id="__codelineno-138-18" name="__codelineno-138-18" href="#__codelineno-138-18"></a>  -m, --resident-set-size    Maximum resident set size
+</span><span id="__span-138-19"><a id="__codelineno-138-19" name="__codelineno-138-19" href="#__codelineno-138-19"></a>  -n, --file-descriptor-count    Maximum number of open file descriptors
+</span><span id="__span-138-20"><a id="__codelineno-138-20" name="__codelineno-138-20" href="#__codelineno-138-20"></a>  -p, --pipe-size    Pipe buffer size
+</span><span id="__span-138-21"><a id="__codelineno-138-21" name="__codelineno-138-21" href="#__codelineno-138-21"></a>  -q, --queue-size    Maximum bytes in POSIX message queues
+</span><span id="__span-138-22"><a id="__codelineno-138-22" name="__codelineno-138-22" href="#__codelineno-138-22"></a>  -r, --realtime-priority    Maximum realtime scheduling priority
+</span><span id="__span-138-23"><a id="__codelineno-138-23" name="__codelineno-138-23" href="#__codelineno-138-23"></a>  -s, --stack-size    Maximum stack size
+</span><span id="__span-138-24"><a id="__codelineno-138-24" name="__codelineno-138-24" href="#__codelineno-138-24"></a>  -t, --cpu-time    Maximum amount of CPU time in seconds
+</span><span id="__span-138-25"><a id="__codelineno-138-25" name="__codelineno-138-25" href="#__codelineno-138-25"></a>  -u, --process-count    Maximum number of processes available to the current user
+</span><span id="__span-138-26"><a id="__codelineno-138-26" name="__codelineno-138-26" href="#__codelineno-138-26"></a>  -v, --virtual-memory-size    Maximum amount of virtual memory available to each process
+</span><span id="__span-138-27"><a id="__codelineno-138-27" name="__codelineno-138-27" href="#__codelineno-138-27"></a>  -w, --swap-size    Maximum swap space
+</span><span id="__span-138-28"><a id="__codelineno-138-28" name="__codelineno-138-28" href="#__codelineno-138-28"></a>  -y, --realtime-maxtime    Maximum contiguous realtime CPU time
+</span><span id="__span-138-29"><a id="__codelineno-138-29" name="__codelineno-138-29" href="#__codelineno-138-29"></a>  -K, --kernel-queues    Maximum number of kqueues
+</span><span id="__span-138-30"><a id="__codelineno-138-30" name="__codelineno-138-30" href="#__codelineno-138-30"></a>  -P, --ptys    Maximum number of pseudo-terminals
+</span><span id="__span-138-31"><a id="__codelineno-138-31" name="__codelineno-138-31" href="#__codelineno-138-31"></a>  -T, --threads    Maximum number of simultaneous threads
+</span><span id="__span-138-32"><a id="__codelineno-138-32" name="__codelineno-138-32" href="#__codelineno-138-32"></a>Available resources depend on the operating system.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-139-1"><a id="__codelineno-139-1" name="__codelineno-139-1" href="#__codelineno-139-1"></a><span class="nb">ulimit</span><span class="w"> </span>-a
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it displays resource limits. Returns nonzero on an error.</p>
+<h2 id="umask">umask</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-140-1"><a id="__codelineno-140-1" name="__codelineno-140-1" href="#__codelineno-140-1"></a>Usage: umask [-p] [-S] [MODE]
+</span><span id="__span-140-2"><a id="__codelineno-140-2" name="__codelineno-140-2" href="#__codelineno-140-2"></a>Display or set the file mode creation mask.
+</span><span id="__span-140-3"><a id="__codelineno-140-3" name="__codelineno-140-3" href="#__codelineno-140-3"></a>
+</span><span id="__span-140-4"><a id="__codelineno-140-4" name="__codelineno-140-4" href="#__codelineno-140-4"></a>  -p        output in a form that can be reused as input
+</span><span id="__span-140-5"><a id="__codelineno-140-5" name="__codelineno-140-5" href="#__codelineno-140-5"></a>  -S        display in symbolic form (default is octal)
+</span><span id="__span-140-6"><a id="__codelineno-140-6" name="__codelineno-140-6" href="#__codelineno-140-6"></a>
+</span><span id="__span-140-7"><a id="__codelineno-140-7" name="__codelineno-140-7" href="#__codelineno-140-7"></a>MODE can be:
+</span><span id="__span-140-8"><a id="__codelineno-140-8" name="__codelineno-140-8" href="#__codelineno-140-8"></a>  Octal:    like 0022 (blocks write for group and others)
+</span><span id="__span-140-9"><a id="__codelineno-140-9" name="__codelineno-140-9" href="#__codelineno-140-9"></a>  Symbolic: like u=rwx,g=rx,o=rx
+</span><span id="__span-140-10"><a id="__codelineno-140-10" name="__codelineno-140-10" href="#__codelineno-140-10"></a>
+</span><span id="__span-140-11"><a id="__codelineno-140-11" name="__codelineno-140-11" href="#__codelineno-140-11"></a>If MODE is omitted, prints the current mask value.
+</span><span id="__span-140-12"><a id="__codelineno-140-12" name="__codelineno-140-12" href="#__codelineno-140-12"></a>The mask specifies which permission bits are NOT set on newly created files.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-141-1"><a id="__codelineno-141-1" name="__codelineno-141-1" href="#__codelineno-141-1"></a><span class="nb">umask</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it displays the file mode mask. Returns nonzero on an error.</p>
+<h2 id="unabbr">unabbr</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-142-1"><a id="__codelineno-142-1" name="__codelineno-142-1" href="#__codelineno-142-1"></a>Usage: unabbr NAME [NAME ...]
+</span><span id="__span-142-2"><a id="__codelineno-142-2" name="__codelineno-142-2" href="#__codelineno-142-2"></a>Remove one or more abbreviations.
+</span><span id="__span-142-3"><a id="__codelineno-142-3" name="__codelineno-142-3" href="#__codelineno-142-3"></a>Use 'abbr --help' to learn how to create abbreviations.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-143-1"><a id="__codelineno-143-1" name="__codelineno-143-1" href="#__codelineno-143-1"></a>unabbr<span class="w"> </span>gs
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it removes the abbreviation. Returns nonzero if the name is unavailable.</p>
+<h2 id="unabbreviate">unabbreviate</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-144-1"><a id="__codelineno-144-1" name="__codelineno-144-1" href="#__codelineno-144-1"></a>Usage: unabbreviate NAME [NAME ...]
+</span><span id="__span-144-2"><a id="__codelineno-144-2" name="__codelineno-144-2" href="#__codelineno-144-2"></a>Remove one or more abbreviations.
+</span><span id="__span-144-3"><a id="__codelineno-144-3" name="__codelineno-144-3" href="#__codelineno-144-3"></a>Use 'abbr --help' to learn how to create abbreviations.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-145-1"><a id="__codelineno-145-1" name="__codelineno-145-1" href="#__codelineno-145-1"></a>unabbreviate<span class="w"> </span>gs
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it removes the abbreviation. Returns nonzero if the name is unavailable.</p>
+<h2 id="unalias">unalias</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-146-1"><a id="__codelineno-146-1" name="__codelineno-146-1" href="#__codelineno-146-1"></a>Usage: unalias [-a] [NAME ...]
+</span><span id="__span-146-2"><a id="__codelineno-146-2" name="__codelineno-146-2" href="#__codelineno-146-2"></a>Remove one or more aliases.
+</span><span id="__span-146-3"><a id="__codelineno-146-3" name="__codelineno-146-3" href="#__codelineno-146-3"></a>-a removes all aliases.
+</span><span id="__span-146-4"><a id="__codelineno-146-4" name="__codelineno-146-4" href="#__codelineno-146-4"></a>Use 'alias --help' to learn how to create aliases.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-147-1"><a id="__codelineno-147-1" name="__codelineno-147-1" href="#__codelineno-147-1"></a><span class="nb">unalias</span><span class="w"> </span>ll
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it removes the alias. Returns nonzero if the name is unavailable.</p>
+<h2 id="unset">unset</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-148-1"><a id="__codelineno-148-1" name="__codelineno-148-1" href="#__codelineno-148-1"></a>Usage: unset [-n|-v|-f] NAME [NAME ...]
+</span><span id="__span-148-2"><a id="__codelineno-148-2" name="__codelineno-148-2" href="#__codelineno-148-2"></a>Remove variables from the environment and shell state.
+</span><span id="__span-148-3"><a id="__codelineno-148-3" name="__codelineno-148-3" href="#__codelineno-148-3"></a>-n unsets the nameref attribute; -v selects variables.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-149-1"><a id="__codelineno-149-1" name="__codelineno-149-1" href="#__codelineno-149-1"></a><span class="nb">unset</span><span class="w"> </span>TEMP_VALUE
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it removes the variable. Returns nonzero on an error.</p>
+<h2 id="version">version</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-150-1"><a id="__codelineno-150-1" name="__codelineno-150-1" href="#__codelineno-150-1"></a>Usage: version [OPTIONS]
+</span><span id="__span-150-2"><a id="__codelineno-150-2" name="__codelineno-150-2" href="#__codelineno-150-2"></a>Display cjsh version and build information.
+</span><span id="__span-150-3"><a id="__codelineno-150-3" name="__codelineno-150-3" href="#__codelineno-150-3"></a>
+</span><span id="__span-150-4"><a id="__codelineno-150-4" name="__codelineno-150-4" href="#__codelineno-150-4"></a>  -a, --all         Show extended build details
+</span><span id="__span-150-5"><a id="__codelineno-150-5" name="__codelineno-150-5" href="#__codelineno-150-5"></a>  --tag             Print the version tag (vX.Y.Z or dev)
+</span><span id="__span-150-6"><a id="__codelineno-150-6" name="__codelineno-150-6" href="#__codelineno-150-6"></a>  --build-time      Print build timestamp (UTC)
+</span><span id="__span-150-7"><a id="__codelineno-150-7" name="__codelineno-150-7" href="#__codelineno-150-7"></a>  --compiler        Print compiler and version
+</span><span id="__span-150-8"><a id="__codelineno-150-8" name="__codelineno-150-8" href="#__codelineno-150-8"></a>  --cpp-standard    Print C++ standard level
+</span><span id="__span-150-9"><a id="__codelineno-150-9" name="__codelineno-150-9" href="#__codelineno-150-9"></a>  --cxx-standard    Alias for --cpp-standard
+</span><span id="__span-150-10"><a id="__codelineno-150-10" name="__codelineno-150-10" href="#__codelineno-150-10"></a>  --git-hash        Print short git hash
+</span><span id="__span-150-11"><a id="__codelineno-150-11" name="__codelineno-150-11" href="#__codelineno-150-11"></a>  --git-hash-full   Print full git hash
+</span><span id="__span-150-12"><a id="__codelineno-150-12" name="__codelineno-150-12" href="#__codelineno-150-12"></a>  --build-type      Print build configuration
+</span><span id="__span-150-13"><a id="__codelineno-150-13" name="__codelineno-150-13" href="#__codelineno-150-13"></a>  --arch            Print target architecture
+</span><span id="__span-150-14"><a id="__codelineno-150-14" name="__codelineno-150-14" href="#__codelineno-150-14"></a>  --platform        Print target platform
+</span><span id="__span-150-15"><a id="__codelineno-150-15" name="__codelineno-150-15" href="#__codelineno-150-15"></a>
+</span><span id="__span-150-16"><a id="__codelineno-150-16" name="__codelineno-150-16" href="#__codelineno-150-16"></a>Output format: cjsh &lt;VERSION&gt; [&lt;TAGS&gt;] (git &lt;HASH&gt;) (&lt;ARCH&gt;-&lt;PLATFORM&gt;)
+</span><span id="__span-150-17"><a id="__codelineno-150-17" name="__codelineno-150-17" href="#__codelineno-150-17"></a>
+</span><span id="__span-150-18"><a id="__codelineno-150-18" name="__codelineno-150-18" href="#__codelineno-150-18"></a>  VERSION  - vX.Y.Z or dev when no version is available
+</span><span id="__span-150-19"><a id="__codelineno-150-19" name="__codelineno-150-19" href="#__codelineno-150-19"></a>  TAGS     - Build configuration flags (e.g., (debug) (pre-release))
+</span><span id="__span-150-20"><a id="__codelineno-150-20" name="__codelineno-150-20" href="#__codelineno-150-20"></a>  HASH     - Git commit hash used for the build
+</span><span id="__span-150-21"><a id="__codelineno-150-21" name="__codelineno-150-21" href="#__codelineno-150-21"></a>  ARCH     - Target architecture (e.g., x86_64, arm64)
+</span><span id="__span-150-22"><a id="__codelineno-150-22" name="__codelineno-150-22" href="#__codelineno-150-22"></a>  PLATFORM - Target platform (e.g., darwin, linux, windows)
+</span><span id="__span-150-23"><a id="__codelineno-150-23" name="__codelineno-150-23" href="#__codelineno-150-23"></a>
+</span><span id="__span-150-24"><a id="__codelineno-150-24" name="__codelineno-150-24" href="#__codelineno-150-24"></a>Extended details include build time, compiler, C++ standard, build type, and full git hash.
+</span><span id="__span-150-25"><a id="__codelineno-150-25" name="__codelineno-150-25" href="#__codelineno-150-25"></a>Field flags can be combined to print only selected metadata.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-151-1"><a id="__codelineno-151-1" name="__codelineno-151-1" href="#__codelineno-151-1"></a>version
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it displays the version. Returns nonzero on an error.</p>
+<h2 id="wait">wait</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-152-1"><a id="__codelineno-152-1" name="__codelineno-152-1" href="#__codelineno-152-1"></a>Usage: wait [-fn] [-p VARNAME] [ID ...]
+</span><span id="__span-152-2"><a id="__codelineno-152-2" name="__codelineno-152-2" href="#__codelineno-152-2"></a>Wait for specified jobs or processes. Without IDs, wait for all.
+</span><span id="__span-152-3"><a id="__codelineno-152-3" name="__codelineno-152-3" href="#__codelineno-152-3"></a>  -f          Wait for termination instead of a stop
+</span><span id="__span-152-4"><a id="__codelineno-152-4" name="__codelineno-152-4" href="#__codelineno-152-4"></a>  -n          Wait for the next selected job or process
+</span><span id="__span-152-5"><a id="__codelineno-152-5" name="__codelineno-152-5" href="#__codelineno-152-5"></a>  -p VARNAME  Store the waited job or process ID
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-153-1"><a id="__codelineno-153-1" name="__codelineno-153-1" href="#__codelineno-153-1"></a><span class="nb">wait</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+With no operands, returns 0 after all jobs finish. With a job ID, returns that job's status.</p>
+<h2 id="which">which</h2>
+<div class="language-text no-copy highlight"><pre><span></span><code><span id="__span-154-1"><a id="__codelineno-154-1" name="__codelineno-154-1" href="#__codelineno-154-1"></a>Usage: which [-as] NAME [NAME ...]
+</span><span id="__span-154-2"><a id="__codelineno-154-2" name="__codelineno-154-2" href="#__codelineno-154-2"></a>Show how commands would be resolved in the current environment.
+</span><span id="__span-154-3"><a id="__codelineno-154-3" name="__codelineno-154-3" href="#__codelineno-154-3"></a>  -a       List all matches.
+</span><span id="__span-154-4"><a id="__codelineno-154-4" name="__codelineno-154-4" href="#__codelineno-154-4"></a>  -s       Check silently and return the exit status.
+</span></code></pre></div>
+<div class="language-sh highlight"><span class="filename">Example</span><pre><span></span><code><span id="__span-155-1"><a id="__codelineno-155-1" name="__codelineno-155-1" href="#__codelineno-155-1"></a>which<span class="w"> </span><span class="nb">cd</span>
+</span></code></pre></div>
+<p><strong>Exit status</strong><br>
+Returns status 0 when it finds the command. Returns nonzero when it is not found.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer">
+        
+          
+          <a href="../../how-to/scripting/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Scripting">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"></path></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Scripting
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../cjshopt/" class="md-footer__link md-footer__link--next" aria-label="Next: cjshopt">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                cjshopt
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"></path></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      © 2026 Caden Finley. Licensed under MIT License.
+    </div>
+  
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/cjshell/cjsh" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"></path></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://cadenfinley.com" target="_blank" rel="noopener" title="cadenfinley.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M351.9 280H161c2.9 64.5 17.2 123.9 37.5 167.4 11.4 24.5 23.7 41.8 35.1 52.4 11.2 10.5 18.9 12.2 22.9 12.2s11.7-1.7 22.9-12.2c11.4-10.6 23.7-28 35.1-52.4 20.3-43.5 34.6-102.9 37.5-167.4zm-191-48h190.9c-2.8-64.5-17.1-123.9-37.4-167.4-11.4-24.4-23.7-41.8-35.1-52.4C268.1 1.7 260.4 0 256.4 0s-11.7 1.7-22.9 12.2c-11.4 10.6-23.7 28-35.1 52.4-20.3 43.5-34.6 102.9-37.5 167.4m-48 0c3.5-85.6 25.6-165.1 57.9-217.3C78.7 47.3 10.9 131.2 1.5 232zM1.5 280c9.4 100.8 77.2 184.7 169.3 217.3-32.3-52.2-54.4-131.7-57.9-217.3zm398.4 0c-3.5 85.6-25.6 165.1-57.9 217.3 92.1-32.7 159.9-116.5 169.3-217.3zm111.4-48C501.9 131.2 434.1 47.3 342 14.7c32.3 52.2 54.4 131.7 57.9 217.3z"></path></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="mailto:caden@cadenfinley.com" target="_blank" rel="noopener" title="Email Caden Finley" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M48 64C21.5 64 0 85.5 0 112c0 15.1 7.1 29.3 19.2 38.4l208 156a48 48 0 0 0 57.6 0l208-156c12.1-9.1 19.2-23.3 19.2-38.4 0-26.5-21.5-48-48-48zM0 196v188c0 35.3 28.7 64 64 64h384c35.3 0 64-28.7 64-64V196L313.6 344.8c-34.1 25.6-81.1 25.6-115.2 0z"></path></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.footer", "search.highlight", "content.code.copy", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../assets/site.js"></script>
+      
+    
+  
+<script id="init-glightbox">const lightbox = GLightbox({"touchNavigation": true, "loop": false, "zoomable": true, "draggable": true, "openEffect": "zoom", "closeEffect": "zoom", "slideEffect": "slide"});
+document$.subscribe(()=>{ lightbox.reload(); });
+</script></body></html>

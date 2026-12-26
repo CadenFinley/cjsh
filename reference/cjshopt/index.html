@@ -1,0 +1,1698 @@
+<!DOCTYPE html><html lang="en" class="no-js"><head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A POSIX-first shell with built-in completions, syntax highlighting, and multiline editing.">
+      
+      
+        <meta name="author" content="Caden Finley">
+      
+      
+        <link rel="canonical" href="https://cjshell.github.io/cjsh/reference/cjshopt/">
+      
+      
+        <link rel="prev" href="../builtins/">
+      
+      
+        <link rel="next" href="../language-compatibility/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/prompt.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>cjshopt - CJ's Shell Documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  <link href="../../assets/stylesheets/glightbox.min.css" rel="stylesheet"><script src="../../assets/javascripts/glightbox.min.js"></script><style id="glightbox-style">
+            html.glightbox-open { overflow: initial; height: 100%; }
+            .gslide-title { margin-top: 0px; user-select: text; }
+            .gslide-desc { color: #666; user-select: text; }
+            .gslide-image img { background: white; }
+            .gscrollbar-fixer { padding-right: 15px; }
+            .gdesc-inner { font-size: 0.75rem; }
+            body[data-md-color-scheme="slate"] .gdesc-inner { background: var(--md-default-bg-color); }
+            body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
+            body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
+        </style></head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#cjshopt-reference" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      <header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Site">
+    <button class="md-header__button md-icon" data-toggle="__drawer" aria-label="Open navigation">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 2.75A.75.75 0 0 1 1.75 2h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 2.75m0 5A.75.75 0 0 1 1.75 7h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 7.75M1.75 12h12.5a.75.75 0 0 1 0 1.5H1.75a.75.75 0 0 1 0-1.5"></path></svg>
+    </button>
+    <a class="wordmark" href="../.." aria-label="cjsh home" data-md-component="logo">
+      <svg viewBox="0 0 77 28" fill="currentColor" aria-hidden="true">
+        <path d="M0 6h15v5H5v6h10v5H0zM23 0h5v4h-5zm-5 6h10v22H16v-5h7V11h-5zM32 6h16v4H37v2h11v10H32v-4h11v-2H32zM52 0h5v6h10v16h-5V11h-5v11h-5z"></path>
+        <path fill="var(--accent)" d="M71 6h6v16h-6z"></path>
+      </svg>
+    </a>
+    <a class="release" href="../../changelog/#203-2026-12-09" aria-label="Release notes for v2.0.3">v2.0.3</a>
+    <div class="md-header__title" data-md-component="header-title">Documentation</div>
+    <button class="md-header__button md-icon" data-toggle="__search" aria-label="Search documentation">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7"></path></svg>
+    </button>
+    <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required="">
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7"></path></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"></path></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"></path></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix="">
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    <a href="https://github.com/cjshell/cjsh" class="repository md-icon" aria-label="cjsh on GitHub">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27s-1.36.09-2 .27c-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8"></path></svg><span>GitHub</span>
+    </a>
+    <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="Switch to light mode" type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8m0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5m5.657-8.157a.75.75 0 0 1 0 1.061l-1.061 1.06a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734l1.06-1.06a.75.75 0 0 1 1.06 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0M8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0M3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8m13 0a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8m-8 5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13m3.536-1.464a.75.75 0 0 1 1.06 0l1.061 1.06a.75.75 0 0 1-1.06 1.061l-1.061-1.06a.75.75 0 0 1 0-1.061M2.343 2.343a.75.75 0 0 1 1.061 0l1.06 1.061a.75.75 0 0 1-.018 1.042.75.75 0 0 1-1.042.018l-1.06-1.06a.75.75 0 0 1 0-1.06Z"></path></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="Switch to dark mode" type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M9.598 1.591a.75.75 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786m1.616 1.945a7 7 0 0 1-7.678 7.678 5.499 5.499 0 1 0 7.678-7.678"></path></svg>
+      </label>
+    
+  
+</form>
+    <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+  </nav>
+</header>
+<button class="back-to-top md-icon" type="button" aria-label="Back to top" title="Back to top" hidden="">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.47 7.78a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1-.018 1.042.75.75 0 0 1-1.042.018L9 4.81v7.44a.75.75 0 0 1-1.5 0V4.81L4.53 7.78a.75.75 0 0 1-1.06 0"></path></svg>
+</button>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    <nav class="md-nav md-nav--primary manual" aria-label="Documentation" data-md-level="0">
+  <button class="md-nav__title" data-toggle="__drawer" aria-label="Documentation — Close navigation">
+    Documentation
+    <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.75.75 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215L8 9.06l-3.22 3.22a.75.75 0 0 1-1.042-.018.75.75 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06"></path></svg></span>
+  </button>
+  
+    <h2>Get started</h2>
+    <ul>
+      
+        <li>
+          <a href="../..">
+            <span aria-hidden="true">[ ]</span>
+            Overview
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/install/">
+            <span aria-hidden="true">[ ]</span>
+            Installation
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/quick-start/">
+            <span aria-hidden="true">[ ]</span>
+            Quick start
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../playground/">
+            <span aria-hidden="true">[ ]</span>
+            Playground
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/using-cjsh/">
+            <span aria-hidden="true">[ ]</span>
+            Using cjsh
+            
+          </a>
+        </li>
+      
+      
+    </ul>
+  
+    <h2>Guides</h2>
+    <ul>
+      
+        <li>
+          <a href="../../how-to/editing/">
+            <span aria-hidden="true">[ ]</span>
+            Line editing
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/configuring/">
+            <span aria-hidden="true">[ ]</span>
+            Configuration
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/cookbook/">
+            <span aria-hidden="true">[ ]</span>
+            Cookbook
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/migration/">
+            <span aria-hidden="true">[ ]</span>
+            Migration
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/scripting/">
+            <span aria-hidden="true">[ ]</span>
+            Scripting
+            
+          </a>
+        </li>
+      
+      
+    </ul>
+  
+    <h2>Reference</h2>
+    <ul>
+      
+        <li>
+          <a href="../builtins/">
+            <span aria-hidden="true">[ ]</span>
+            Builtins
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="./" aria-current="page">
+            <span aria-hidden="true">[x]</span>
+            cjshopt
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../language-compatibility/">
+            <span aria-hidden="true">[ ]</span>
+            Compatibility
+            
+          </a>
+        </li>
+      
+      
+        <li>
+          <a href="../../how-to/using-cjsh/#keyboard-cheat-sheet">
+            <span aria-hidden="true">[ ]</span> Keyboard shortcuts
+          </a>
+        </li>
+      
+    </ul>
+  
+    <h2>Resources</h2>
+    <ul>
+      
+        <li>
+          <a href="https://github.com/cjshell/cjsh/releases">
+            <span aria-hidden="true">[ ]</span>
+            Releases
+            
+              <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.53 4.75A.75.75 0 0 1 5.28 4h6.01a.75.75 0 0 1 .75.75v6.01a.75.75 0 0 1-1.5 0v-4.2l-5.26 5.261a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734L9.48 5.5h-4.2a.75.75 0 0 1-.75-.75"></path></svg></span>
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../changelog/">
+            <span aria-hidden="true">[ ]</span>
+            Changelog
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="https://github.com/cjshell/cjsh/issues">
+            <span aria-hidden="true">[ ]</span>
+            Report an issue
+            
+              <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.53 4.75A.75.75 0 0 1 5.28 4h6.01a.75.75 0 0 1 .75.75v6.01a.75.75 0 0 1-1.5 0v-4.2l-5.26 5.261a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734L9.48 5.5h-4.2a.75.75 0 0 1-.75-.75"></path></svg></span>
+            
+          </a>
+        </li>
+      
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+  
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix="">
+      
+        <li class="md-nav__item">
+  <a href="#agent-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        agent-mode
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#auto-tab" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        auto-tab
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#command-palette-max-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        command-palette-max-lines
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#completion-auto-menu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        completion-auto-menu
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#completion-case" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        completion-case
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#completion-click-accept" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        completion-click-accept
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#completion-learning" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        completion-learning
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#completion-menu-max-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        completion-menu-max-lines
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#completion-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        completion-preview
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#completion-spell" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        completion-spell
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#completion-spell-enter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        completion-spell-enter
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#current-line-number-highlight" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        current-line-number-highlight
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#custom-menu-max-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        custom-menu-max-lines
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dialect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        dialect
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#exit-confirmation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        exit-confirmation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#generate-env" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        generate-env
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#generate-logout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        generate-logout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#generate-profile" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        generate-profile
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#generate-rc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        generate-rc
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hint
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hint-delay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hint-delay
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#history-directory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        history-directory
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#history-directory-parents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        history-directory-parents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#history-directory-subdirs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        history-directory-subdirs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#history-menu-max-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        history-menu-max-lines
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#history-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        history-preview
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#history-search-case" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        history-search-case
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#history-tag-expansion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        history-tag-expansion
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#idle-timeout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        idle-timeout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#inline-help" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        inline-help
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#keybind" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        keybind
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#line-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        line-numbers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#line-numbers-continuation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        line-numbers-continuation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#line-numbers-replace-prompt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        line-numbers-replace-prompt
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#line-wrap-marker" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        line-wrap-marker
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#menu-controls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        menu-controls
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#menu-highlighting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        menu-highlighting
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mouse-clicking" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        mouse-clicking
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mouse-clicking-status-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        mouse-clicking-status-line
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#multiline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        multiline
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#multiline-bottom-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        multiline-bottom-lines
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#multiline-expand-on-submit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        multiline-expand-on-submit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#multiline-indent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        multiline-indent
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#multiline-max-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        multiline-max-lines
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#multiline-start-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        multiline-start-lines
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#prompt-newline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        prompt-newline
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#prompt-refresh" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        prompt-refresh
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#right-prompt-follow-cursor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        right-prompt-follow-cursor
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#script-extension-interpreter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        script-extension-interpreter
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#scrollbars" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        scrollbars
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#set-completion-max" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        set-completion-max
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#set-history-max" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        set-history-max
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#smart-cd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        smart-cd
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#status-hints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        status-hints
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#status-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        status-line
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#status-line-callback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        status-line-callback
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#status-line-under-menu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        status-line-under-menu
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#status-reporting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        status-reporting
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#style_def" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        style_def
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#title-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        title-line
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#visible-whitespace" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        visible-whitespace
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#word-wrap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        word-wrap
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="cjshopt-reference">cjshopt reference</h1>
+<p>Run <code>cjshopt NAME status</code> to inspect a setting that supports <code>status</code>.
+Use <code>on</code> to enable a toggle or <code>off</code> to disable it.
+Save the settings you want to keep in <code>~/.cjshrc</code>.</p>
+<p>These defaults apply before your startup files change them.
+For examples, see the <a href="../../how-to/cookbook/">configuration cookbook</a>.</p>
+<h2 id="agent-mode">agent-mode</h2>
+<p>Configure agent assistance.</p>
+<p><code>cjshopt agent-mode &lt;subcommand&gt; [...]</code></p>
+<p><strong>Default</strong><br>
+Enabled with Alt+A and no executor. See <a href="../../how-to/editing/#agent-assisted-command-writing">agent setup</a>.</p>
+<ul>
+<li><code>set</code> — Add or replace an agent executor</li>
+<li><code>list</code> — Show configured executors</li>
+<li><code>status</code> — Show agent-mode status</li>
+<li><code>on</code> — Enable agent assistance</li>
+<li><code>off</code> — Disable agent assistance</li>
+<li><code>key</code> — Configure the activation key</li>
+<li><code>clear</code> — Remove executor configuration</li>
+<li><code>reset</code> — Restore agent-mode defaults</li>
+</ul>
+<h2 id="auto-tab">auto-tab</h2>
+<p>Automatically start tab completion.</p>
+<p><code>cjshopt auto-tab &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="command-palette-max-lines">command-palette-max-lines</h2>
+<p>Limit command palette content rows.</p>
+<p><code>cjshopt command-palette-max-lines &lt;count|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>15</code></p>
+<ul>
+<li><code>status</code> — Show the command palette height limit</li>
+</ul>
+<h2 id="completion-auto-menu">completion-auto-menu</h2>
+<p>Show completions while typing. Tab activates the menu.</p>
+<p><code>cjshopt completion-auto-menu &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="completion-case">completion-case</h2>
+<p>Match completions case-sensitively.</p>
+<p><code>cjshopt completion-case &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="completion-click-accept">completion-click-accept</h2>
+<p>Accept completion entries when clicked.</p>
+<p><code>cjshopt completion-click-accept &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="completion-learning">completion-learning</h2>
+<p>Learn completions automatically from man pages.</p>
+<p><code>cjshopt completion-learning &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="completion-menu-max-lines">completion-menu-max-lines</h2>
+<p>Limit completion menu content rows.</p>
+<p><code>cjshopt completion-menu-max-lines &lt;count|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>15</code></p>
+<ul>
+<li><code>status</code> — Show the completion menu height limit</li>
+</ul>
+<h2 id="completion-preview">completion-preview</h2>
+<p>Set the preview row limit for the selected completion. Use a positive integer for the row limit or <code>on</code> for all available rows.</p>
+<p><code>cjshopt completion-preview &lt;off|lines|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<ul>
+<li><code>off</code> — Disable the preview</li>
+<li><code>on</code> — Use the available rows</li>
+<li><code>status</code> — Show the current setting</li>
+</ul>
+<h2 id="completion-spell">completion-spell</h2>
+<p>Suggest spelling corrections in completions.</p>
+<p><code>cjshopt completion-spell &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="completion-spell-enter">completion-spell-enter</h2>
+<p>Apply a single spelling correction on Enter.</p>
+<p><code>cjshopt completion-spell-enter &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="current-line-number-highlight">current-line-number-highlight</h2>
+<p>Highlight the current line number.</p>
+<p><code>cjshopt current-line-number-highlight &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="custom-menu-max-lines">custom-menu-max-lines</h2>
+<p>Limit custom menu content rows.</p>
+<p><code>cjshopt custom-menu-max-lines &lt;count|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>15</code></p>
+<ul>
+<li><code>status</code> — Show the custom menu height limit</li>
+</ul>
+<h2 id="dialect">dialect</h2>
+<p>Select the language dialect for subsequent commands.</p>
+<p><code>cjshopt dialect &lt;cjsh|posix|sh|bash|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>cjsh</code> by default. Choose <code>posix</code> (alias <code>sh</code>) or experimental <code>bash</code> for scripts.</p>
+<ul>
+<li><code>cjsh</code> — Use native cjsh semantics</li>
+<li><code>posix</code> — Use strict POSIX semantics</li>
+<li><code>sh</code> — Use strict POSIX semantics</li>
+<li><code>bash</code> — Use experimental Bash 5.3 script semantics</li>
+<li><code>status</code> — Print the selected dialect</li>
+</ul>
+<h2 id="exit-confirmation">exit-confirmation</h2>
+<p>Control when exit requires confirmation.</p>
+<p><code>cjshopt exit-confirmation &lt;smart|always|never|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>smart</code></p>
+<ul>
+<li><code>smart</code> — Confirm only when running or stopped jobs exist</li>
+<li><code>always</code> — Confirm every exit request</li>
+<li><code>never</code> — Never confirm exit requests</li>
+<li><code>status</code> — Show current mode</li>
+</ul>
+<h2 id="generate-env">generate-env</h2>
+<p>Generate ~/.cjshenv.</p>
+<p><code>cjshopt generate-env [-f|--force] [--alt]</code></p>
+<p><strong>Default</strong><br>
+Use the home directory. Keep existing files unless you specify <code>--force</code>.</p>
+<ul>
+<li><code>--force</code> — Overwrite the existing env file</li>
+<li><code>-f</code> — Overwrite the existing env file</li>
+<li><code>--alt</code> — Write to the alternate configuration path</li>
+<li><code>--help</code> — Show usage information</li>
+<li><code>-h</code> — Show usage information</li>
+</ul>
+<h2 id="generate-logout">generate-logout</h2>
+<p>Generate ~/.cjlogout.</p>
+<p><code>cjshopt generate-logout [-f|--force] [--alt]</code></p>
+<p><strong>Default</strong><br>
+Use the home directory. Keep existing files unless you specify <code>--force</code>.</p>
+<ul>
+<li><code>--force</code> — Overwrite the existing logout file</li>
+<li><code>-f</code> — Overwrite the existing logout file</li>
+<li><code>--alt</code> — Write to the alternate configuration path</li>
+<li><code>--help</code> — Show usage information</li>
+<li><code>-h</code> — Show usage information</li>
+</ul>
+<h2 id="generate-profile">generate-profile</h2>
+<p>Generate ~/.cjprofile.</p>
+<p><code>cjshopt generate-profile [-f|--force] [--alt]</code></p>
+<p><strong>Default</strong><br>
+Use the home directory. Keep existing files unless you specify <code>--force</code>.</p>
+<ul>
+<li><code>--force</code> — Overwrite the existing profile</li>
+<li><code>-f</code> — Overwrite the existing profile</li>
+<li><code>--alt</code> — Write to the alternate configuration path</li>
+<li><code>--help</code> — Show usage information</li>
+<li><code>-h</code> — Show usage information</li>
+</ul>
+<h2 id="generate-rc">generate-rc</h2>
+<p>Generate ~/.cjshrc.</p>
+<p><code>cjshopt generate-rc [-f|--force] [--alt]</code></p>
+<p><strong>Default</strong><br>
+Use the home directory. Keep existing files unless you specify <code>--force</code>.</p>
+<ul>
+<li><code>--force</code> — Overwrite the existing rc file</li>
+<li><code>-f</code> — Overwrite the existing rc file</li>
+<li><code>--alt</code> — Write to the alternate configuration path</li>
+<li><code>--help</code> — Show usage information</li>
+<li><code>-h</code> — Show usage information</li>
+</ul>
+<h2 id="hint">hint</h2>
+<p>Show inline completion hints.</p>
+<p><code>cjshopt hint &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="hint-delay">hint-delay</h2>
+<p>Set or show the delay before inline hints appear.</p>
+<p><code>cjshopt hint-delay &lt;milliseconds|status&gt;</code></p>
+<p><strong>Default</strong><br>
+0 milliseconds. Values above 5000 use 5000.</p>
+<ul>
+<li><code>status</code> — Show the current delay in milliseconds</li>
+<li><code>--status</code> — Show the current delay in milliseconds</li>
+</ul>
+<h2 id="history-directory">history-directory</h2>
+<p>Scope interactive history to the current directory.</p>
+<p><code>cjshopt history-directory &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="history-directory-parents">history-directory-parents</h2>
+<p>Include all ancestor directories when scope is on.</p>
+<p><code>cjshopt history-directory-parents &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="history-directory-subdirs">history-directory-subdirs</h2>
+<p>Include nested directories when directory scope is on.</p>
+<p><code>cjshopt history-directory-subdirs &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="history-menu-max-lines">history-menu-max-lines</h2>
+<p>Limit history menu content rows.</p>
+<p><code>cjshopt history-menu-max-lines &lt;count|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>15</code></p>
+<ul>
+<li><code>status</code> — Show the history menu height limit</li>
+</ul>
+<h2 id="history-preview">history-preview</h2>
+<p>Set the preview row limit for the selected history command. Use a positive integer for the row limit or <code>on</code> for all available rows.</p>
+<p><code>cjshopt history-preview &lt;off|lines|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<ul>
+<li><code>off</code> — Disable the preview</li>
+<li><code>on</code> — Use the available rows</li>
+<li><code>status</code> — Show the current setting</li>
+</ul>
+<h2 id="history-search-case">history-search-case</h2>
+<p>Match fuzzy history searches case-sensitively.</p>
+<p><code>cjshopt history-search-case &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="history-tag-expansion">history-tag-expansion</h2>
+<p>Expand the metadata tag for the selected history result.</p>
+<p><code>cjshopt history-tag-expansion &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="idle-timeout">idle-timeout</h2>
+<p>Run inactivity hooks after the specified delay.</p>
+<p><code>cjshopt idle-timeout &lt;seconds|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<ul>
+<li><code>off</code> — Disable idle hooks</li>
+<li><code>status</code> — Show the current timeout</li>
+<li><code>--status</code> — Show the current timeout</li>
+</ul>
+<h2 id="inline-help">inline-help</h2>
+<p>Show inline help messages.</p>
+<p><code>cjshopt inline-help &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="keybind">keybind</h2>
+<p>Inspect or modify key bindings. Changes apply immediately.</p>
+<p><code>cjshopt keybind &lt;subcommand&gt; [...]</code></p>
+<p><strong>Default</strong><br>
+<code>emacs</code>. See <a href="../../how-to/editing/#key-bindings">key bindings</a> for profiles and actions.</p>
+<ul>
+<li><code>list</code> — Show current key bindings</li>
+<li><code>set</code> — Replace bindings for an action</li>
+<li><code>add</code> — Add bindings for an action</li>
+<li><code>clear</code> — Remove bindings for key sequences</li>
+<li><code>clear-action</code> — Remove bindings for an action</li>
+<li><code>reset</code> — Restore default key bindings</li>
+<li><code>profile</code> — Manage key binding profiles</li>
+<li><code>ext</code> — Manage command key bindings</li>
+</ul>
+<h2 id="line-numbers">line-numbers</h2>
+<p>Show line numbers in multiline input.</p>
+<p><code>cjshopt line-numbers &lt;on|off|relative|absolute|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on, absolute</code></p>
+<ul>
+<li><code>on</code> — Enable absolute line numbers</li>
+<li><code>off</code> — Hide line numbers</li>
+<li><code>relative</code> — Show relative line numbers</li>
+<li><code>absolute</code> — Show absolute line numbers</li>
+<li><code>status</code> — Show current setting</li>
+</ul>
+<h2 id="line-numbers-continuation">line-numbers-continuation</h2>
+<p>Keep line numbers when a continuation prompt is active.</p>
+<p><code>cjshopt line-numbers-continuation &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="line-numbers-replace-prompt">line-numbers-replace-prompt</h2>
+<p>Replace the final prompt line with line numbers.</p>
+<p><code>cjshopt line-numbers-replace-prompt &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="line-wrap-marker">line-wrap-marker</h2>
+<p>Set a single wrap character. Use '' to disable it.</p>
+<p><code>cjshopt line-wrap-marker &lt;marker|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>↵</code>. Use <code>''</code> to hide the marker.</p>
+<ul>
+<li><code>status</code> — Show the current marker</li>
+</ul>
+<h2 id="menu-controls">menu-controls</h2>
+<p>Show key controls in menus.</p>
+<p><code>cjshopt menu-controls &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="menu-highlighting">menu-highlighting</h2>
+<p>Syntax-highlight completion and history menu items.</p>
+<p><code>cjshopt menu-highlighting &lt;none|single|all|reverse|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>none</code></p>
+<ul>
+<li><code>none</code> — Do not syntax-highlight menu items</li>
+<li><code>single</code> — Highlight only the selected menu item</li>
+<li><code>all</code> — Highlight every rendered menu item</li>
+<li><code>reverse</code> — Highlight every rendered menu item except the selected item</li>
+<li><code>status</code> — Show current mode</li>
+</ul>
+<h2 id="mouse-clicking">mouse-clicking</h2>
+<p>Configure mouse capture for prompts and menus.</p>
+<p><code>cjshopt mouse-clicking &lt;all-off|off|simple|smart|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<ul>
+<li><code>all-off</code> — Never capture mouse events, including in menus</li>
+<li><code>off</code> — Capture only in expanded/interactive menus</li>
+<li><code>simple</code> — Enable mouse capture with manual toggles</li>
+<li><code>smart</code> — Enable auto suspend/resume mouse handling</li>
+<li><code>on</code> — Alias for simple mode</li>
+<li><code>disabled</code> — Alias for all-off mode</li>
+<li><code>status</code> — Show current setting</li>
+</ul>
+<h2 id="mouse-clicking-status-line">mouse-clicking-status-line</h2>
+<p>Show the mouse-clicking status indicator.</p>
+<p><code>cjshopt mouse-clicking-status-line &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="multiline">multiline</h2>
+<p>Enable multiline input.</p>
+<p><code>cjshopt multiline &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="multiline-bottom-lines">multiline-bottom-lines</h2>
+<p>Set the input and menu scroll margin. Use 0 to disable the margin.</p>
+<p><code>cjshopt multiline-bottom-lines &lt;count|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>3</code></p>
+<ul>
+<li><code>status</code> — Show the cursor scroll margin</li>
+</ul>
+<h2 id="multiline-expand-on-submit">multiline-expand-on-submit</h2>
+<p>Show the full command on submission.</p>
+<p><code>cjshopt multiline-expand-on-submit &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="multiline-indent">multiline-indent</h2>
+<p>Automatically indent multiline input.</p>
+<p><code>cjshopt multiline-indent &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="multiline-max-lines">multiline-max-lines</h2>
+<p>Limit visible multiline input rows.</p>
+<p><code>cjshopt multiline-max-lines &lt;count|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>15</code></p>
+<ul>
+<li><code>status</code> — Show the multiline viewport limit</li>
+</ul>
+<h2 id="multiline-start-lines">multiline-start-lines</h2>
+<p>Set the initial multiline prompt height.</p>
+<p><code>cjshopt multiline-start-lines &lt;count|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>1</code></p>
+<ul>
+<li><code>status</code> — Show current multiline height</li>
+</ul>
+<h2 id="prompt-newline">prompt-newline</h2>
+<p>Add a newline after command execution.</p>
+<p><code>cjshopt prompt-newline &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="prompt-refresh">prompt-refresh</h2>
+<p>Redraw PS1 and RPROMPT while you edit at this interval.</p>
+<p><code>cjshopt prompt-refresh &lt;seconds|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<ul>
+<li><code>off</code> — Disable live prompt refresh</li>
+<li><code>status</code> — Show the current interval</li>
+<li><code>--status</code> — Show the current interval</li>
+</ul>
+<h2 id="right-prompt-follow-cursor">right-prompt-follow-cursor</h2>
+<p>Keep the inline right prompt on the cursor row.</p>
+<p><code>cjshopt right-prompt-follow-cursor &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="script-extension-interpreter">script-extension-interpreter</h2>
+<p>Infer script runners from file extensions.</p>
+<p><code>cjshopt script-extension-interpreter &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="scrollbars">scrollbars</h2>
+<p>Show or hide input and menu scrollbars.</p>
+<p><code>cjshopt scrollbars &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="set-completion-max">set-completion-max</h2>
+<p>Limit the number of completion suggestions.</p>
+<p><code>cjshopt set-completion-max &lt;number|default|status&gt;</code></p>
+<p><strong>Default</strong><br>
+1000 entries. Use a positive integer.</p>
+<ul>
+<li><code>default</code> — Restore the default completion limit</li>
+<li><code>--default</code> — Restore the default completion limit</li>
+<li><code>status</code> — Display the current completion limit</li>
+<li><code>--status</code> — Display the current completion limit</li>
+</ul>
+<h2 id="set-history-max">set-history-max</h2>
+<p>Configure history persistence limits.</p>
+<p><code>cjshopt set-history-max &lt;number|default|status&gt;</code></p>
+<p><strong>Default</strong><br>
+1000 entries. Use 0 to 5000. Zero stops new writes. <code>HISTFILESIZE</code> sets a separate limit for the file.</p>
+<ul>
+<li><code>default</code> — Restore the default history limit</li>
+<li><code>--default</code> — Restore the default history limit</li>
+<li><code>status</code> — Display the current history limit</li>
+<li><code>--status</code> — Display the current history limit</li>
+</ul>
+<h2 id="smart-cd">smart-cd</h2>
+<p>Suggest paths after a failed interactive cd.</p>
+<p><code>cjshopt smart-cd &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="status-hints">status-hints</h2>
+<p>Control the default status hint banner.</p>
+<p><code>cjshopt status-hints &lt;off|normal|transient|persistent|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>normal</code></p>
+<ul>
+<li><code>off</code> — Never display the hint banner</li>
+<li><code>normal</code> — Only show when everything else is blank</li>
+<li><code>transient</code> — Show when the status line has no content</li>
+<li><code>persistent</code> — Always prepend hints above other lines</li>
+<li><code>status</code> — Show current mode</li>
+</ul>
+<h2 id="status-line">status-line</h2>
+<p>Show the status area below the prompt.</p>
+<p><code>cjshopt status-line &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="status-line-callback">status-line-callback</h2>
+<p>Run a shell function to supply custom status-line text.</p>
+<p><code>cjshopt status-line-callback &lt;function_name|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<ul>
+<li><code>off</code> — Disable custom status-line callback output</li>
+<li><code>status</code> — Show current callback setting</li>
+</ul>
+<h2 id="status-line-under-menu">status-line-under-menu</h2>
+<p>Show the status line below menus.</p>
+<p><code>cjshopt status-line-under-menu &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="status-reporting">status-reporting</h2>
+<p>Show command validation messages in the status area.</p>
+<p><code>cjshopt status-reporting &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="style_def">style_def</h2>
+<p>Define or redefine a syntax highlighting style.</p>
+<p><code>cjshopt style_def &lt;token_type&gt; &lt;style&gt;</code></p>
+<p><strong>Default</strong><br>
+Built-in token styles. Use <code>preview</code> to inspect them or <code>--reset</code> to restore them.</p>
+<ul>
+<li><code>preview</code> — Show current syntax style preview</li>
+<li><code>--reset</code> — Reset all highlight styles to defaults</li>
+</ul>
+<h2 id="title-line">title-line</h2>
+<p>Show or hide the startup title line.</p>
+<p><code>cjshopt title-line &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>on</code></p>
+<h2 id="visible-whitespace">visible-whitespace</h2>
+<p>Show whitespace characters in the editor.</p>
+<p><code>cjshopt visible-whitespace &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+<h2 id="word-wrap">word-wrap</h2>
+<p>Keep input words together across terminal rows.</p>
+<p><code>cjshopt word-wrap &lt;on|off|status&gt;</code></p>
+<p><strong>Default</strong><br>
+<code>off</code></p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer">
+        
+          
+          <a href="../builtins/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Builtins">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"></path></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Builtins
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../language-compatibility/" class="md-footer__link md-footer__link--next" aria-label="Next: Compatibility">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Compatibility
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"></path></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      © 2026 Caden Finley. Licensed under MIT License.
+    </div>
+  
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/cjshell/cjsh" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"></path></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://cadenfinley.com" target="_blank" rel="noopener" title="cadenfinley.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M351.9 280H161c2.9 64.5 17.2 123.9 37.5 167.4 11.4 24.5 23.7 41.8 35.1 52.4 11.2 10.5 18.9 12.2 22.9 12.2s11.7-1.7 22.9-12.2c11.4-10.6 23.7-28 35.1-52.4 20.3-43.5 34.6-102.9 37.5-167.4zm-191-48h190.9c-2.8-64.5-17.1-123.9-37.4-167.4-11.4-24.4-23.7-41.8-35.1-52.4C268.1 1.7 260.4 0 256.4 0s-11.7 1.7-22.9 12.2c-11.4 10.6-23.7 28-35.1 52.4-20.3 43.5-34.6 102.9-37.5 167.4m-48 0c3.5-85.6 25.6-165.1 57.9-217.3C78.7 47.3 10.9 131.2 1.5 232zM1.5 280c9.4 100.8 77.2 184.7 169.3 217.3-32.3-52.2-54.4-131.7-57.9-217.3zm398.4 0c-3.5 85.6-25.6 165.1-57.9 217.3 92.1-32.7 159.9-116.5 169.3-217.3zm111.4-48C501.9 131.2 434.1 47.3 342 14.7c32.3 52.2 54.4 131.7 57.9 217.3z"></path></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="mailto:caden@cadenfinley.com" target="_blank" rel="noopener" title="Email Caden Finley" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M48 64C21.5 64 0 85.5 0 112c0 15.1 7.1 29.3 19.2 38.4l208 156a48 48 0 0 0 57.6 0l208-156c12.1-9.1 19.2-23.3 19.2-38.4 0-26.5-21.5-48-48-48zM0 196v188c0 35.3 28.7 64 64 64h384c35.3 0 64-28.7 64-64V196L313.6 344.8c-34.1 25.6-81.1 25.6-115.2 0z"></path></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.footer", "search.highlight", "content.code.copy", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../assets/site.js"></script>
+      
+    
+  
+<script id="init-glightbox">const lightbox = GLightbox({"touchNavigation": true, "loop": false, "zoomable": true, "draggable": true, "openEffect": "zoom", "closeEffect": "zoom", "slideEffect": "slide"});
+document$.subscribe(()=>{ lightbox.reload(); });
+</script></body></html>

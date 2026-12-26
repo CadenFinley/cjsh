@@ -1,0 +1,1313 @@
+<!DOCTYPE html><html lang="en" class="no-js"><head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A POSIX-first shell with built-in completions, syntax highlighting, and multiline editing.">
+      
+      
+        <meta name="author" content="Caden Finley">
+      
+      
+        <link rel="canonical" href="https://cjshell.github.io/cjsh/reference/language-compatibility/">
+      
+      
+        <link rel="prev" href="../cjshopt/">
+      
+      
+        <link rel="next" href="../../changelog/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/prompt.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Compatibility - CJ's Shell Documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  <link href="../../assets/stylesheets/glightbox.min.css" rel="stylesheet"><script src="../../assets/javascripts/glightbox.min.js"></script><style id="glightbox-style">
+            html.glightbox-open { overflow: initial; height: 100%; }
+            .gslide-title { margin-top: 0px; user-select: text; }
+            .gslide-desc { color: #666; user-select: text; }
+            .gslide-image img { background: white; }
+            .gscrollbar-fixer { padding-right: 15px; }
+            .gdesc-inner { font-size: 0.75rem; }
+            body[data-md-color-scheme="slate"] .gdesc-inner { background: var(--md-default-bg-color); }
+            body[data-md-color-scheme="slate"] .gslide-title { color: var(--md-default-fg-color); }
+            body[data-md-color-scheme="slate"] .gslide-desc { color: var(--md-default-fg-color); }
+        </style></head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#language-compatibility-inventory" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      <header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Site">
+    <button class="md-header__button md-icon" data-toggle="__drawer" aria-label="Open navigation">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 2.75A.75.75 0 0 1 1.75 2h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 2.75m0 5A.75.75 0 0 1 1.75 7h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 7.75M1.75 12h12.5a.75.75 0 0 1 0 1.5H1.75a.75.75 0 0 1 0-1.5"></path></svg>
+    </button>
+    <a class="wordmark" href="../.." aria-label="cjsh home" data-md-component="logo">
+      <svg viewBox="0 0 77 28" fill="currentColor" aria-hidden="true">
+        <path d="M0 6h15v5H5v6h10v5H0zM23 0h5v4h-5zm-5 6h10v22H16v-5h7V11h-5zM32 6h16v4H37v2h11v10H32v-4h11v-2H32zM52 0h5v6h10v16h-5V11h-5v11h-5z"></path>
+        <path fill="var(--accent)" d="M71 6h6v16h-6z"></path>
+      </svg>
+    </a>
+    <a class="release" href="../../changelog/#203-2026-12-09" aria-label="Release notes for v2.0.3">v2.0.3</a>
+    <div class="md-header__title" data-md-component="header-title">Documentation</div>
+    <button class="md-header__button md-icon" data-toggle="__search" aria-label="Search documentation">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7"></path></svg>
+    </button>
+    <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required="">
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7"></path></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"></path></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"></path></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix="">
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    <a href="https://github.com/cjshell/cjsh" class="repository md-icon" aria-label="cjsh on GitHub">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27s-1.36.09-2 .27c-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8"></path></svg><span>GitHub</span>
+    </a>
+    <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="Switch to light mode" type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8m0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5m5.657-8.157a.75.75 0 0 1 0 1.061l-1.061 1.06a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734l1.06-1.06a.75.75 0 0 1 1.06 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0M8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0M3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8m13 0a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8m-8 5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13m3.536-1.464a.75.75 0 0 1 1.06 0l1.061 1.06a.75.75 0 0 1-1.06 1.061l-1.061-1.06a.75.75 0 0 1 0-1.061M2.343 2.343a.75.75 0 0 1 1.061 0l1.06 1.061a.75.75 0 0 1-.018 1.042.75.75 0 0 1-1.042.018l-1.06-1.06a.75.75 0 0 1 0-1.06Z"></path></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo" aria-label="Switch to dark mode" type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden="">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M9.598 1.591a.75.75 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786m1.616 1.945a7 7 0 0 1-7.678 7.678 5.499 5.499 0 1 0 7.678-7.678"></path></svg>
+      </label>
+    
+  
+</form>
+    <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+  </nav>
+</header>
+<button class="back-to-top md-icon" type="button" aria-label="Back to top" title="Back to top" hidden="">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.47 7.78a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1-.018 1.042.75.75 0 0 1-1.042.018L9 4.81v7.44a.75.75 0 0 1-1.5 0V4.81L4.53 7.78a.75.75 0 0 1-1.06 0"></path></svg>
+</button>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    <nav class="md-nav md-nav--primary manual" aria-label="Documentation" data-md-level="0">
+  <button class="md-nav__title" data-toggle="__drawer" aria-label="Documentation — Close navigation">
+    Documentation
+    <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.75.75 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.75.75 0 0 1-.734-.215L8 9.06l-3.22 3.22a.75.75 0 0 1-1.042-.018.75.75 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06"></path></svg></span>
+  </button>
+  
+    <h2>Get started</h2>
+    <ul>
+      
+        <li>
+          <a href="../..">
+            <span aria-hidden="true">[ ]</span>
+            Overview
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/install/">
+            <span aria-hidden="true">[ ]</span>
+            Installation
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/quick-start/">
+            <span aria-hidden="true">[ ]</span>
+            Quick start
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../playground/">
+            <span aria-hidden="true">[ ]</span>
+            Playground
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/using-cjsh/">
+            <span aria-hidden="true">[ ]</span>
+            Using cjsh
+            
+          </a>
+        </li>
+      
+      
+    </ul>
+  
+    <h2>Guides</h2>
+    <ul>
+      
+        <li>
+          <a href="../../how-to/editing/">
+            <span aria-hidden="true">[ ]</span>
+            Line editing
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/configuring/">
+            <span aria-hidden="true">[ ]</span>
+            Configuration
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/cookbook/">
+            <span aria-hidden="true">[ ]</span>
+            Cookbook
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/migration/">
+            <span aria-hidden="true">[ ]</span>
+            Migration
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../how-to/scripting/">
+            <span aria-hidden="true">[ ]</span>
+            Scripting
+            
+          </a>
+        </li>
+      
+      
+    </ul>
+  
+    <h2>Reference</h2>
+    <ul>
+      
+        <li>
+          <a href="../builtins/">
+            <span aria-hidden="true">[ ]</span>
+            Builtins
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../cjshopt/">
+            <span aria-hidden="true">[ ]</span>
+            cjshopt
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="./" aria-current="page">
+            <span aria-hidden="true">[x]</span>
+            Compatibility
+            
+          </a>
+        </li>
+      
+      
+        <li>
+          <a href="../../how-to/using-cjsh/#keyboard-cheat-sheet">
+            <span aria-hidden="true">[ ]</span> Keyboard shortcuts
+          </a>
+        </li>
+      
+    </ul>
+  
+    <h2>Resources</h2>
+    <ul>
+      
+        <li>
+          <a href="https://github.com/cjshell/cjsh/releases">
+            <span aria-hidden="true">[ ]</span>
+            Releases
+            
+              <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.53 4.75A.75.75 0 0 1 5.28 4h6.01a.75.75 0 0 1 .75.75v6.01a.75.75 0 0 1-1.5 0v-4.2l-5.26 5.261a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734L9.48 5.5h-4.2a.75.75 0 0 1-.75-.75"></path></svg></span>
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="../../changelog/">
+            <span aria-hidden="true">[ ]</span>
+            Changelog
+            
+          </a>
+        </li>
+      
+        <li>
+          <a href="https://github.com/cjshell/cjsh/issues">
+            <span aria-hidden="true">[ ]</span>
+            Report an issue
+            
+              <span class="md-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4.53 4.75A.75.75 0 0 1 5.28 4h6.01a.75.75 0 0 1 .75.75v6.01a.75.75 0 0 1-1.5 0v-4.2l-5.26 5.261a.749.749 0 0 1-1.275-.326.75.75 0 0 1 .215-.734L9.48 5.5h-4.2a.75.75 0 0 1-.75-.75"></path></svg></span>
+            
+          </a>
+        </li>
+      
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc">
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+  
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix="">
+      
+        <li class="md-nav__item">
+  <a href="#conformance-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conformance tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#performance-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Performance checks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#current-support" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Current support
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#script-error-rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Script error rules
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#experimental-bash-dialect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Experimental Bash dialect
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#variable-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Variable scope
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#known-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known boundaries
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!--
+  language-compatibility.md
+
+  This file is part of cjsh, CJ's Shell
+
+  MIT License
+
+  Copyright (c) 2026 Caden Finley
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+--><h1 id="language-compatibility-inventory">Language Compatibility Inventory</h1>
+<p>cjsh supports three dialects. All three use the same parser, executor, and builtins.</p>
+<table>
+<thead>
+<tr>
+<th>Dialect</th>
+<th>Run a script</th>
+<th>When to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Native (default)</td>
+<td><code>cjsh script.sh</code></td>
+<td>Use cjsh extensions such as arrays and <code>[[ … ]]</code>.</td>
+</tr>
+<tr>
+<td>POSIX</td>
+<td><code>cjsh --posix script.sh</code></td>
+<td>Check portable <code>sh</code> scripts with native extensions such as <code>[[ … ]]</code> disabled.</td>
+</tr>
+<tr>
+<td><a href="#experimental-bash-dialect">Bash (experimental)</a></td>
+<td><code>cjsh --dialect bash script.sh</code></td>
+<td>Test scripts that use GNU Bash 5.3 features.</td>
+</tr>
+</tbody>
+</table>
+<p>cjsh does not claim POSIX certification or full Bash compatibility.
+See <a href="#known-boundaries">known boundaries</a> before you migrate a script.</p>
+<h2 id="conformance-tests">Conformance tests</h2>
+<p>The release tests compare each dialect with its own list of passing cases from <a href="https://github.com/cjshell/cjsh/blob/master/tests/conformance/PINS">pinned versions of Oils and yash</a>.
+The table shows the number of required passes in the <a href="https://github.com/cjshell/cjsh/tree/8a8b8a6819ac6bd0aef384ca12ef54cb8bb857f2/tests/conformance/baseline">baseline at commit <code>8a8b8a68</code></a>.</p>
+<table>
+<thead>
+<tr>
+<th>Dialect</th>
+<th style="text-align: right;">Oils shell specifications</th>
+<th style="text-align: right;">yash POSIX tests</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Native</td>
+<td style="text-align: right;">2,030</td>
+<td style="text-align: right;">10,443</td>
+</tr>
+<tr>
+<td>POSIX</td>
+<td style="text-align: right;">1,181</td>
+<td style="text-align: right;">11,054</td>
+</tr>
+<tr>
+<td>Bash</td>
+<td style="text-align: right;">2,065</td>
+<td style="text-align: right;">No yash suite</td>
+</tr>
+</tbody>
+</table>
+<p>A case can appear in several dialects. The counts measure regression coverage. They do not measure the percentage of a standard that cjsh implements.</p>
+<p>If a listed case fails, the test runner repeats its file once in isolation.
+The suite fails if the same case fails again. A new pass can extend the list.
+The <a href="https://github.com/cjshell/cjsh/blob/master/tests/README.md#conformance-corpus-and-crash-matrix-tests">test guide</a> explains how to reproduce the checks.</p>
+<h2 id="performance-checks">Performance checks</h2>
+<p>The <a href="https://github.com/cjshell/cjsh/blob/master/tests/core/test_completion_latency.py">completion tests</a> measure how long the editor takes to respond to input.</p>
+<ul>
+<li><strong>Completion menu.</strong> The test blocks the manual page reader. The menu must appear within 250 ms of a Tab press.</li>
+<li><strong>Typing.</strong> The test measures the time from each keystroke to the last screen update after a warmup.
+  For 50,000 entries, the limit is 1.2 times the median for an empty directory plus 0.5 ms.</li>
+</ul>
+<p>These limits help detect regressions. Sanitizer builds skip the timing checks. Actual times depend on your system.</p>
+<p>In native mode, <code>text=$(&lt;file)</code> reads a file without a subshell or an external <code>cat</code> process.
+Like <code>text=$(cat file)</code>, it removes trailing newlines. Use the latter form for portable scripts.</p>
+<p>To measure startup on your machine, <a href="../../how-to/install/#build-from-source">build cjsh from source</a>.
+Run this command from the repository root.</p>
+<div class="language-sh highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>python3<span class="w"> </span>tests/time_startup_binaries.py<span class="w"> </span>--external<span class="w"> </span>--warmup<span class="w"> </span><span class="m">5</span><span class="w"> </span>--runs<span class="w"> </span><span class="m">30</span>
+</span></code></pre></div>
+<p>The script measures the time from process start to the first prompt and verifies that the shell accepts a command.
+It reports the average, standard deviation, and range for each cjsh binary it finds on <code>PATH</code> or in <code>build/release</code>.</p>
+<h2 id="current-support">Current support</h2>
+<p><code>+i</code> cancels an earlier <code>-i</code> at startup. The shell then detects interactive mode from its input and error streams.
+All dialects enable <code>hashall</code> by default. Use <code>set +h</code> to disable automatic command caching.</p>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Status</th>
+<th>CJSH behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Portable shell syntax</td>
+<td>Broad support</td>
+<td>Functions, pipelines, redirections, substitutions, control flow, traps, job control, and the standard parameter operators are covered by the shell test suite. <code>--posix</code> disables or rejects CJSH extensions where practical.</td>
+</tr>
+<tr>
+<td>Indexed arrays</td>
+<td>Supported extension</td>
+<td><code>declare -a</code>, indexed assignment, <code>${array[index]}</code>, <code>${array[@]}</code>, <code>${!array[@]}</code>, and <code>${#array[@]}</code> are supported.</td>
+</tr>
+<tr>
+<td>Associative arrays</td>
+<td>Supported extension</td>
+<td><code>declare -A map=([key]=value)</code>, element assignment/unset, key/value expansion, length expansion, local scope, and reusable <code>declare -p</code> output are supported.</td>
+</tr>
+<tr>
+<td>Namerefs</td>
+<td>Supported extension</td>
+<td><code>declare -n</code>/<code>typeset -n</code>/<code>local -n</code> can reference scalars or array elements. Reads, assignments, <code>${!ref}</code>, normal <code>unset</code>, and <code>unset -n</code> follow Bash-style reference behavior.</td>
+</tr>
+<tr>
+<td>Coprocesses</td>
+<td>Supported extension</td>
+<td>Simple commands, pipelines, unnamed compound commands, and the recommended <code>coproc NAME { command; }</code> form run asynchronously. Descriptors are published in <code>NAME[0]</code>/<code>NAME[1]</code>, the PID in <code>NAME_PID</code>, dynamic descriptor redirection is supported, and <code>read -u</code> can consume the output.</td>
+</tr>
+<tr>
+<td>Extended globs</td>
+<td>Supported, opt-in</td>
+<td>Run <code>shopt -s extglob</code> to enable <code>?()</code>, <code>*()</code>, <code>+()</code>, <code>@()</code>, and <code>!()</code> in pathname expansion, <code>case</code>, and parameter patterns. Pattern matching in <code>[[ … ]]</code> enables extended globs automatically. POSIX mode disables extended globs.</td>
+</tr>
+<tr>
+<td>Extended test <code>[[ … ]]</code></td>
+<td>Supported extension</td>
+<td>Supports <code>==</code>, <code>!=</code>, <code>=~</code> (<code>BASH_REMATCH</code>), <code>-v</code>, <code>-o</code>, tilde expansion, <code>&amp;&amp;</code>/<code>||</code>, and grouping without word splitting or pathname expansion. Disabled in POSIX mode.</td>
+</tr>
+<tr>
+<td>Parameter extensions</td>
+<td>Supported extension</td>
+<td>Supports substrings <code>${var:off:len}</code>, case modification <code>${var^}</code>/<code>${var^^}</code>/<code>${var,}</code>/<code>${var,,}</code>/<code>${var~}</code>/<code>${var~~}</code>, transformations <code>${var@Q}</code>, <code>${var@P}</code>, <code>${var@a}</code>, <code>${var@u}</code>, <code>${var@U}</code>, <code>${var@L}</code>, <code>${var@E}</code>, <code>${var@A}</code>, <code>${var@K}</code>, and <code>${var@k}</code>, indirect expansion <code>${!var}</code> and <code>${!prefix@}</code>/<code>${!prefix*}</code>, and array-wide forms. Disabled in POSIX mode.</td>
+</tr>
+<tr>
+<td>Named file descriptors</td>
+<td>Supported extension</td>
+<td>Supports <code>{fd}&gt;file</code>, <code>{fd}&lt;file</code>, and <code>{fd}&gt;&amp;-</code> to allocate and close descriptors <code>&gt;= 10</code> dynamically. Disabled in POSIX mode.</td>
+</tr>
+<tr>
+<td>No-fork command substitution</td>
+<td>Supported extension</td>
+<td>Supports <code>$(&lt; file)</code>, <code>${ cmd; }</code>, and <code>${| cmd; }</code> without forking a subshell. As in Bash, the <code>}</code> closes the substitution where a reserved word can be, also before other text. Disabled in POSIX mode.</td>
+</tr>
+<tr>
+<td><code>shopt</code> options</td>
+<td>Supported extension</td>
+<td>Supports <code>assoc_expand_once</code>, <code>autocd</code>, <code>cdspell</code>, <code>checkwinsize</code>, <code>cmdhist</code>, <code>dotglob</code>, <code>expand_aliases</code>, <code>extdebug</code>, <code>extglob</code>, <code>failglob</code>, <code>globasciiranges</code>, <code>globskipdots</code>, <code>globstar</code>, <code>histappend</code>, <code>huponexit</code>, <code>inherit_errexit</code>, <code>interactive_comments</code>, <code>lastpipe</code>, <code>nocaseglob</code>, <code>nocasematch</code>, <code>nullglob</code>, <code>patsub_replacement</code>, <code>progcomp</code>, <code>promptvars</code>, and <code>sourcepath</code>, plus <code>shopt -o</code> for <code>set -o</code> options. Disabled in POSIX mode.</td>
+</tr>
+<tr>
+<td><code>DEBUG</code> and <code>RETURN</code> traps</td>
+<td>Supported extension</td>
+<td><code>trap COMMAND DEBUG</code> runs before commands and <code>trap COMMAND RETURN</code> runs after functions or sourced files in native and <code>bash</code> modes. Functions inherit <code>DEBUG</code> and <code>RETURN</code> traps only when <code>set -T</code> (<code>functrace</code>) is active. <code>shopt -s extdebug</code> also enables <code>functrace</code> and <code>errtrace</code>. A nonzero <code>DEBUG</code> trap then skips the next command. Rejected in POSIX mode.</td>
+</tr>
+<tr>
+<td>Case continuation</td>
+<td>POSIX.1-2024 and extension</td>
+<td><code>;&amp;</code> executes the next clause body without testing its pattern and is available in POSIX mode. <code>;;&amp;</code> continues testing subsequent patterns and is rejected in POSIX mode.</td>
+</tr>
+<tr>
+<td>ANSI-C and locale quoting</td>
+<td>POSIX.1-2024 and extension</td>
+<td><code>$'…'</code> decodes escapes such as <code>\n</code>, <code>\t</code>, <code>\e</code>, <code>\x41</code>, <code>\101</code>, <code>\u00e9</code>, <code>\U0001F600</code>, <code>\'</code>, and <code>\cA</code> in all dialects. The <code>$</code> that ends <code>$$</code> does not start one, so <code>$$'x'</code> is the process ID followed by <code>x</code>. <code>$"…"</code> performs double-quoted expansion in non-POSIX modes.</td>
+</tr>
+<tr>
+<td>Brace range strides</td>
+<td>Supported extension</td>
+<td>Numeric and character ranges accept <code>{start..end..stride}</code>. Direction is inferred, and numeric zero padding is preserved.</td>
+</tr>
+<tr>
+<td>Pattern replacement</td>
+<td>Supported extension</td>
+<td><code>${parameter/pattern/replacement}</code> uses the leftmost-longest wildcard match. <code>//</code> replaces all matches, and <code>/#</code> or <code>/%</code> anchors one replacement. When <code>patsub_replacement</code> is enabled, unquoted <code>&amp;</code> expands to the matched text and <code>\&amp;</code> emits a literal <code>&amp;</code>. Respects <code>nocasematch</code>.</td>
+</tr>
+<tr>
+<td>Programmable completion and bindings</td>
+<td>Supported extension</td>
+<td>Supports <code>bind</code> (including keymap-aware <code>-x</code> commands with <code>READLINE_LINE</code>, <code>READLINE_POINT</code>, and <code>READLINE_MARK</code>, Readline functions, multi-key chords, macros, and Readline variables), <code>complete</code>, <code>compgen</code>, and <code>compopt</code> with <code>COMPREPLY</code>, <code>COMP_WORDS</code>, <code>COMP_CWORD</code>, <code>COMP_LINE</code>, <code>COMP_POINT</code>, <code>COMP_WORDBREAKS</code>, <code>COMP_TYPE</code>, and <code>COMP_KEY</code>. A <code>-W</code> word list expands as in Bash, without pathname expansion. <code>bind -p</code> and <code>bind -q</code> show only the keys that <code>bind</code> set. Disabled in POSIX mode.</td>
+</tr>
+<tr>
+<td>Symbolic <code>umask</code> permission copies</td>
+<td>Supported in both modes</td>
+<td>A source class of <code>u</code>, <code>g</code>, or <code>o</code> supplies the permissions for <code>=</code>, <code>+</code>, or <code>-</code>. For example, <code>umask g=u</code> copies the owner's allowed permissions to the group. Later operations use the results of earlier operations in the same operand.</td>
+</tr>
+</tbody>
+</table>
+<p><code>for</code> and <code>select</code> require a literal variable name and an unquoted <code>in</code> keyword before
+an explicit list. Malformed headers such as <code>for i n 1 2; do ...; done</code> report a syntax
+error with status 2. Omitting the list (<code>for i; do ...; done</code>) uses positional parameters;
+an explicit empty <code>for</code> list runs no iterations. Loop lists use normal word expansion,
+including quoted literals and brace ranges with surrounding or following words.</p>
+<p>One-line function bodies are recognized by interactive validation, including CJSH's
+compact <code>function sayhello {echo hello}</code> form. For conventional shell syntax, use
+<code>function sayhello { echo hello; }</code>; for POSIX scripts, use
+<code>sayhello() { echo hello; }</code>.</p>
+<p>Function headers may put the opening brace on the next line. Function bodies and
+command groups support mixed inline and multiline layouts, with quoted and escaped
+delimiters preserved as literal text. Syntax-only mode (<code>-n</code>) rejects unfinished
+function bodies and control-flow blocks.</p>
+<p>Interactive validation treats <code>then</code>, <code>do</code>, <code>fi</code>, <code>done</code>, and <code>esac</code> as control
+keywords only where a command can begin. Using those words as arguments, in
+quotes, or in comments does not complete an unfinished block.</p>
+<p>A scalar parameter such as <code>${name:-word}</code> expands its operand only when the operator selects it.
+Both dialects allow a line continuation in a scalar assignment name or before its equals sign.
+Quoted parts of a default word stay together during field splitting.
+In UTF-8 locales, both dialects split fields on whole <code>IFS</code> characters.
+Quoted <code>"$*"</code> joins positional parameters with the first <code>IFS</code> character.
+In prefix and suffix removal, ANSI-C quotes preserve literal pattern characters.
+For example, <code>"${value%$'b'*}"</code> removes the shortest suffix that starts with <code>b</code>.
+With <code>set -u</code>, both dialects report an error when prefix or suffix removal reads an unset variable.
+Arithmetic expansion follows the same rule. A plain assignment such as <code>$((x = 3))</code> skips the previous value and can initialize an unset variable.
+In a native string comparison, <code>[[ $name == "a*" ]]</code> compares against the two literal characters.
+An unquoted <code>a*</code> matches a shell pattern.</p>
+<p>Both dialects expand substitutions inside arithmetic expressions before calculating the result.
+For example, <code>value=$(( $(printf 6; exit 7) + 1 ))</code> sets <code>value</code> to <code>7</code> and returns status 7.
+Arithmetic follows the operators, precedence, and integer forms of bash, in both dialects:</p>
+<ul>
+<li>Integers can be decimal, octal with a leading <code>0</code>, hexadecimal with <code>0x</code>, or <code>base#digits</code>
+  for bases 2 to 64.</li>
+<li>A variable's value is evaluated as an expression, so <code>x=1+2; echo $((x*2))</code> prints <code>6</code>.</li>
+<li><code>&amp;&amp;</code>, <code>||</code>, and <code>?:</code> do not evaluate, or assign in, the operand that they do not use.</li>
+<li>After a number or a group in parentheses, <code>--</code> and <code>++</code> are a binary sign and a unary sign, so <code>$((7--3))</code> is <code>10</code>.
+  Next to a variable, each is one operator.</li>
+<li>An invalid digit, operator, or operand is an error with status 1, or 2 in POSIX mode.</li>
+</ul>
+<p>In a native array literal, <code>values=(")" "" "two words")</code> preserves all three elements.</p>
+<p>In native and <code>bash</code> modes, <code>${!name}</code> uses the value of <code>name</code> as the name of another parameter.</p>
+<ul>
+<li>The value can be a name, an array element such as <code>values[i+1]</code>, a positional parameter, or a special parameter.</li>
+<li>Each parameter operator works on the result, as in <code>${!name^^}</code>, <code>${!name:1:2}</code>, and <code>${!name-default}</code>.</li>
+<li>If <code>name</code> does not exist, or its value is not a valid parameter, the expansion is an error.</li>
+</ul>
+<p>An indexed array subscript is an arithmetic expression. An associative array subscript is a key.
+A key can contain spaces, a tilde prefix, quoted text, and the value of a parameter.
+<code>read</code>, <code>printf -v</code>, <code>unset</code>, <code>test -v</code>, <code>${!name}</code>, and namerefs accept a subscript that comes from a value.
+Such a subscript can use parameters and arithmetic. For safety, it cannot run a command, although Bash allows it.</p>
+<p>The integer, lowercase, and uppercase attributes apply to each assignment.
+Examples are <code>read</code>, <code>printf -v</code>, <code>getopts</code>, and the variable of a <code>for</code> or <code>select</code> loop.</p>
+<p>Both dialects set <code>PPID</code> to the parent process ID at shell startup. A subshell retains that value. In <code>bash</code> mode, <code>PPID</code> is read-only.
+<code>$_</code> holds the last argument of the previous foreground simple command.
+In native and <code>bash</code> modes, <code>~+</code> expands to <code>PWD</code> and <code>~-</code> expands to <code>OLDPWD</code> when those variables exist.
+In <code>cjsh</code> and <code>posix</code> modes, <code>RANDOM</code> and <code>SECONDS</code> are ordinary variables.
+In <code>bash</code> mode, cjsh provides dynamic and compatibility variables:</p>
+<ul>
+<li><code>RANDOM</code> supplies values from 0 through 32767 until assigned.</li>
+<li><code>SECONDS</code>, <code>EPOCHSECONDS</code>, and <code>EPOCHREALTIME</code> track elapsed and epoch time.</li>
+<li><code>BASHPID</code>, <code>UID</code>, <code>EUID</code>, <code>OSTYPE</code>, <code>HOSTTYPE</code>, <code>MACHTYPE</code>, <code>SHELLOPTS</code>, <code>BASHOPTS</code>, <code>HISTCMD</code>, <code>DIRSTACK</code>, and <code>BASH_VERSINFO</code> report runtime state.</li>
+<li><code>FUNCNAME</code>, <code>BASH_SOURCE</code>, and <code>BASH_LINENO</code> track the active call stack.</li>
+</ul>
+<p>In non-POSIX modes, <code>declare</code>, <code>typeset</code>, and <code>local</code> support <code>-i</code> (integer), <code>-l</code> (lowercase), <code>-u</code> (uppercase), <code>-a</code>, <code>-A</code>, <code>-n</code>, <code>-r</code>, <code>-x</code>, <code>-g</code>, and <code>-p</code>.
+Non-POSIX modes also provide <code>let</code>, <code>mapfile</code>, <code>readarray</code>, <code>caller</code>, <code>logout</code>, <code>enable</code>, <code>bind</code>, <code>complete</code>, <code>compgen</code>, and <code>compopt</code>.
+<code>export</code> supports <code>-n</code>, <code>NAME+=value</code>, and <code>NAME=(...)</code>.
+<code>readonly</code> supports <code>-a</code>, <code>-A</code>, <code>NAME+=value</code>, and <code>NAME=(...)</code>.
+<code>dirs</code> supports <code>-c</code>, <code>-l</code>, <code>-p</code>, <code>-v</code>, <code>+N</code>, and <code>-N</code>. <code>pushd</code> and <code>popd</code> support <code>-n</code>, <code>+N</code>, and <code>-N</code>, and print the stack after each change.
+<code>type</code> supports <code>-a</code>, <code>-f</code>, <code>-p</code>, <code>-P</code>, and <code>-t</code>.
+For a command name with a slash, <code>command -v</code> prints an absolute path. In the <code>bash</code> dialect, it prints the name as given.
+In non-POSIX modes, <code>declare -p</code>, <code>set</code>, the <code>@Q</code>, <code>@A</code>, and <code>@K</code> transforms, and the <code>set -x</code> trace print values in the Bash 5.3 formats.
+In the <code>bash</code> dialect, <code>printf %q</code> escapes with backslashes. The <code>cjsh</code> dialect uses single quotes.
+<code>history</code> supports <code>-c</code>, <code>-d OFFSET</code>, <code>-a</code>, <code>-w</code>, <code>-r</code>, <code>-n</code>, <code>-s</code>, and <code>-p</code>.
+In <code>bash</code> mode, <code>history -d</code> also accepts a negative offset and a range, such as <code>-d -1</code> and <code>-d 2-4</code>.
+An interactive shell saves each line at once. There, <code>-a</code> and <code>-n</code> do not accept a file.
+<code>hash</code> supports <code>-r</code>, <code>-d</code>, <code>-l</code>, <code>-p PATHNAME</code>, and <code>-t</code>.
+<code>printf</code> supports <code>%(fmt)T</code> date formatting in non-POSIX modes.
+<code>read</code> supports <code>-N</code> and <code>-s</code> in non-POSIX modes.
+<code>read</code> accepts <code>-e</code>, but the terminal supplies the line editing.
+<code>read</code> ignores <code>-i</code> as Bash does without <code>-e</code> or without a terminal. With both, <code>read</code> reports an error.
+<code>kill -L</code> prints a numbered signal table.
+<code>help [BUILTIN ...]</code> displays usage for named builtins.
+<code>set -o vi</code> and <code>set -o emacs</code> toggle Vi and Emacs line-editing modes.
+<code>set -P</code> enables physical directory tracking for <code>cd</code> and <code>pwd</code>.
+<code>set -T</code> enables <code>DEBUG</code> and <code>RETURN</code> trap inheritance in functions.
+<code>set +o</code> prints reusable commands to restore shell options.
+<code>GLOBIGNORE</code> filters pathname expansion matches in non-POSIX modes.
+While <code>GLOBIGNORE</code> has a value, a pattern also matches hidden files. The removal of <code>GLOBIGNORE</code> turns <code>dotglob</code> off.
+The <code>time</code> keyword measures a pipeline or a compound command, and <code>TIMEFORMAT</code> sets the format of its report.
+In non-POSIX modes, cjsh sets the shell options from <code>SHELLOPTS</code> in the environment when it starts.
+When a signal ends a foreground command, cjsh prints the name of the signal on standard error, as Bash and dash do.
+<code>SIGINT</code> and <code>SIGPIPE</code> give no message.
+cjsh ignores NUL bytes in a script, in standard input, and in a sourced file.
+When the environment has no <code>PATH</code>, cjsh sets the shell variable <code>PATH</code> to the default path of the system, as bash and dash do.
+cjsh does not export this value. An empty <code>PATH</code> from the environment stays empty.
+<code>PROMPT_DIRTRIM</code> trims leading path segments in <code>\w</code> prompt escapes.
+<code>shopt -s lastpipe</code> runs the last stage of a non-job-control pipeline in the current shell.</p>
+<p>In both dialects, <code>eval</code> and <code>unset</code> succeed with no operands. They accept <code>--</code> before their operands.
+The <code>shift</code>, <code>return</code>, and <code>exit</code> builtins accept <code>--</code> before an optional numeric operand.
+Both dialects accept <code>. -- FILE [ARG ...]</code>. Native mode also accepts <code>source -- FILE [ARG ...]</code>.
+Omitting the filename gives status 2.
+Use <code>printf -- FORMAT</code> to end option parsing. The <code>%c</code> conversion writes the first byte of its operand, as POSIX requires. For a multibyte character, <code>%c</code> writes only the first byte, as dash, Bash, and zsh do. An empty or absent operand gives a null byte, as in dash, Bash, ksh, and zsh.
+In a <code>printf</code> format, <code>\c</code> is text, as in Bash and dash. Only a <code>%b</code> operand stops the output with <code>\c</code>. A <code>%b</code> operand keeps <code>\"</code> as two characters.
+<code>printf %b</code> accepts flags, field width, and precision. Width and precision apply to the decoded bytes, including embedded NUL bytes, and <code>\c</code> stops output after the padded field.
+<code>printf</code> accepts one to four hex digits for <code>\u</code>, one to eight hex digits for <code>\U</code>, and <code>\E</code> as ESC.
+<code>alias -p</code> prints all aliases in reusable form, ignores operands, and returns status 0.
+In a deleted directory, <code>pwd -P</code> writes an error to standard error and returns status 1. Without <code>--posix</code>, <code>pwd</code> and <code>pwd -L</code> print the last known path and return status 0. In POSIX mode, <code>pwd</code>, <code>pwd -L</code>, and <code>pwd -P</code> all fail with status 1.
+<code>mapfile -C</code> runs its callback before it assigns the array element.
+<code>declare -fx</code> exports functions and returns status 0.
+<code>type</code> without a name prints nothing and gives status 0, as in Bash and dash.
+For <code>%s</code>, <code>printf</code> ignores the <code>0</code> flag and pads the field with spaces.
+For numeric conversions, <code>printf</code> treats a lone single or double quote as zero.
+Numbered arguments can supply both width and precision. For example, <code>printf '[%3$*1$.*2$s]' 6 2 abcdef</code> prints <code>[    ab]</code>.</p>
+<p>In both dialects, <code>read -d</code> accepts a single-byte delimiter. An empty delimiter argument selects the NUL byte.
+For example, <code>IFS= read -r -d '' path</code> reads one NUL-terminated pathname, including any embedded newlines.
+When you omit the variable name and the <code>-a</code> option, <code>read</code> assigns the record to <code>REPLY</code> without field splitting.
+Native and Bash modes accept array elements as targets, as in <code>read 'values[1]'</code>.
+In native mode, <code>read -n</code> stops at the delimiter or the input limit.
+It counts escaped input once and excludes backslash-newline pairs, unless you use <code>-r</code>.
+In native mode, <code>read -t 0</code> checks whether input or EOF is ready.
+It leaves the input and destination variables untouched.
+At end of input, <code>read</code> assigns the partial record and returns status 1.
+It discards an unpaired trailing backslash unless <code>-r</code> is active.</p>
+<p><code>set -</code> disables tracing and verbose mode. Operands after <code>set -</code> replace the positional parameters.
+<code>set -v</code> writes each line of shell input to standard error when the shell reads the line.
+The lines include comments, blank lines, and the lines of a here-document.
+The shell writes the text of a function or of a compound command one time.
+In the <code>bash</code> dialect, the shell also writes the text that <code>eval</code> reads and the text of a trap action, as Bash does.
+<code>set -x</code> writes one trace line for a command that <code>command</code> runs.
+In non-POSIX modes, <code>set -x</code> also traces each evaluated term of <code>[[ ]]</code>, each arithmetic command, and the head of <code>for</code>, <code>select</code>, and <code>case</code>.
+The format is that of Bash 5.3. In POSIX mode, these heads have no trace line, as in dash.
+<code>$-</code> contains <code>s</code> when the shell reads its commands from standard input.
+When standard input has the <code>O_NONBLOCK</code> flag, the shell removes the flag and waits for data, as dash, Bash, ksh, yash, and zsh do.
+<code>read</code> and <code>mapfile</code> do the same for their input descriptor.
+<code>wait 0</code> returns status 127, because no process has the ID 0.
+In POSIX mode, <code>test</code> and <code>[</code> apply the collation order of the locale to the <code>&lt;</code> and <code>&gt;</code> operators. The other dialects apply the byte order, as Bash does outside POSIX mode.
+<code>unset -f</code> accepts each function name. A name that no function has is not an error.
+With <code>-f</code> and <code>-v</code> together, <code>unset</code> applies the last option in POSIX mode. The other dialects report an error with status 1, as Bash does.
+<code>unset LINENO</code> removes the special meaning of <code>LINENO</code>. A later assignment makes an ordinary variable.
+<code>kill -l 130</code> prints <code>INT</code>. Use <code>--</code> to end option parsing in <code>kill</code>.
+<code>jobs</code> prints nothing when no jobs exist. <code>export NAME</code> can export a readonly variable.
+<code>jobs</code> and each job notice show a simple command as the user gave it, such as <code>sleep $x &gt; /dev/null</code>. The text does not show the expanded words. Only the <code>bash</code> dialect also shows the text of a here-document.
+In POSIX mode and the <code>bash</code> dialect, an interactive shell prints <code>[1] 1234</code> for a new background job, as POSIX requires. The number after the job number is the value of <code>$!</code>.
+In these two modes, the notice for a job that ended or stopped has the format of the <code>jobs</code> line, such as <code>[1] + Done sleep 1</code> in POSIX mode.
+The <code>cjsh</code> dialect adds the command name to the first notice and keeps its own format for the other notices.</p>
+<h2 id="script-error-rules">Script error rules</h2>
+<p>A runtime diagnostic identifies the input and the command's line. Lines start at one.
+For sourced files, the location uses the source path. For <code>eval</code>, lines count from the start of its argument.</p>
+<p>A non-interactive shell stops a script after the errors that stop it in bash 5.3.
+In <code>--posix</code> mode, it stops after the errors that stop it in dash. These rules apply
+to <code>-c</code> strings, script files, and scripts on standard input.</p>
+<p>An interactive shell continues after these errors, with one exception.
+In <code>--posix</code> mode and in the <code>bash</code> dialect, <code>set -e</code> also ends an interactive shell after a command fails.
+dash and Bash do the same.</p>
+<table>
+<thead>
+<tr>
+<th>Error</th>
+<th>Native exit status</th>
+<th><code>--posix</code> exit status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A command fails while <code>set -e</code> (<code>errexit</code>) is on</td>
+<td>The status of the command</td>
+<td>The status of the command</td>
+</tr>
+<tr>
+<td>An unset parameter while <code>set -u</code> (<code>nounset</code>) is on</td>
+<td>127 for <code>-c</code>, 1 for files and stdin</td>
+<td>2</td>
+</tr>
+<tr>
+<td><code>${name?word}</code> with an unset <code>name</code></td>
+<td>127 for <code>-c</code>, 1 for files and stdin</td>
+<td>2</td>
+</tr>
+<tr>
+<td>A syntax error</td>
+<td>2</td>
+<td>2</td>
+</tr>
+<tr>
+<td>An error in <code>$((expression))</code>, such as a division by zero</td>
+<td>The shell skips the rest of the line with status 1. The script continues.</td>
+<td>2</td>
+</tr>
+<tr>
+<td>An invalid <code>${...}</code> expression</td>
+<td>The shell skips the rest of the line with status 1. The script continues.</td>
+<td>2</td>
+</tr>
+<tr>
+<td>An invalid parameter name in <code>${!name}</code></td>
+<td>The shell skips the rest of the line with status 1. The script continues.</td>
+<td>Not available</td>
+</tr>
+<tr>
+<td>An unknown transformation, such as <code>${name@Z}</code></td>
+<td>1</td>
+<td>Not available</td>
+</tr>
+<tr>
+<td><code>break</code> or <code>continue</code> with a count that is not a number</td>
+<td>2</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>break</code> or <code>continue</code> with a count less than 1</td>
+<td>The loops end with status 1. The script continues.</td>
+<td>2</td>
+</tr>
+</tbody>
+</table>
+<p>In the <code>bash</code> dialect, an error that skips the rest of the line gives status 1.
+An arithmetic error in an array subscript, or in a value for an integer variable, also skips the rest of the line.
+Such an error does not run the <code>ERR</code> trap. After an arithmetic error, the script continues even with <code>set -e</code>.
+An error in <code>((expression))</code>, <code>let</code>, or <code>[[ ... ]]</code> only gives that command status 1.
+In the <code>bash</code> dialect, a command runs without a prefix assignment to a readonly variable. In the other dialects, the command does not run.</p>
+<p>If <code>x</code> is unset, <code>${x?boom:137}</code> reports <code>x: boom:137</code> in both dialects.
+The colon and digits belong to the error message.</p>
+<p>If a redirection on a foreground brace group fails, the shell skips the group and returns status 1.
+During interactive startup, Ctrl-C in a command substitution also cancels the enclosing command and its redirections.
+When SIGINT interrupts a command under <code>cjsh -i</code> with redirected standard input,
+the shell resumes at the next complete command.
+An interactive POSIX shell ignores untrapped TERM. An interactive native shell exits on untrapped TERM.
+When untrapped TERM or HUP terminates the shell, it also cancels active command and process substitutions.
+Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
+With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.
+With job control, the terminal sends Ctrl-C to the foreground job only.
+A script with <code>set -m</code> that does not trap or ignore <code>SIGINT</code> then ends too, as in dash, Bash, and ksh.
+For a pipeline, the last command counts, as in dash. Bash also ends the script when <code>SIGINT</code> ends a different command of the pipeline.
+The same rule applies to a job that <code>fg</code> waits for.
+The <code>SIGINT</code> trap action does not run in that case, because the shell did not receive the signal.
+After a trapped or ignored <code>SIGINT</code>, the commands that follow continue.
+An interactive shell that traps or ignores <code>SIGINT</code> runs the rest of the line after Ctrl-C ends the foreground job, as in Bash.
+Ctrl-C at the prompt sets <code>$?</code> to 130, as in dash, Bash, and zsh.
+The <code>INT</code> trap action runs then, as in dash, Bash, ksh, and zsh.
+A trapped signal interrupts <code>wait</code>. The status is 128 plus the signal number.
+A signal that arrives while a trap action runs starts its action in that action, as in dash and Bash.
+As in Bash, <code>WINCH</code> and <code>CHLD</code> do not start their action again in that action.
+dash and Bash crash when trap actions nest without end. cjsh stops the script with an error.
+Pending trap actions run in signal number order, as in dash and Bash.
+A <code>CHLD</code> trap action runs one time after one or more child processes end.
+A builtin in a command substitution can run without a child process and then starts no <code>CHLD</code> action.
+The shell keeps its <code>SIGCHLD</code> handler when a script ignores or resets <code>CHLD</code>, so the shell can still wait for child processes.
+In POSIX mode, a pending <code>CHLD</code> action stops <code>wait</code> with status 128 plus the signal number when <code>wait</code> must wait longer, as in dash.
+In the other dialects, the <code>CHLD</code> action runs and <code>wait</code> continues, as in Bash.
+A directory of <code>PATH</code> with the name of a command is not a command. The status is 127, as in dash and Bash.
+A command that the system finds but cannot start gives status 126, as in dash and Bash. An example is an argument list that is too long.
+A path that the system cannot resolve gives status 127, as in dash and zsh. Examples are a path through a file, a loop of symbolic links, and a name that is too long. Bash gives status 126 for these paths.
+<code>exec</code> gives the same status as a simple command for each of these errors.
+<code>wait</code> handles its operands in order, and the last operand sets the status.
+Without operands, <code>wait</code> in a subshell ignores the jobs of the parent shell and returns status 0.
+<code>fg</code> and <code>bg</code> in a subshell fail for a job of the parent shell.
+A command substitution reports the <code>monitor</code> option of the shell in <code>$-</code>, <code>set -o</code>, and <code>set +o</code>.
+A bad operand gives status 2, or 1 in the <code>bash</code> dialect, and <code>wait</code> continues with the next operand.
+In POSIX mode, <code>wait</code> stops at an operand that is not a number or a job ID.</p>
+<p>In both dialects, a non-interactive shell keeps the inherited action for untrapped <code>SIGTSTP</code>.
+With the default action, <code>SIGTSTP</code> suspends the shell unless its process group is orphaned.
+Use <code>SIGSTOP</code> to suspend a shell in an orphaned process group.</p>
+<p>The shell reads and runs one complete command at a time, as bash and dash do. A
+complete command ends at a newline that is not inside a quote, a substitution, or a
+compound command. The complete commands before a syntax error run. No part of the
+complete command that has the error runs, and the error then stops the script.</p>
+<p>A command substitution or a subshell stops only itself. An interactive shell does not
+exit after these errors. It stops the current command line and shows a new prompt.
+For the two parameter errors above, the child exits with status 1 in native mode and 2
+in <code>--posix</code> mode.</p>
+<p>A subshell of an interactive shell follows the rules for a non-interactive shell, as POSIX requires.
+An error that ends a non-interactive shell ends that subshell, and the interactive shell continues.
+In <code>--posix</code> mode, an interactive shell also stops the command line after an assignment to a readonly variable or an error in <code>$((expression))</code>.
+The status is 2. dash, Bash, ksh, yash, and zsh stop the line too.
+After an error in a special builtin, an interactive <code>--posix</code> shell continues the line, as Bash does. dash stops the line.
+An error that stops the line keeps its status. A leading <code>!</code> does not change it.</p>
+<p><code>exit</code> asks for confirmation only in an interactive top-level shell.
+A native or <code>bash</code> shell asks when it has a running job or a stopped job.
+A POSIX shell asks only when it has a stopped job, as dash, Bash, ksh, and yash do.
+A second <code>exit</code> directly after the warning ends the shell.
+Scripts and subshells exit immediately.</p>
+<p>In <code>--posix</code> mode, an error in a special builtin ends a non-interactive shell, as in dash.
+A syntax error in <code>eval</code>, or in a file that <code>.</code> reads, ends the shell with status 2.
+The <code>command</code> prefix removes this exit. After <code>command eval 'if'</code>, the status is 2 and the script continues.
+When the operand of <code>.</code> is a directory, the status is 1 and the script continues, as in <code>bash --posix</code>.
+After <code>command break</code> or <code>command continue</code> with an invalid count, the script and the loop continue, as in dash.
+In POSIX mode, <code>set</code> with an invalid option and <code>exit</code> with more than one operand give status 2.
+An invalid <code>trap</code> option also ends a non-interactive POSIX shell with status 2. The shell continues after an action without a condition (status 2), as dash does, and after an invalid condition name (status 1).
+In POSIX mode, a pattern removal such as <code>${@%pattern}</code> applies to each positional parameter, as in Bash, ksh, and yash.
+A test such as <code>"${@:-word}"</code> gives one field for each positional parameter, as in dash and Bash.
+In POSIX mode, a command with a name does its redirections before the shell expands its prefix assignments, as in dash, ksh, yash, and zsh. A command substitution in an assignment sees the files and the descriptors of those redirections. The error for a readonly name goes to the error stream that those redirections set. Bash and the other dialects expand the assignments first.
+An assignment to a readonly variable also ends a non-interactive POSIX shell with status 2, as in dash and yash.
+In POSIX mode, <code>hash</code> without operands prints one path name on each line, as dash and yash do. An empty table prints nothing.
+In POSIX mode, <code>read</code> gives status 1 only for the end of input. An invalid name or a readonly variable gives status 2.</p>
+<p>When you invoke a <code>.cjsh</code> script as a command, CJSH passes the command arguments
+to a new shell. The script can exit without ending the caller. The command name must
+contain a <code>/</code>, such as <code>./setup.cjsh</code>. Like other shells, CJSH does not run a file
+from the current directory for a bare name such as <code>setup.cjsh</code>. A script without
+the <code>.cjsh</code> extension runs in CJSH only when its <code>#!</code> line names <code>cjsh</code> as the
+interpreter, directly or through <code>env</code>.</p>
+<p><code>fc</code> reads, edits, and replays history only in an interactive shell.
+In non-POSIX modes, its explicit <code>-c</code> and <code>--command</code> forms remain available in non-interactive shells.
+POSIX mode rejects <code>-c</code> and <code>--command</code>.
+A negative history number counts back from the current entry. Use <code>fc -e -</code> to replay without an editor.
+<code>command -v</code> reports functions, aliases, builtins, keywords, and executable paths.
+In POSIX mode, <code>command -V</code> identifies a special builtin as a <code>special shell builtin</code>.
+POSIX mode does not have the extension builtins, such as <code>history</code>, <code>shopt</code>, and <code>pushd</code>.
+There, such a name runs an external command. Without one, the status is 127.
+In POSIX mode, special builtins such as <code>eval</code> take precedence over functions with the same name.
+In native mode, the function takes precedence. Both modes prefer functions over regular builtins.
+<code>cjsh --posix -n</code> rejects function definitions that use a special builtin name.
+<code>getopts</code> sets the result to <code>?</code> for an invalid option and allows the option loop to continue.
+At the end of options, <code>getopts</code> returns status 1, sets the result to <code>?</code>, and unsets <code>OPTARG</code>.</p>
+<p><code>test</code> and <code>[</code> compare file modification times in both dialects. Native <code>[[</code> uses the same rules.
+If only one path resolves to a file, <code>-nt</code> and <code>-ot</code> treat that file as newer.
+If neither path resolves, both comparisons return false.</p>
+<p>In both dialects, <code>cd</code> uses the current value of <code>HOME</code> when you omit the directory. <code>cd -</code> uses the current value of <code>OLDPWD</code>.
+<code>cd ""</code> rejects the empty directory operand and normally returns status 1.
+With <code>cd -Pe</code>, status 1 means the directory changed but cjsh could not determine its physical pathname.
+Other errors under <code>cd -Pe</code> return status 2. The last <code>-L</code> or <code>-P</code> option selects the directory mode.
+<code>pwd</code> prints the directory that <code>cd</code> set. An assignment to <code>PWD</code> does not change the output.
+At startup, the shell takes <code>PWD</code> from the environment only when the value is an absolute path of the current directory without a <code>.</code> or <code>..</code> component. For each other value, the shell sets <code>PWD</code> to the physical path, as POSIX requires.
+In both dialects, <code>command exec &gt;file</code> redirects subsequent commands in the same shell.</p>
+<p>In non-POSIX modes, cjsh expands a redirection target as Bash does, with word splitting and globs.
+The result must be one word. Another count gives <code>WORD: ambiguous redirect</code> and status 1.
+In the <code>cjsh</code> dialect, a glob that matches more than one path stays as text, and the pattern is the file name.
+A descriptor that a redirection duplicates onto itself, such as <code>3&gt;&amp;3</code>, stays as it is. This is not an error for a closed descriptor.
+A here-string does not split its text or expand globs in it.
+POSIX mode does not split a redirection target or expand globs in it.</p>
+<p>In POSIX mode, <code>cmd &amp;&gt; file</code> means <code>cmd &amp;</code> and then <code>&gt; file</code>, as in dash and yash.
+The command runs in the background with the standard output of the shell, and the file is empty.
+<code>cmd &amp;&gt;&gt; file</code> means <code>cmd &amp;</code> and then <code>&gt;&gt; file</code>. The shell gives no message for either form.
+Bash with <code>--posix</code> still writes the output and the errors of the command to the file.
+In a portable script, use <code>cmd &gt; file 2&gt;&amp;1</code>. <code>cjsh --posix -n</code> reports <code>&amp;&gt;</code> and <code>&amp;&gt;&gt;</code>.</p>
+<p>Pathname expansion keeps the slashes of the pattern, as dash and zsh do. The pattern <code>d//e*</code> gives <code>d//e1</code>.
+The last component of a pattern needs only read permission for its directory.
+A last component without a pattern character, or a slash after the last component, needs the file to exist.
+A symbolic link whose target does not exist is a match. With a slash after the link, it is not a match.
+With <code>globstar</code>, <code>**</code> does not go below a symbolic link to a directory.
+After a directory prefix, the link itself is a match, as in bash.</p>
+<p>In POSIX mode and the <code>bash</code> dialect, cjsh expands aliases in the text of each complete command before it parses the command.
+An alias value can supply a reserved word such as <code>do</code> or <code>in</code>, the end of a <code>case</code> item, or the start of a here-document.
+A value that ends in a blank makes cjsh check the next word for an alias.
+cjsh does not replace a <code>case</code> pattern or a number before a redirection operator, and it keeps the lines of a here-document.
+That expansion does not include the body of a command substitution.
+cjsh reads the body again when the body runs, and the aliases of that time apply.
+Bash in default mode, ksh, and yash in POSIX mode do the same. dash and Bash in POSIX mode expand the aliases of a body with its command.
+A function body thus keeps the aliases of the function definition, but its command substitutions do not.
+POSIX finds the end of a command substitution in double quotes without alias replacement. cjsh does this for each command substitution.
+The native dialect expands the aliases of a pipeline, with its command substitutions, when the pipeline runs. An alias value cannot start a here-document there.</p>
+<p>An alias value can start with another alias in each dialect.
+A reserved word in its position is not an alias in any dialect. Bash in default mode replaces it.
+An alias does not apply in its own value. In the native dialect, this rule includes the command substitutions of the value.
+In POSIX mode and the <code>bash</code> dialect, an alias can run again in a command substitution of its own value. Bash, ksh, and yash start processes without end there.
+cjsh stops after 128 levels and reports <code>alias: maximum nesting depth exceeded</code>.</p>
+<p><code>alias</code> rejects a name that has a blank, a quote character, <code>$</code>, a backquote, a backslash, or an operator character.
+The <code>bash</code> dialect also rejects <code>/</code>, as Bash does.
+In POSIX mode and the <code>bash</code> dialect, <code>unalias -a</code> ignores its operands, as in dash and Bash. The native dialect reports them.</p>
+<p>A command substitution in a downstream pipeline stage can read the output of the preceding stage.
+For example, <code>printf hello | printf '%s' "$(cat)"</code> prints <code>hello</code>.
+A command substitution removes only the final newlines of the output. A final carriage return stays.
+A backslash at the end of the input is a literal backslash, as in Bash and dash.</p>
+<p>In both dialects, a pipeline stage that runs <code>exit N</code> supplies status N to the pipeline.
+For example, <code>true | exit 7</code> returns 7 and the surrounding shell can continue.
+In POSIX mode, <code>case</code> expands a leading unquoted tilde in the subject and each tested pattern.
+Pattern characters from the home directory match literally.
+In non-POSIX modes, <code>~+</code> and <code>~-</code> give <code>PWD</code> and <code>OLDPWD</code>. <code>~N</code>, <code>~+N</code>, and <code>~-N</code> give an entry of the directory stack.
+In an assignment value, a tilde starts a tilde prefix only at the start of the value or after an unquoted colon.
+A tilde that follows an expansion stays a tilde, also when the expansion gives no text: <code>a=${empty}~</code> assigns <code>~</code>.
+The native dialect ends a tilde prefix at an escaped slash, so <code>~\/x</code> is a path below the home directory. POSIX mode and the <code>bash</code> dialect keep <code>~/x</code>.</p>
+<p><code>export</code>, <code>readonly</code>, <code>local</code>, <code>declare</code>, and <code>typeset</code> expand each <code>NAME=value</code> operand as an assignment.
+The value gets no field splitting and no pathname expansion, and a tilde expands after the <code>=</code> and after each colon.
+<code>alias</code> expands its <code>NAME=value</code> operands in the same way, as dash and Bash do.
+<code>command</code> keeps these rules for the utility that it runs. In the <code>bash</code> dialect, the name of the utility must be the first word, as in Bash.
+An operand of an ordinary utility gets field splitting: <code>command printf '%s\n' a=$v</code> prints one line for each field.</p>
+<p><code>cd</code> keeps exactly two leading slashes of a logical path, as POSIX requires. <code>cd //usr</code> sets <code>PWD</code> to <code>//usr</code>, and <code>cd ///usr</code> sets it to <code>/usr</code>.
+A quoted <code>~</code> operand of <code>cd</code> names a directory with that name. In POSIX mode and the <code>bash</code> dialect, <code>cd -- -/sub</code> names the directory <code>-/sub</code>. In the native dialect, <code>-/sub</code> is a path below the previous directory.
+<code>umask</code> accepts an octal mode of one to four digits. The <code>bash</code> dialect prints the new mask for <code>umask -S MODE</code>, as Bash does.</p>
+<p>History expansion uses the shell grammar inside backquotes.
+In <code>echo `ls # it's` !!</code>, the apostrophe belongs to the comment, and cjsh expands the final <code>!!</code>.
+An unmatched apostrophe inside backquotes also leaves later history events active.
+For example, cjsh expands both events in <code>echo `echo it's !!` z !!</code>.
+Bash 5.3 leaves both example lines unchanged during interactive history expansion.</p>
+<h3 id="err-trap">ERR trap</h3>
+<p>The native dialect supports <code>trap COMMAND ERR</code> with bash semantics. The ERR trap runs
+after a command returns a nonzero status, in the cases where <code>set -e</code> would stop the
+script. It does not run for these commands:</p>
+<ul>
+<li>the condition of <code>if</code>, <code>while</code>, or <code>until</code></li>
+<li>a command in a <code>&amp;&amp;</code> or <code>||</code> list, except the last command</li>
+<li>a command after <code>!</code></li>
+</ul>
+<p>The trap sees the failed status in <code>$?</code>. Functions, command substitutions, and subshells
+inherit the ERR trap only when <code>set -E</code> (<code>set -o errtrace</code>) is on.</p>
+<p><code>--posix</code> mode rejects <code>trap COMMAND ERR</code> with the message <code>ERR: bad trap</code> and status 1,
+as dash does. The script continues. <code>--posix</code> mode also rejects <code>set -E</code> and
+<code>set -o errtrace</code>. When <code>set</code> rejects an option, it changes no options.</p>
+<h2 id="experimental-bash-dialect">Experimental Bash dialect</h2>
+<p>Use <code>cjsh --dialect bash script</code> for experimental support for GNU Bash 5.3 scripts.
+All dialects share the cjsh parser, executor, and builtins.</p>
+<ul>
+<li>The default dialect is <code>cjsh</code>. The invocation names <code>sh</code> and <code>bash</code> select <code>posix</code> and <code>bash</code>, respectively.</li>
+<li>The last <code>--dialect NAME</code> or <code>--posix</code> flag wins. The alias <code>sh</code> selects <code>posix</code>. The status command prints <code>posix</code> for either name.</li>
+<li><code>cjshopt dialect bash</code> changes the dialect for the next command that cjsh parses. A switch preserves explicit shell options and reads no startup files.</li>
+<li>Subshells and command substitutions inherit the dialect. Their changes stay local.</li>
+</ul>
+<p>The <code>bash</code> dialect disables automatic and smart <code>cd</code>, extension dispatch, <code>huponexit</code>, and <code>extglob</code> by default.
+It also disables alias expansion by default in scripts. Only POSIX mode sets <code>POSIXLY_CORRECT</code>.</p>
+<p><code>PIPESTATUS</code> holds an indexed array in <code>bash</code> and a space-separated string in <code>cjsh</code>.
+Command substitutions clear <code>errexit</code> unless you run <code>shopt -s inherit_errexit</code> in <code>bash</code>.
+The <code>bash</code> dialect rejects cjsh's errexit severity options and the <code>&amp;^</code> and <code>&amp;^!</code> operators.</p>
+<p>cjsh keeps its own startup files. It ignores Bash shebangs for dialect selection and does not read <code>.bashrc</code>, <code>.bash_profile</code>, or <code>BASH_ENV</code>.
+In <code>bash</code> mode, cjsh populates <code>BASH_VERSINFO</code> for version checks such as <code>fzf --bash</code>, while leaving <code>BASH_VERSION</code> and <code>BASH</code> unset so scripts can distinguish cjsh from GNU Bash when required.
+The <code>bash</code> dialect disables builtin <code>--help</code> interception, enables <code>patsub_replacement</code> by default, and bridges <code>bind -x</code>, <code>complete</code>, and <code>compgen</code> to the cjsh editor and completion engine.</p>
+<h3 id="bash-prompt-and-directory-tools">Bash prompt and directory tools</h3>
+<p>Start an interactive shell with <code>cjsh --dialect bash</code>. Use one prompt renderer per session.
+For Starship and zoxide, add this block to <code>~/.cjshrc</code>.</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="k">if</span><span class="w"> </span><span class="o">[[</span><span class="w"> </span><span class="k">$(</span>cjshopt<span class="w"> </span>dialect<span class="w"> </span>status<span class="k">)</span><span class="w"> </span><span class="o">==</span><span class="w"> </span>bash<span class="w"> </span><span class="o">]]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">    </span><span class="nb">eval</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>starship<span class="w"> </span>init<span class="w"> </span>bash<span class="k">)</span><span class="s2">"</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">    </span><span class="nb">eval</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>zoxide<span class="w"> </span>init<span class="w"> </span>bash<span class="k">)</span><span class="s2">"</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="k">fi</span>
+</span></code></pre></div>
+<p>For Oh My Posh, replace the Starship line with <code>eval "$(oh-my-posh init bash)"</code>.
+Use <code>--config</code> to select a local theme. Keep zoxide last.
+Only use initialization commands from tools you trust.</p>
+<ul>
+<li><code>PROMPT_COMMAND</code> accepts a command string or an indexed array. Each array entry sees the last command status.</li>
+<li><code>PS0</code> supports shell substitutions before each command. cjsh ignores the initial value from the parent environment.</li>
+<li><code>PS1</code> and <code>PS2</code> accept a single function call such as <code>PS1='$(render)'</code>. cjsh treats the function output as data.</li>
+<li><code>shopt -u promptvars</code> disables these prompt substitutions. <code>${value@P}</code> decodes prompt escapes.</li>
+<li><code>shopt -u checkwinsize</code> disables the size check before each prompt. Resize signals still update the terminal size.</li>
+<li><code>RANDOM</code> supplies values from 0 through 32767 by default. Assignments store ordinary values and do not seed a generator.</li>
+</ul>
+<h2 id="configuration">Configuration</h2>
+<p>Language options use <code>shopt</code>; editor configuration and dialect selection use <code>cjshopt</code>:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nb">shopt</span><span class="w"> </span>-s<span class="w"> </span>extglob
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nb">shopt</span><span class="w"> </span>-u<span class="w"> </span>extglob
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="nb">shopt</span><span class="w"> </span>-p<span class="w"> </span>extglob
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span>posix
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span>status
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>cjshopt<span class="w"> </span>dialect<span class="w"> </span>cjsh
+</span></code></pre></div>
+<p>Add the desired command to <code>~/.cjshrc</code> to apply it to future interactive sessions.</p>
+<h2 id="variable-scope">Variable scope</h2>
+<p>In the native dialect, <code>local</code> uses dynamic scope, as in Bash. A function can read
+and change a caller's local variables. A new local declaration hides a variable of
+the same name until the declaring function returns.</p>
+<p>POSIX does not define <code>local</code>, but dash, <code>bash --posix</code>, and many <code>sh</code> scripts use it.
+In POSIX mode, <code>local NAME</code> and <code>local NAME=VALUE</code> work in a function as in the native dialect:</p>
+<ul>
+<li><code>local NAME</code> without a value makes the variable unset, as in Bash. In dash, the variable keeps the value of the caller.</li>
+<li>Outside a function, <code>local</code> gives an error and status 1, and the script continues, as in Bash. dash ends the script.</li>
+<li>POSIX mode rejects the options of <code>local</code>, <code>NAME+=VALUE</code>, and array operands. <code>cjsh --posix -n</code> reports an option.
+  <code>declare</code> and <code>typeset</code> stay disabled.</li>
+</ul>
+<p>No cjsh dialect supports <code>local -</code>. In dash and Bash 5.3, that form restores the <code>set</code> options when the function returns.</p>
+<p><code>readonly</code> in a function marks the local variable if one with that name is visible. The mark ends with the function
+that declared the variable. Without a local variable, <code>readonly</code> marks the global variable.</p>
+<h2 id="known-boundaries">Known boundaries</h2>
+<ul>
+<li><a href="../../how-to/scripting/#strict-posix-mode"><code>--posix</code></a> targets POSIX.1-2024, with explicit extension restrictions and dedicated mode tests. It is not a standards certification.</li>
+<li>Only one coprocess connection is retained by the parent shell at a time. Starting another
+  coprocess closes the parent's previous coprocess descriptors.</li>
+<li>Associative-array enumeration is deterministic and key-sorted in CJSH. Scripts should not depend
+  on Bash or Zsh producing the same enumeration order.</li>
+<li>Assigning <code>"${map[*]}"</code> to a variable preserves separators for empty associative-array values.</li>
+<li><code>PIPESTATUS</code> is a space-separated string in native <code>cjsh</code> mode and an indexed array in <code>bash</code> mode.</li>
+<li>Native <code>cjsh</code> enables <code>expand_aliases</code> in non-interactive scripts. The <code>bash</code> dialect disables it in scripts by default.</li>
+<li>The <code>shopt</code> registry supports a broad subset of Bash options. Unknown options fail.</li>
+<li>CJSH bridges <code>bind -x</code>, <code>complete</code>, and <code>compgen</code> to the cjsh editor and completion engine alongside native <code>cjshopt</code> and <code>cjsh-widget</code>.</li>
+<li>Native <code>printf -v NAME</code> assigns formatted text to a scalar or array element. Native <code>read -a NAME</code> assigns fields to an indexed array.</li>
+<li>Zsh-only parameter modifiers, glob qualifiers, option dialect, modules, and completion language
+  are outside the supported extensions listed above.</li>
+</ul>
+<p>For maximally portable scripts, continue to target POSIX <code>sh</code> syntax and test with <code>cjsh --posix</code>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer">
+        
+          
+          <a href="../cjshopt/" class="md-footer__link md-footer__link--prev" aria-label="Previous: cjshopt">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"></path></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                cjshopt
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../changelog/" class="md-footer__link md-footer__link--next" aria-label="Next: Changelog">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Changelog
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"></path></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      © 2026 Caden Finley. Licensed under MIT License.
+    </div>
+  
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/cjshell/cjsh" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"></path></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://cadenfinley.com" target="_blank" rel="noopener" title="cadenfinley.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M351.9 280H161c2.9 64.5 17.2 123.9 37.5 167.4 11.4 24.5 23.7 41.8 35.1 52.4 11.2 10.5 18.9 12.2 22.9 12.2s11.7-1.7 22.9-12.2c11.4-10.6 23.7-28 35.1-52.4 20.3-43.5 34.6-102.9 37.5-167.4zm-191-48h190.9c-2.8-64.5-17.1-123.9-37.4-167.4-11.4-24.4-23.7-41.8-35.1-52.4C268.1 1.7 260.4 0 256.4 0s-11.7 1.7-22.9 12.2c-11.4 10.6-23.7 28-35.1 52.4-20.3 43.5-34.6 102.9-37.5 167.4m-48 0c3.5-85.6 25.6-165.1 57.9-217.3C78.7 47.3 10.9 131.2 1.5 232zM1.5 280c9.4 100.8 77.2 184.7 169.3 217.3-32.3-52.2-54.4-131.7-57.9-217.3zm398.4 0c-3.5 85.6-25.6 165.1-57.9 217.3 92.1-32.7 159.9-116.5 169.3-217.3zm111.4-48C501.9 131.2 434.1 47.3 342 14.7c32.3 52.2 54.4 131.7 57.9 217.3z"></path></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="mailto:caden@cadenfinley.com" target="_blank" rel="noopener" title="Email Caden Finley" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M48 64C21.5 64 0 85.5 0 112c0 15.1 7.1 29.3 19.2 38.4l208 156a48 48 0 0 0 57.6 0l208-156c12.1-9.1 19.2-23.3 19.2-38.4 0-26.5-21.5-48-48-48zM0 196v188c0 35.3 28.7 64 64 64h384c35.3 0 64-28.7 64-64V196L313.6 344.8c-34.1 25.6-81.1 25.6-115.2 0z"></path></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.footer", "search.highlight", "content.code.copy", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../assets/site.js"></script>
+      
+    
+  
+<script id="init-glightbox">const lightbox = GLightbox({"touchNavigation": true, "loop": false, "zoomable": true, "draggable": true, "openEffect": "zoom", "closeEffect": "zoom", "slideEffect": "slide"});
+document$.subscribe(()=>{ lightbox.reload(); });
+</script></body></html>
