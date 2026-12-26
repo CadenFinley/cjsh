@@ -78,6 +78,8 @@ static char* ic_getline(ic_env_t* env, ic_readline_disposition_t* disposition) {
             clearerr(stdin);
             *disposition = plain_read_event(env);
         } else {
+            // The end of the input of a terminal is not permanent. The next read asks again.
+            clearerr(stdin);
             if (sbuf_len(sb) == 0) {
                 *disposition = IC_READLINE_DISPOSITION_EOF;
             }

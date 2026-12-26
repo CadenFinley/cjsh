@@ -496,6 +496,19 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 terminal.send(b"echo first-$((1+1))\necho second-$((2+2))\n", b"second-4\r\n$ ")
                 self.assertIn(b"first-2\r\n", terminal.output)
 
+    def test_end_of_input_without_the_line_editor_is_not_permanent(self) -> None:
+        # dash and Bash read the terminal again after the end-of-input key.
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect):
+                terminal = self.plain_terminal(*dialect)
+                # The key after a partial line gives the line to the shell.
+                terminal.send(b"echo part-$((1+1))\x04\x04", b"part-2\r\n$ ")
+                terminal.send(b"set -o ignoreeof\n", b"\n$ ")
+                start = len(terminal.output)
+                terminal.send(b"\x04", b"Use 'exit' to leave the shell.\r\n$ ")
+                terminal.send(b"echo alive-$((3+4))\n", b"alive-7\r\n$ ")
+                self.assertEqual(terminal.output[start:].count(b"Use 'exit'"), 1)
+
 
 if __name__ == "__main__":
     ControlFlowInteractiveTests.binary = os.path.abspath(sys.argv.pop(1))
