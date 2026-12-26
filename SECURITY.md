@@ -31,7 +31,7 @@
 ## Reporting a vulnerability
 
 Please report suspected vulnerabilities privately through
-[GitHub's Report a vulnerability form](https://github.com/CadenFinley/cjsh/security/advisories/new)
+[GitHub's Report a vulnerability form](https://github.com/cjshell/cjsh/security/advisories/new)
 (the repository's **Security → Report a vulnerability** page).
 Do not disclose exploit details, sensitive logs, or credentials in public issues or pull requests.
 If the form is unavailable, open an issue asking the maintainer to enable private vulnerability
