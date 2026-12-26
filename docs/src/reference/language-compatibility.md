@@ -308,6 +308,7 @@ Scripts and subshells exit immediately.
 In `--posix` mode, an error in a special builtin ends a non-interactive shell, as in dash.
 A syntax error in `eval`, or in a file that `.` reads, ends the shell with status 2.
 The `command` prefix removes this exit. After `command eval 'if'`, the status is 2 and the script continues.
+After `command break` or `command continue` with an invalid count, the script and the loop continue, as in dash.
 In POSIX mode, `set` with an invalid option and `exit` with more than one operand give status 2.
 An invalid `trap` option also ends a non-interactive POSIX shell with status 2. The shell continues after an action without a condition (status 2), as dash does, and after an invalid condition name (status 1).
 In POSIX mode, a pattern removal such as `${@%pattern}` applies to each positional parameter, as in Bash, ksh, and yash.
