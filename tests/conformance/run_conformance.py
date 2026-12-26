@@ -83,11 +83,9 @@ def prepare_oils_bin(oils_dir, work):
     # The Oils argv.py prints Python 2 style byte strings. Ours does the same under Python 3.
     shutil.copy(os.path.join(HERE, 'oils-spec', 'argv.py'), os.path.join(out, 'argv.py'))
     os.chmod(os.path.join(out, 'argv.py'), stat.S_IRWXU)
-    # Many specs call tac, which a clean macOS does not have. Give every machine the same one.
-    tac = os.path.join(out, 'tac')
-    with open(tac, 'w') as f:
-        f.write('#!/bin/sh\nexec awk \'{ line[NR] = $0 } END { for (i = NR; i > 0; i--) print line[i] }\' "$@"\n')
-    os.chmod(tac, stat.S_IRWXU)
+    for name in ('od', 'python2', 'sed', 'stat', 'tac', 'wc'):
+        shutil.copy(os.path.join(HERE, 'oils-spec', 'tools.py'), os.path.join(out, name))
+        os.chmod(os.path.join(out, name), stat.S_IRWXU)
     return out
 
 

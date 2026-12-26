@@ -237,6 +237,14 @@ Two Oils `builtin-type-bash` cases create three executables for command lookup.
 The harness creates them in each case directory with portable syntax.
 All three dialects must report each executable's absolute path.
 
+The Oils cases expect the environment of their own repository: GNU tools, Python 2, and a `_tmp` directory.
+Every machine gets the same environment from the harness.
+
+- `conformance/oils-spec/tools.py` supplies `od`, `python2`, `sed`, `stat`, `tac`, and `wc` with the GNU or Python 2 output.
+  It stops with an error for an option that it does not support.
+- A case that uses `_tmp/` and does not run `mkdir` starts with that directory.
+- The script of a case is outside its directory, because some cases list all files.
+
 The Oils and yash suites stay outside this repository because of their licenses (Apache-2.0 and
 GPL-2.0-or-later). Check out each suite at the commit in `conformance/PINS`. A test fails with a
 message when the checkout is at another commit. Then configure with the checkout directories:

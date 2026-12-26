@@ -150,6 +150,9 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
     d = os.path.join(tmp_root, sh_label, '%s-%03d' % (spec, idx))
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
+    if '_tmp/' in case['code'] and 'mkdir' not in case['code']:
+        # The suite runs from its own repository, which has this directory.
+        os.mkdir(os.path.join(d, '_tmp'))
     env = {
         'PATH': path_env, 'HOME': home, 'TMP': d, 'SH': argv[0],
         'LC_ALL': os.environ.get('LOCALE', 'en_US.UTF-8'), 'REPO_ROOT': os.environ['OILS_ROOT'],
@@ -171,7 +174,8 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         accepted = [{**expected, 'stdout': expected['stdout'].replace('/tmp/', d + '/')} for expected in accepted]
     run_argv, stdin_data = argv, code.encode('utf-8', 'surrogateescape')
     if os.environ.get('MODE') == 'file':
-        script = os.path.join(d, '_case.sh')
+        # Some cases list the files of their directory. Keep the script in another one.
+        script = d + '.sh'
         open(script, 'wb').write(stdin_data)
         run_argv, stdin_data = argv + [script], b''
     try:
