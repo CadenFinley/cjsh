@@ -29,6 +29,7 @@
 """Check CI jobs and triggers."""
 
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -111,6 +112,42 @@ class WorkflowTests(unittest.TestCase):
             (root / "source.c").write_text("int main(void) {}")
             git("add", ".")
             self.assertEqual(docs_only(base), "")
+
+    def test_external_actions_are_pinned_to_commit_shas(self):
+        uses_pattern = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S+)(.*)$")
+        pinned_pattern = re.compile(
+            r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$"
+        )
+        version_comment_pattern = re.compile(r"^\s*#\s*v\d+\.\d+\.\d+\b")
+
+        yaml_files = sorted((ROOT / ".github/workflows").glob("*.yml")) + sorted(
+            (ROOT / ".github/actions").rglob("action.yml")
+        )
+        self.assertGreaterEqual(len(yaml_files), 6)
+
+        external_count = 0
+        for path in yaml_files:
+            rel = path.relative_to(ROOT).as_posix()
+            for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                match = uses_pattern.match(line)
+                if not match:
+                    continue
+                ref, trailing = match.groups()
+                if ref.startswith("./"):
+                    continue
+                external_count += 1
+                self.assertRegex(
+                    ref,
+                    pinned_pattern,
+                    f"{rel}:{line_number}: external action must pin a full commit SHA: {ref}",
+                )
+                self.assertRegex(
+                    trailing,
+                    version_comment_pattern,
+                    f"{rel}:{line_number}: pinned action must include a version comment: {line.strip()}",
+                )
+
+        self.assertGreater(external_count, 0)
 
 
 if __name__ == "__main__":
