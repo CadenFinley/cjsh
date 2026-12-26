@@ -1,0 +1,55 @@
+name: Request Isocline release
+
+on:
+  workflow_run:
+    workflows: [Release Binaries]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable cjsh tag (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  request:
+    if: >-
+      github.repository == 'cjshell/cjsh' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.path == '.github/workflows/release.yml' &&
+        !endsWith(github.event.workflow_run.display_title, ' (dry run)')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: isocline-publish
+    steps:
+      - name: Verify the published cjsh tag
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.workflow_run.display_title }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag=${INPUT_TAG:-${TITLE#Release }}
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          published=$(gh api "repos/cjshell/cjsh/releases/tags/$tag" \
+            --jq 'select(.draft == false and .prerelease == false) | .tag_name')
+          [[ $published == "$tag" ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: cjshell/isocline
+          ref: main
+          ssh-key: ${{ secrets.ISOCLINE_DEPLOY_KEY }}
+      - name: Request the standalone release from Isocline main
+        env:
+          TAG: ${{ steps.verify.outputs.tag }}
+        run: |
+          if [[ -n $(git ls-remote --tags origin "refs/tags/$TAG") ]]; then
+            echo "The Isocline tag already exists. Use its publish workflow to retry an incomplete release."
+            exit 0
+          fi
+          git push origin "HEAD:refs/heads/publish/$TAG"
