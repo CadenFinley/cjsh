@@ -38,6 +38,7 @@
 #include "env_internal.h"
 #include "isocline.h"
 #include "isocline_typeahead.h"
+#include "keycodes.h"
 #include "stringbuf.h"
 #include "term.h"
 #include "tty.h"

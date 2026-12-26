@@ -40,6 +40,7 @@
 #include "history.h"
 #include "isocline.h"
 #include "keybindings.h"
+#include "keycodes.h"
 #include "stringbuf.h"
 #include "term.h"
 #include "tty.h"
