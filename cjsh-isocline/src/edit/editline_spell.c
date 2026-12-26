@@ -48,6 +48,18 @@ static ssize_t edit_find_word_start(const char* input, ssize_t pos) {
     return start;
 }
 
+// Return the start of the word that ends at `pos`, or -1 if no word ends there.
+static ssize_t edit_word_start_before(const char* input, ssize_t pos) {
+    if (input == NULL || pos <= 0) {
+        return -1;
+    }
+    ssize_t prev = str_prev_ofs(input, pos, NULL);
+    if (prev <= 0 || ic_char_is_separator(input + pos - prev, (long)prev)) {
+        return -1;
+    }
+    return edit_find_word_start(input, pos);
+}
+
 static bool edit_completion_is_current_word_spell(ic_env_t* env, editor_t* eb, ssize_t index,
                                                   const char** replacement_out,
                                                   ssize_t* word_start_out) {
@@ -163,9 +175,6 @@ static size_t levenshtein_casefold(alloc_t* mem, const char* left, const char* r
 
 static size_t edit_spell_threshold(size_t left_len, size_t right_len) {
     size_t max_len = (left_len > right_len ? left_len : right_len);
-    if (max_len <= 2) {
-        return 1;
-    }
     if (max_len <= 4) {
         return 1;
     }
@@ -219,24 +228,9 @@ static bool edit_try_spell_correct(ic_env_t* env, editor_t* eb) {
     }
 
     const char* input = sbuf_string(eb->input);
-    if (input == NULL) {
-        return false;
-    }
     ssize_t pos = eb->pos;
-    if (pos <= 0) {
-        return false;
-    }
-
-    ssize_t prev = str_prev_ofs(input, pos, NULL);
-    if (prev <= 0) {
-        return false;
-    }
-    if (ic_char_is_separator(input + pos - prev, (long)prev)) {
-        return false;
-    }
-
-    ssize_t word_start = edit_find_word_start(input, pos);
-    if (word_start < 0 || word_start >= pos) {
+    ssize_t word_start = edit_word_start_before(input, pos);
+    if (word_start < 0) {
         return false;
     }
 
@@ -279,15 +273,7 @@ static bool edit_try_spell_correct_on_enter(ic_env_t* env, editor_t* eb) {
     }
 
     const char* input = sbuf_string(eb->input);
-    if (input == NULL || eb->pos <= 0) {
-        return false;
-    }
-
-    ssize_t prev = str_prev_ofs(input, eb->pos, NULL);
-    if (prev <= 0) {
-        return false;
-    }
-    if (ic_char_is_separator(input + eb->pos - prev, (long)prev)) {
+    if (edit_word_start_before(input, eb->pos) < 0) {
         return false;
     }
 

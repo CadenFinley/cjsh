@@ -200,9 +200,7 @@ static void bbcode_invalid(const char* fmt, ...) {
     if (getenv("ISOCLINE_BBCODE_DEBUG") != NULL) {
         va_list args;
         va_start(args, fmt);
-        if (vfprintf(stderr, fmt, args) < 0) {
-            (void)0;
-        }
+        (void)vfprintf(stderr, fmt, args);
         va_end(args);
     }
 }
@@ -240,12 +238,11 @@ static bool bbcode_close(bbcode_t* bb, ssize_t base, const char* name, tag_t* pp
                 }
             }
             bbcode_invalid("bbcode: unbalanced tags: open [%s], close [/%s]\n", prev.name, name);
+            // Without a matching open tag, restore the tags and ignore this close tag.
+            // Otherwise continue popping until we hit the matching open tag.
             if (!has_open_tag) {
-                (void)bbcode_tag_push(bb,
-                                      &prev);  // restore the tags and ignore this close tag
+                (void)bbcode_tag_push(bb, &prev);
                 break;
-            } else {
-                // Continue popping until we hit the matching open tag.
             }
         }
     }
@@ -255,7 +252,7 @@ static bool bbcode_close(bbcode_t* bb, ssize_t base, const char* name, tag_t* pp
     return false;
 }
 
-static const char* attr_update_bool(const char* fname, signed int* field, const char* value) {
+static void attr_update_bool(const char* fname, signed int* field, const char* value) {
     if (value == NULL || value[0] == 0 || strcmp(value, "on") == 0 || strcmp(value, "true") == 0 ||
         strcmp(value, "1") == 0) {
         *field = IC_ON;
@@ -265,13 +262,29 @@ static const char* attr_update_bool(const char* fname, signed int* field, const 
     } else {
         bbcode_invalid("bbcode: invalid %s value: %s\n", fname, value);
     }
-    return fname;
 }
 
-static const char* attr_update_color(const char* fname, ic_color_t* field, const char* value) {
+static const style_color_t* html_color_lookup(const char* name) {
+    ssize_t lo = 0;
+    ssize_t hi = IC_HTML_COLOR_COUNT - 1;
+    while (lo <= hi) {
+        ssize_t mid = (lo + hi) / 2;
+        int cmp = strcmp(html_colors[mid].name, name);
+        if (cmp < 0) {
+            lo = mid + 1;
+        } else if (cmp > 0) {
+            hi = mid - 1;
+        } else {
+            return &html_colors[mid];
+        }
+    }
+    return NULL;
+}
+
+static void attr_update_color(const char* fname, ic_color_t* field, const char* value) {
     if (value == NULL || value[0] == 0 || strcmp(value, "none") == 0) {
         *field = IC_COLOR_NONE;
-        return fname;
+        return;
     }
 
     if (value[0] == '#') {
@@ -283,32 +296,14 @@ static const char* attr_update_color(const char* fname, ic_color_t* field, const
         } else {
             bbcode_invalid("bbcode: invalid color code: %s\n", value);
         }
-        return fname;
+        return;
     }
 
-    ssize_t lo = 0;
-    ssize_t hi = IC_HTML_COLOR_COUNT - 1;
-    while (lo <= hi) {
-        ssize_t mid = (lo + hi) / 2;
-        style_color_t* info = &html_colors[mid];
-        int cmp = strcmp(info->name, value);
-        if (cmp < 0) {
-            lo = mid + 1;
-        } else if (cmp > 0) {
-            hi = mid - 1;
-        } else {
-            *field = info->color;
-            return fname;
-        }
+    const style_color_t* info = html_color_lookup(value);
+    if (info == NULL) {
+        bbcode_invalid("bbcode: unknown %s: %s\n", fname, value);
     }
-    bbcode_invalid("bbcode: unknown %s: %s\n", fname, value);
-    *field = IC_COLOR_NONE;
-    return fname;
-}
-
-static const char* attr_update_sgr(const char* fname, attr_t* attr, const char* value) {
-    *attr = attr_update_with(*attr, attr_from_sgr(value, ic_strlen(value)));
-    return fname;
+    *field = (info != NULL ? info->color : IC_COLOR_NONE);
 }
 
 static void attr_update_width(width_t* pwidth, char default_fill, const char* value) {
@@ -362,126 +357,62 @@ static void attr_update_width(width_t* pwidth, char default_fill, const char* va
     *pwidth = width;
 }
 
-static const char* attr_update_ansi_color(const char* fname, ic_color_t* color, const char* value) {
+static void attr_update_ansi_color(ic_color_t* color, const char* value) {
     ssize_t num = 0;
     if (ic_atoz(value, &num) && num >= 0 && num <= 256) {
         *color = color_from_ansi256(num);
     }
-    return fname;
 }
 
+// Return the canonical property name, or NULL if `attr_name` is not a property.
 static const char* attr_update_property(tag_t* tag, const char* attr_name, const char* value) {
-    const char* fname = NULL;
-    fname = "bold";
-    if (strcmp(attr_name, fname) == 0) {
-        signed int b = IC_NONE;
-        (void)attr_update_bool(fname, &b, value);
-        if (b != IC_NONE) {
-            tag->attr.x.bold = b;
+    static const char* const flags[] = {"bold", "italic", "underline", "reverse"};
+    signed int* const flag_fields[] = {&tag->attr.x.bold, &tag->attr.x.italic,
+                                       &tag->attr.x.underline, &tag->attr.x.reverse};
+    for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
+        if (strcmp(attr_name, flags[i]) == 0) {
+            attr_update_bool(flags[i], flag_fields[i], value);
+            return flags[i];
         }
-        return fname;
     }
-    fname = "italic";
-    if (strcmp(attr_name, fname) == 0) {
-        signed int b = IC_NONE;
-        (void)attr_update_bool(fname, &b, value);
-        if (b != IC_NONE) {
-            tag->attr.x.italic = b;
+
+    // The first three take color names or codes. The ansi- forms take a palette index.
+    static const char* const colors[] = {"color",      "bgcolor",      "underline-color",
+                                         "ansi-color", "ansi-bgcolor", "ansi-underline-color"};
+    ic_color_t* const color_fields[] = {&tag->attr.x.color,           &tag->attr.x.bgcolor,
+                                        &tag->attr.x.underline_color, &tag->attr.x.color,
+                                        &tag->attr.x.bgcolor,         &tag->attr.x.underline_color};
+    const bool underline_alias =
+        (strcmp(attr_name, "underlinecolor") == 0 || strcmp(attr_name, "ulcolor") == 0);
+    for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++) {
+        if (strcmp(attr_name, colors[i]) == 0 || (i == 2 && underline_alias)) {
+            ic_color_t color = IC_COLOR_NONE;
+            if (i < 3) {
+                attr_update_color(colors[i], &color, value);
+            } else {
+                attr_update_ansi_color(&color, value);
+            }
+            // An invalid value must not clear a color set earlier in the same tag.
+            if (color != IC_COLOR_NONE) {
+                *color_fields[i] = color;
+            }
+            return colors[i];
         }
-        return fname;
     }
-    fname = "underline";
-    if (strcmp(attr_name, fname) == 0) {
-        signed int b = IC_NONE;
-        (void)attr_update_bool(fname, &b, value);
-        if (b != IC_NONE) {
-            tag->attr.x.underline = b;
-        }
-        return fname;
+
+    if (strcmp(attr_name, "ansi-sgr") == 0) {
+        tag->attr = attr_update_with(tag->attr, attr_from_sgr(value, ic_strlen(value)));
+        return "ansi-sgr";
     }
-    fname = "reverse";
-    if (strcmp(attr_name, fname) == 0) {
-        signed int b = IC_NONE;
-        (void)attr_update_bool(fname, &b, value);
-        if (b != IC_NONE) {
-            tag->attr.x.reverse = b;
-        }
-        return fname;
-    }
-    fname = "color";
-    if (strcmp(attr_name, fname) == 0) {
-        unsigned int color = IC_COLOR_NONE;
-        (void)attr_update_color(fname, &color, value);
-        if (color != IC_COLOR_NONE) {
-            tag->attr.x.color = color;
-        }
-        return fname;
-    }
-    fname = "bgcolor";
-    if (strcmp(attr_name, fname) == 0) {
-        unsigned int color = IC_COLOR_NONE;
-        (void)attr_update_color(fname, &color, value);
-        if (color != IC_COLOR_NONE) {
-            tag->attr.x.bgcolor = color;
-        }
-        return fname;
-    }
-    fname = "underline-color";
-    if (strcmp(attr_name, fname) == 0 || strcmp(attr_name, "underlinecolor") == 0 ||
-        strcmp(attr_name, "ulcolor") == 0) {
-        unsigned int color = IC_COLOR_NONE;
-        (void)attr_update_color(fname, &color, value);
-        if (color != IC_COLOR_NONE) {
-            tag->attr.x.underline_color = color;
-        }
-        return fname;
-    }
-    fname = "ansi-sgr";
-    if (strcmp(attr_name, fname) == 0) {
-        (void)attr_update_sgr(fname, &tag->attr, value);
-        return fname;
-    }
-    fname = "ansi-color";
-    if (strcmp(attr_name, fname) == 0) {
-        ic_color_t color = IC_COLOR_NONE;
-        ;
-        (void)attr_update_ansi_color(fname, &color, value);
-        if (color != IC_COLOR_NONE) {
-            tag->attr.x.color = color;
-        }
-        return fname;
-    }
-    fname = "ansi-bgcolor";
-    if (strcmp(attr_name, fname) == 0) {
-        ic_color_t color = IC_COLOR_NONE;
-        ;
-        (void)attr_update_ansi_color(fname, &color, value);
-        if (color != IC_COLOR_NONE) {
-            tag->attr.x.bgcolor = color;
-        }
-        return fname;
-    }
-    fname = "ansi-underline-color";
-    if (strcmp(attr_name, fname) == 0) {
-        ic_color_t color = IC_COLOR_NONE;
-        (void)attr_update_ansi_color(fname, &color, value);
-        if (color != IC_COLOR_NONE) {
-            tag->attr.x.underline_color = color;
-        }
-        return fname;
-    }
-    fname = "width";
-    if (strcmp(attr_name, fname) == 0) {
+    if (strcmp(attr_name, "width") == 0) {
         attr_update_width(&tag->width, ' ', value);
-        return fname;
+        return "width";
     }
-    fname = "max-width";
-    if (strcmp(attr_name, fname) == 0) {
+    if (strcmp(attr_name, "max-width") == 0) {
         attr_update_width(&tag->width, 0, value);
         return "width";
-    } else {
-        return NULL;
     }
+    return NULL;
 }
 
 static const style_t builtin_styles[] = {
@@ -529,29 +460,19 @@ static bool attr_update_with_styles(tag_t* tag, const char* attr_name, const cha
         }
     }
     // check colors as a style
-    ssize_t lo = 0;
-    ssize_t hi = IC_HTML_COLOR_COUNT - 1;
-    while (lo <= hi) {
-        ssize_t mid = (lo + hi) / 2;
-        style_color_t* info = &html_colors[mid];
-        int cmp = strcmp(info->name, attr_name);
-        if (cmp < 0) {
-            lo = mid + 1;
-        } else if (cmp > 0) {
-            hi = mid - 1;
+    const style_color_t* info = html_color_lookup(attr_name);
+    if (info != NULL) {
+        attr_t cattr = attr_none();
+        if (usebgcolor) {
+            cattr.x.bgcolor = info->color;
         } else {
-            attr_t cattr = attr_none();
-            if (usebgcolor) {
-                cattr.x.bgcolor = info->color;
-            } else {
-                cattr.x.color = info->color;
-            }
-            tag->attr = attr_update_with(tag->attr, cattr);
-            if (tag->name == NULL) {
-                tag->name = info->name;
-            }
-            return true;
+            cattr.x.color = info->color;
         }
+        tag->attr = attr_update_with(tag->attr, cattr);
+        if (tag->name == NULL) {
+            tag->name = info->name;
+        }
+        return true;
     }
     bbcode_invalid("bbcode: unknown style: %s\n", attr_name);
     return false;
@@ -764,12 +685,10 @@ ic_private void bbcode_style_open(bbcode_t* bb, const char* fmt) {
     term_set_attr(bb->term, bbcode_open(bb, 0, &tag, term_get_attr(bb->term)));
 }
 
-ic_private void bbcode_style_close(bbcode_t* bb, const char* fmt) {
+ic_private void bbcode_style_close(bbcode_t* bb) {
     const ssize_t base = bb->tags_nesting - 1;  // as we end a style
-    tag_t tag;
-    bbcode_parse_tag_content(bb, fmt, &tag);
     tag_t prev;
-    if (bbcode_close(bb, base, tag.name, &prev)) {
+    if (bbcode_close(bb, base, NULL, &prev)) {
         term_set_attr(bb->term, prev.attr);
     }
 }

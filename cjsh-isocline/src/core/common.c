@@ -61,20 +61,6 @@ ic_private void ic_memcpy(void* dest, const void* src, ssize_t n) {
     memcpy(dest, src, to_size_t(n));
 }
 
-ic_private bool ic_strcpy(char* dest, ssize_t dest_size /* including 0 */, const char* src) {
-    assert(dest != NULL && src != NULL);
-    if (dest == NULL || src == NULL || dest_size <= 0) {
-        return false;
-    }
-    ssize_t slen = ic_strlen(src);
-    if (slen >= dest_size) {
-        return false;
-    }
-    memcpy(dest, src, to_size_t(slen + 1));
-    assert(dest[slen] == 0);
-    return true;
-}
-
 ic_private bool ic_strncpy(char* dest, ssize_t dest_size /* including 0 */, const char* src,
                            ssize_t n) {
     assert(dest != NULL && n < dest_size);
@@ -307,9 +293,7 @@ fail:
     return unicode_from_raw(fallback);
 }
 
-#if defined(IC_NO_DEBUG_MSG)
-// nothing
-#elif !defined(IC_DEBUG_TO_FILE)
+#if !defined(IC_NO_DEBUG_MSG)
 ic_private void debug_msg(const char* fmt, ...) {
     if (getenv("ISOCLINE_DEBUG")) {
         va_list args;
@@ -317,35 +301,6 @@ ic_private void debug_msg(const char* fmt, ...) {
         (void)vfprintf(stderr, fmt, args);
         va_end(args);
     }
-}
-#else
-ic_private void debug_msg(const char* fmt, ...) {
-    static int debug_init;
-    static const char* debug_fname = "isocline.debug.txt";
-    if (debug_init == 0) {
-        debug_init = -1;
-        const char* rdebug = getenv("ISOCLINE_DEBUG");
-        if (rdebug != NULL && strcmp(rdebug, "1") == 0) {
-            FILE* fdbg = fopen(debug_fname, "w");
-            if (fdbg != NULL) {
-                debug_init = 1;
-                fclose(fdbg);
-            }
-        }
-    }
-    if (debug_init <= 0) {
-        return;
-    }
-
-    FILE* fdbg = fopen(debug_fname, "a");
-    if (fdbg == NULL) {
-        return;
-    }
-    va_list args;
-    va_start(args, fmt);
-    vfprintf(fdbg, fmt, args);
-    fclose(fdbg);
-    va_end(args);
 }
 #endif
 

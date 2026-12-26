@@ -77,7 +77,6 @@ target_include_directories(
         ${CJSH_ISOCLINE_COMPAT_INCLUDE_DIR}
 )
 target_link_libraries(cjsh_isocline PUBLIC cjsh_build_settings Threads::Threads)
-target_compile_definitions(cjsh_isocline PUBLIC IC_SEPARATE_OBJS=1)
 set_target_properties(
     cjsh_isocline
     PROPERTIES

@@ -46,16 +46,11 @@
 #define ic_extern_c
 #endif
 
-#if defined(IC_SEPARATE_OBJS)
 #define ic_public ic_extern_c
 #if defined(__GNUC__)  // includes clang and icc
 #define ic_private __attribute__((visibility("hidden")))
 #else
 #define ic_private
-#endif
-#else
-#define ic_private static
-#define ic_public ic_extern_c
 #endif
 
 #define ic_unused(x) (void)(x)
@@ -63,10 +58,6 @@
 #define ic_maybe_unused __attribute__((unused))
 #else
 #define ic_maybe_unused
-#endif
-
-#if defined(_MSC_VER)
-typedef intptr_t ssize_t;
 #endif
 
 #define ssizeof(tp) (ssize_t)(sizeof(tp))
@@ -81,7 +72,6 @@ ic_private void ic_memmove(void* dest, const void* src, ssize_t n);
 ic_private void ic_memcpy(void* dest, const void* src, ssize_t n);
 
 ic_private ssize_t ic_strlen(const char* s);
-ic_private bool ic_strcpy(char* dest, ssize_t dest_size /* including 0 */, const char* src);
 ic_private bool ic_strncpy(char* dest, ssize_t dest_size /* including 0 */, const char* src,
                            ssize_t n);
 

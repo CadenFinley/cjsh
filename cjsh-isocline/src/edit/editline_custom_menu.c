@@ -32,34 +32,9 @@ static const char* const k_custom_menu_footer =
     "[ic-diminish](↑↓/wheel:navigate shift+↑/↓:page enter/tab:select "
     "alt+c:case ctrl+j:resize esc:cancel)[/]";
 
-typedef struct custom_menu_match_s {
-    ssize_t item_idx;
-    int score;
-    ssize_t match_pos;
-    ssize_t match_len;
-} custom_menu_match_t;
-
-static int custom_menu_compare_matches(const void* left, const void* right) {
-    const custom_menu_match_t* a = (const custom_menu_match_t*)left;
-    const custom_menu_match_t* b = (const custom_menu_match_t*)right;
-    if (a == NULL || b == NULL) {
-        return 0;
-    }
-    if (b->score != a->score) {
-        return (b->score - a->score);
-    }
-    if (a->item_idx < b->item_idx) {
-        return -1;
-    }
-    if (a->item_idx > b->item_idx) {
-        return 1;
-    }
-    return 0;
-}
-
 static ssize_t custom_menu_search(const ic_menu_item_t* items, ssize_t item_count,
                                   const char* query, bool case_sensitive,
-                                  custom_menu_match_t* matches) {
+                                  command_palette_match_t* matches) {
     if (items == NULL || item_count <= 0 || matches == NULL) {
         return 0;
     }
@@ -88,14 +63,15 @@ static ssize_t custom_menu_search(const ic_menu_item_t* items, ssize_t item_coun
     }
 
     if (count > 1 && query != NULL && query[0] != '\0') {
-        qsort(matches, (size_t)count, sizeof(matches[0]), custom_menu_compare_matches);
+        qsort(matches, (size_t)count, sizeof(matches[0]), command_palette_compare_matches);
     }
     return count;
 }
 
 static void custom_menu_render_item(ic_env_t* env, editor_t* eb, stringbuf_t* display_buffer,
-                                    const ic_menu_item_t* item, const custom_menu_match_t* match,
-                                    bool is_filtered, bool is_selected) {
+                                    const ic_menu_item_t* item,
+                                    const command_palette_match_t* match, bool is_filtered,
+                                    bool is_selected) {
     if (env == NULL || eb == NULL || display_buffer == NULL || item == NULL || match == NULL) {
         return;
     }
@@ -184,11 +160,12 @@ static bool edit_custom_menu(ic_env_t* env, editor_t* eb, const char* prompt_tex
                              const ic_menu_item_t* items, ssize_t item_count,
                              size_t* selected_index, ic_menu_accept_t* accept) {
     if (env == NULL || eb == NULL || env->tty == NULL || items == NULL || item_count <= 0 ||
-        item_count > SSIZE_MAX / ssizeof(custom_menu_match_t)) {
+        item_count > SSIZE_MAX / ssizeof(command_palette_match_t)) {
         return false;
     }
 
-    custom_menu_match_t* matches = mem_zalloc_tp_n(env->mem, custom_menu_match_t, item_count);
+    command_palette_match_t* matches =
+        mem_zalloc_tp_n(env->mem, command_palette_match_t, item_count);
     stringbuf_t* display_buffer = sbuf_new(env->mem);
     if (matches == NULL || display_buffer == NULL) {
         mem_free(env->mem, matches);
@@ -235,13 +212,9 @@ again:;
         (menu_session.mouse_scroll_enabled ? " | Mouse clicking is enabled" : "");
 
     if (match_count > 0) {
-        if (is_filtered) {
-            (void)sbuf_appendf(eb->extra, "[ic-info]Items found - case %s%s[/]\n",
-                               session_case_sensitive ? "sensitive" : "insensitive", mouse_suffix);
-        } else {
-            (void)sbuf_appendf(eb->extra, "[ic-info]Items - case %s%s[/]\n",
-                               session_case_sensitive ? "sensitive" : "insensitive", mouse_suffix);
-        }
+        (void)sbuf_appendf(eb->extra, "[ic-info]%s - case %s%s[/]\n",
+                           is_filtered ? "Items found" : "Items",
+                           session_case_sensitive ? "sensitive" : "insensitive", mouse_suffix);
 
         const ssize_t reserved_rows =
             edit_menu_input_rows(env, eb) +
@@ -275,7 +248,7 @@ again:;
             if (match_idx >= match_count) {
                 break;
             }
-            const custom_menu_match_t* match = &matches[match_idx];
+            const command_palette_match_t* match = &matches[match_idx];
             if (match->item_idx < 0 || match->item_idx >= item_count) {
                 continue;
             }

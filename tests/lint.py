@@ -152,8 +152,9 @@ def verify_source_coverage(root: Path, files: list[Path], commands: dict[Path, d
 
 
 def header_command(header: Path, commands: dict[Path, dict], root: Path) -> dict:
-    # C headers use the isocline C build; core and test headers use C++.
-    use_c = header.is_relative_to(root / "cjsh-isocline")
+    # Isocline headers and their test headers use the C build; other headers use C++.
+    use_c = any(header.is_relative_to(root / directory)
+                for directory in ("cjsh-isocline", "tests/isocline"))
     candidates = [
         source for source in commands
         if (source.suffix == ".c") == use_c and source.suffix in SOURCE_SUFFIXES

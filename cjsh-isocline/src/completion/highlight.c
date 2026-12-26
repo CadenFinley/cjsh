@@ -44,8 +44,6 @@ struct ic_highlight_env_s {
     ssize_t visible_end;
     bbcode_t* bbcode;
     alloc_t* mem;
-    ssize_t cached_upos;  // cached unicode position
-    ssize_t cached_cpos;  // corresponding utf-8 byte position
 };
 
 ic_private void highlight(alloc_t* mem, bbcode_t* bb, const char* s, attrbuf_t* attrs,
@@ -65,78 +63,27 @@ ic_private void highlight(alloc_t* mem, bbcode_t* bb, const char* s, attrbuf_t* 
         henv.visible_end = (visible_end < 0 ? len : visible_end);
         henv.bbcode = bb;
         henv.mem = mem;
-        henv.cached_cpos = 0;
-        henv.cached_upos = 0;
         (*highlighter)(&henv, s, arg);
     }
 }
 
-static void pos_adjust(ic_highlight_env_t* henv, ssize_t* ppos, ssize_t* plen) {
-    ssize_t pos = *ppos;
-    ssize_t len = *plen;
-    if (pos >= henv->input_len) {
+// A negative `len` counts Unicode characters from `pos`.
+static void pos_adjust(ic_highlight_env_t* henv, ssize_t pos, ssize_t* plen) {
+    if (pos >= henv->input_len || *plen >= 0) {
         return;
     }
-    if (pos >= 0 && len >= 0) {
-        return;  // already character positions
-    }
-    if (henv->input == NULL) {
-        return;
-    }
-
-    if (pos < 0) {
-        // negative `pos` is used as the unicode character position (for easy
-        // interfacing with Haskell)
-        ssize_t upos = -pos;
-        ssize_t cpos = 0;
-        ssize_t ucount = 0;
-        if (henv->cached_upos <= upos) {  // if we have a cached position, start from there
-            ucount = henv->cached_upos;
-            cpos = henv->cached_cpos;
+    const ssize_t len = -*plen;
+    ssize_t ucount = 0;
+    ssize_t clen = 0;
+    while (ucount < len) {
+        ssize_t next = str_next_ofs(henv->input, henv->input_len, pos + clen, NULL);
+        if (next <= 0) {
+            return;
         }
-        while (ucount < upos) {
-            ssize_t next = str_next_ofs(henv->input, henv->input_len, cpos, NULL);
-            if (next <= 0) {
-                return;
-            }
-            ucount++;
-            cpos += next;
-        }
-        *ppos = pos = cpos;
-        // and cache it to avoid quadratic behavior
-        henv->cached_upos = upos;
-        henv->cached_cpos = cpos;
+        ucount++;
+        clen += next;
     }
-    if (len < 0) {
-        // negative `len` is used as a unicode character length
-        len = -len;
-        ssize_t ucount = 0;
-        ssize_t clen = 0;
-        while (ucount < len) {
-            ssize_t next = str_next_ofs(henv->input, henv->input_len, pos + clen, NULL);
-            if (next <= 0) {
-                return;
-            }
-            ucount++;
-            clen += next;
-        }
-        *plen = clen;
-        if (henv->cached_cpos == pos) {
-            henv->cached_upos += ucount;
-            henv->cached_cpos += clen;
-        }
-    }
-}
-
-static void highlight_attr(ic_highlight_env_t* henv, ssize_t pos, ssize_t count, attr_t attr) {
-    if (henv == NULL) {
-        return;
-    }
-    pos_adjust(henv, &pos, &count);
-    if (pos < 0 || count <= 0) {
-        return;
-    }
-    attrbuf_update_at(henv->attrs, pos, count, attr);
+    *plen = clen;
 }
 
 ic_public bool ic_highlight_is_visible(const ic_highlight_env_t* henv, long start, long end) {
@@ -148,7 +95,11 @@ ic_public void ic_highlight(ic_highlight_env_t* henv, long pos, long count, cons
     if (henv == NULL || style == NULL || style[0] == 0 || pos < 0) {
         return;
     }
-    highlight_attr(henv, pos, count, bbcode_style(henv->bbcode, style));
+    ssize_t len = count;
+    pos_adjust(henv, pos, &len);
+    if (len > 0) {
+        attrbuf_update_at(henv->attrs, pos, len, bbcode_style(henv->bbcode, style));
+    }
 }
 
 ic_public void ic_highlight_brace_skip(ic_highlight_env_t* henv, long pos) {
@@ -156,29 +107,6 @@ ic_public void ic_highlight_brace_skip(ic_highlight_env_t* henv, long pos) {
         return;
     }
     attrbuf_brace_skip_at_set(henv->attrs, pos);
-}
-
-ic_public void ic_highlight_formatted(ic_highlight_env_t* henv, const char* s, const char* fmt) {
-    if (s == NULL || s[0] == 0 || fmt == NULL) {
-        return;
-    }
-    attrbuf_t* attrs = attrbuf_new(henv->mem);
-    stringbuf_t* out = sbuf_new(henv->mem);
-    if (attrs != NULL && out != NULL) {
-        bbcode_append(henv->bbcode, fmt, out, attrs);
-        const ssize_t len = ic_strlen(s);
-        if (sbuf_len(out) != len) {
-            debug_msg(
-                "highlight: formatted string content differs from the original "
-                "input:\n  original: %s\n  formatted: %s\n",
-                s, fmt);
-        }
-        for (ssize_t i = 0; i < len; i++) {
-            attrbuf_update_at(henv->attrs, i, 1, attrbuf_attr_at(attrs, i));
-        }
-    }
-    sbuf_free(out);
-    attrbuf_free(attrs);
 }
 
 #define MAX_NESTING (64)

@@ -63,6 +63,15 @@ static bool edit_complete(ic_env_t* env, editor_t* eb, ssize_t idx) {
     return changed;
 }
 
+// Apply candidate `idx`, and keep completing if auto-tab is on.
+static bool edit_accept_completion(ic_env_t* env, editor_t* eb, ssize_t idx) {
+    const bool applied = edit_complete(env, eb, idx);
+    if (applied && env->complete_autotab) {
+        tty_code_pushback(env->tty, KEY_EVENT_AUTOTAB);
+    }
+    return applied;
+}
+
 static void edit_complete_longest_prefix(ic_env_t* env, editor_t* eb) {
     editor_start_modify(eb);
     ssize_t newpos = completions_apply_longest_prefix(env->completions, eb->input, eb->pos);
@@ -77,35 +86,6 @@ static void sbuf_append_tagged(stringbuf_t* sb, const char* tag, const char* con
     (void)sbuf_appendf(sb, "[%s]", tag);
     (void)sbuf_append(sb, content);
     (void)sbuf_append(sb, "[/]");
-}
-
-static const char* completion_single_line_view(alloc_t* mem, const char* display,
-                                               char** allocated) {
-    if (allocated != NULL) {
-        *allocated = NULL;
-    }
-    if (display == NULL) {
-        return "";
-    }
-    const char* line_end = edit_menu_first_line_end(display);
-    if (line_end == NULL || *line_end == '\0') {
-        return display;
-    }
-    size_t prefix_len = (size_t)(line_end - display);
-    size_t truncated_len = prefix_len + 3;  // account for "..."
-    char* truncated = mem_malloc_tp_n(mem, char, (ssize_t)(truncated_len + 1));
-    if (truncated == NULL) {
-        return display;
-    }
-    if (prefix_len > 0) {
-        memcpy(truncated, display, prefix_len);
-    }
-    memcpy(truncated + prefix_len, "...", 3);
-    truncated[truncated_len] = '\0';
-    if (allocated != NULL) {
-        *allocated = truncated;
-    }
-    return truncated;
 }
 
 static const char* completion_source_view(alloc_t* mem, const char* source, ssize_t max_chars,
@@ -181,7 +161,7 @@ static void editor_append_completion(ic_env_t* env, editor_t* eb, ssize_t idx, s
     }
     char* single_line_alloc = NULL;
     const char* single_line_display =
-        completion_single_line_view(env->mem, display, &single_line_alloc);
+        completion_source_view(env->mem, display, 0, &single_line_alloc);
     if (edit_menu_should_syntax_highlight_item(env, selected)) {
         if (!edit_menu_append_completion_syntax_highlighted_text(
                 env, eb, eb->extra, env->completions, idx, single_line_display, -1, true, -1, 0,
@@ -192,9 +172,7 @@ static void editor_append_completion(ic_env_t* env, editor_t* eb, ssize_t idx, s
     } else {
         (void)sbuf_append(eb->extra, single_line_display);
     }
-    if (single_line_alloc != NULL) {
-        mem_free(env->mem, single_line_alloc);
-    }
+    mem_free(env->mem, single_line_alloc);
 
     const char* source_display = source;
     char* source_alloc = NULL;
@@ -211,7 +189,7 @@ static void editor_append_completion(ic_env_t* env, editor_t* eb, ssize_t idx, s
 
     if (help != NULL) {
         char* help_alloc = NULL;
-        const char* help_display = completion_single_line_view(env->mem, help, &help_alloc);
+        const char* help_display = completion_source_view(env->mem, help, 0, &help_alloc);
         (void)sbuf_append(eb->extra, "  ");
         sbuf_append_tagged(eb->extra, help_style, help_display);
         mem_free(env->mem, help_alloc);
@@ -222,9 +200,7 @@ static void editor_append_completion(ic_env_t* env, editor_t* eb, ssize_t idx, s
     if (selected) {
         (void)sbuf_append(eb->extra, "[/ic-menu-selected]");
     }
-    if (source_alloc != NULL) {
-        mem_free(env->mem, source_alloc);
-    }
+    mem_free(env->mem, source_alloc);
 }
 
 static ssize_t edit_completions_max_width(ic_env_t* env, ssize_t count, ssize_t source_limit) {
@@ -235,7 +211,7 @@ static ssize_t edit_completions_max_width(ic_env_t* env, ssize_t count, ssize_t 
         const char* display = completions_get_display(env->completions, i, &help);
         char* display_alloc = NULL;
         const char* single_line_display =
-            completion_single_line_view(env->mem, display, &display_alloc);
+            (display == NULL ? "" : completion_source_view(env->mem, display, 0, &display_alloc));
         ssize_t w = bbcode_column_width(env->bbcode, single_line_display);
 
         if (source != NULL) {
@@ -245,9 +221,7 @@ static ssize_t edit_completions_max_width(ic_env_t* env, ssize_t count, ssize_t 
             if (limited_source != NULL) {
                 w += 3 + bbcode_column_width(env->bbcode, limited_source);
             }
-            if (source_alloc != NULL) {
-                mem_free(env->mem, source_alloc);
-            }
+            mem_free(env->mem, source_alloc);
         }
 
         if (help != NULL) {
@@ -256,9 +230,7 @@ static ssize_t edit_completions_max_width(ic_env_t* env, ssize_t count, ssize_t 
         if (w > max_width) {
             max_width = w;
         }
-        if (display_alloc != NULL) {
-            mem_free(env->mem, display_alloc);
-        }
+        mem_free(env->mem, display_alloc);
     }
     return max_width;
 }
@@ -313,7 +285,6 @@ static void edit_refresh_completion_auto_menu(ic_env_t* env, editor_t* eb, bool 
         edit_refresh(env, eb);
         return;
     }
-    completions_sort(env->completions);
 
     // Reuse the passive candidates for ghost text without issuing a second
     // completion request or changing the unselected menu's input buffer.
@@ -597,7 +568,6 @@ static bool edit_recompute_completion_list(ic_env_t* env, editor_t* eb, ssize_t*
         return false;
     }
 
-    completions_sort(env->completions);
     *count = new_count;
     *more_available = new_more_available;
 
@@ -819,7 +789,6 @@ read_key:
         count =
             completions_regenerate(env, env->completions, sbuf_string(eb->input), eb->pos, limit);
         more_available = (count >= limit);
-        completions_sort(env->completions);
         selected = (count > 0 ? 0 : -1);
         if (old_selection != NULL) {
             for (ssize_t i = 0; i < count; ++i) {
@@ -836,10 +805,7 @@ read_key:
             sbuf_clear(eb->extra);
             if (count == 1) {
                 completion_accepted = true;
-                completion_applied = edit_complete(env, eb, 0);
-                if (completion_applied && env->complete_autotab) {
-                    tty_code_pushback(env->tty, KEY_EVENT_AUTOTAB);
-                }
+                completion_applied = edit_accept_completion(env, eb, 0);
             }
             edit_refresh(env, eb);
             goto cleanup;
@@ -961,12 +927,8 @@ read_key:
         }
         if (accept_idx >= 0) {
             completion_accepted = true;
-            bool applied_here = edit_complete(env, eb, accept_idx);
-            if (applied_here) {
+            if (edit_accept_completion(env, eb, accept_idx)) {
                 completion_applied = true;
-            }
-            if (applied_here && env->complete_autotab) {
-                tty_code_pushback(env->tty, KEY_EVENT_AUTOTAB);
             }
         }
         c = 0;
@@ -1022,45 +984,25 @@ read_key:
         assert(selected < count);
         c = 0;
         completion_accepted = true;
-        bool applied_here = edit_complete(env, eb, selected);
-        if (applied_here) {
+        if (edit_accept_completion(env, eb, selected)) {
             completion_applied = true;
         }
-        if (applied_here && env->complete_autotab) {
-            tty_code_pushback(env->tty, KEY_EVENT_AUTOTAB);
-        }
-    } else if (c == KEY_BACKSP) {
-        edit_backspace(env, eb);
-        if (!edit_recompute_completion_list(env, eb, &count, &more_available, &selected,
-                                            &scroll_offset, false)) {
-            sbuf_clear(eb->extra);
-            edit_refresh(env, eb);
-            c = 0;
-            goto cleanup;
-        }
-        goto measure_candidates;
-    } else if (c == KEY_DEL) {
-        edit_delete_char(env, eb);
-        if (!edit_recompute_completion_list(env, eb, &count, &more_available, &selected,
-                                            &scroll_offset, false)) {
-            sbuf_clear(eb->extra);
-            edit_refresh(env, eb);
-            c = 0;
-            goto cleanup;
-        }
-        goto measure_candidates;
-    } else if (!code_is_virt_key(c) || c == ' ') {
-        bool inserted = false;
+    } else if (c == KEY_BACKSP || c == KEY_DEL || !code_is_virt_key(c) || c == ' ') {
+        bool edited = true;
         char chr = 0;
         unicode_t uchr = 0;
-        if (code_is_ascii_char(c, &chr)) {
+        if (c == KEY_BACKSP) {
+            edit_backspace(env, eb);
+        } else if (c == KEY_DEL) {
+            edit_delete_char(env, eb);
+        } else if (code_is_ascii_char(c, &chr)) {
             edit_insert_char(env, eb, chr);
-            inserted = true;
         } else if (code_is_unicode(c, &uchr)) {
             edit_insert_unicode(env, eb, uchr);
-            inserted = true;
+        } else {
+            edited = false;
         }
-        if (inserted) {
+        if (edited) {
             if (!edit_recompute_completion_list(env, eb, &count, &more_available, &selected,
                                                 &scroll_offset, false)) {
                 sbuf_clear(eb->extra);
@@ -1076,7 +1018,6 @@ read_key:
             ssize_t prev_count = count;
             count = completions_generate(env, env->completions, sbuf_string(eb->input), eb->pos,
                                          IC_MAX_COMPLETIONS_TO_SHOW);
-            completions_sort(env->completions);
             more_available = (count >= IC_MAX_COMPLETIONS_TO_SHOW);
             if (selected >= count) {
                 selected = (env->completion_preview_lines == 0 ? 0 : -1);
@@ -1129,15 +1070,9 @@ cleanup:
         }
     }
 
-    if (saved_hint != NULL) {
-        mem_free(eb->mem, saved_hint);
-    }
-    if (saved_hint_help != NULL) {
-        mem_free(eb->mem, saved_hint_help);
-    }
-    if (saved_input != NULL) {
-        mem_free(eb->mem, saved_input);
-    }
+    mem_free(eb->mem, saved_hint);
+    mem_free(eb->mem, saved_hint_help);
+    mem_free(eb->mem, saved_input);
 
     eb->completion_menu_maximized = false;
     if (env->completion_auto_menu) {
@@ -1223,7 +1158,6 @@ static void edit_generate_completions(ic_env_t* env, editor_t* eb, bool autotab)
     if (env->completion_auto_menu && !autotab && count > 1 && !edit_current_line_is_empty(eb)) {
         // The first explicit completion request activates when there are multiple candidates.
         // Do not insert a common prefix or apply spell corrections before activation.
-        completions_sort(env->completions);
         edit_completion_menu(env, eb, more_available, 0);
         return;
     }
@@ -1251,7 +1185,6 @@ static void edit_generate_completions(ic_env_t* env, editor_t* eb, bool autotab)
     }
     // A pending request can add candidates, so even one candidate is not yet unique.
     if (completions_awaits_candidates(env->completions)) {
-        completions_sort(env->completions);
         edit_completion_menu(env, eb, more_available, 0);
     } else if (count <= 0) {
         if ((!autotab) && (!edit_try_spell_correct(env, eb))) {
@@ -1269,7 +1202,6 @@ static void edit_generate_completions(ic_env_t* env, editor_t* eb, bool autotab)
         if (!more_available) {
             edit_complete_longest_prefix(env, eb);
         }
-        completions_sort(env->completions);
         edit_completion_menu(env, eb, more_available, 0);
     }
     if (env->completion_auto_menu) {

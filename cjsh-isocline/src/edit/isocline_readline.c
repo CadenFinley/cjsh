@@ -28,10 +28,6 @@
   SOFTWARE.
 */
 
-/* ----------------------------------------------------------------------------
-    Readline front-end extracted from the original isocline.c.
------------------------------------------------------------------------------*/
-
 #include <stdio.h>
 #include <string.h>
 
@@ -186,24 +182,6 @@ static ic_readline_result_t ic_readline_with_status_impl(const char* prompt_text
     return result;
 }
 
-ic_public const char* ic_readline_disposition_name(ic_readline_disposition_t disposition) {
-    switch (disposition) {
-        case IC_READLINE_DISPOSITION_SUBMIT:
-            return "submit";
-        case IC_READLINE_DISPOSITION_INTERRUPT:
-            return "interrupt";
-        case IC_READLINE_DISPOSITION_EOF:
-            return "eof";
-        case IC_READLINE_DISPOSITION_STOP:
-            return "stop";
-        case IC_READLINE_DISPOSITION_IDLE:
-            return "idle";
-        case IC_READLINE_DISPOSITION_ERROR:
-        default:
-            return "error";
-    }
-}
-
 ic_public ic_readline_result_t ic_readline_with_status(const char* prompt_text,
                                                        const char* inline_right_text,
                                                        const char* initial_input) {
@@ -216,24 +194,6 @@ ic_public ic_readline_result_t ic_readline_with_status_at_cursor(const char* pro
                                                                  size_t initial_cursor_pos) {
     return ic_readline_with_status_impl(prompt_text, inline_right_text, initial_input,
                                         initial_cursor_pos, true);
-}
-
-ic_public char* ic_readline(const char* prompt_text, const char* inline_right_text,
-                            const char* initial_input) {
-    ic_readline_result_t result =
-        ic_readline_with_status_impl(prompt_text, inline_right_text, initial_input, 0, false);
-    return result.input;
-}
-
-ic_public bool ic_async_stop(void) {
-    ic_env_t* env = ic_get_env();
-    if (env == NULL) {
-        return false;
-    }
-    if (env->tty == NULL) {
-        return false;
-    }
-    return tty_async_stop(env->tty);
 }
 
 ic_public void ic_print_prompt(const char* prompt_text, bool continuation_line) {
@@ -257,7 +217,7 @@ ic_public void ic_print_prompt(const char* prompt_text, bool continuation_line) 
 
     bbcode_print(env->bbcode, (continuation_line ? env->cprompt_marker : env->prompt_marker));
 
-    bbcode_style_close(env->bbcode, NULL);
+    bbcode_style_close(env->bbcode);
     ic_term_mark_input_start(env);
     term_flush(env->term);
 }
@@ -280,7 +240,7 @@ ic_public char* ic_readline_ex(const char* prompt_text, ic_completer_fun_t* comp
     if (highlighter != NULL) {
         ic_set_default_highlighter(highlighter, highlighter_arg);
     }
-    char* res = ic_readline(prompt_text, NULL, "");
+    char* res = ic_readline_with_status_impl(prompt_text, NULL, "", 0, false).input;
     ic_set_default_completer(prev_completer, prev_completer_arg);
     ic_set_default_highlighter(prev_highlighter, prev_highlighter_arg);
     return res;

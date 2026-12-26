@@ -88,8 +88,7 @@ struct ic_env_s {
     ic_check_for_continuation_or_return_fun_t*
         continuation_check_callback;  // callback that decides whether to submit or continue
     void* continuation_check_arg;     // user state for the continuation callback
-    ic_typeahead_capture_allowed_fun_t*
-        typeahead_capture_allowed_callback;  // callback that gates typeahead capture
+    bool (*typeahead_capture_allowed_callback)(void* arg);  // callback that gates typeahead capture
     void* typeahead_capture_allowed_arg;     // user state for the typeahead gate callback
     ic_status_hint_mode_t status_hint_mode;  // rendering behavior for default hints
     ic_mouse_clicking_mode_t
@@ -118,14 +117,12 @@ struct ic_env_s {
     bool completion_click_accept_enabled;  // should completion clicks accept immediately?
     ic_menu_highlight_mode_t menu_highlight_mode;  // syntax highlight completion/history menus
     bool complete_autotab;                         // try to keep completing after a completion?
-    bool no_multiline_indent;                      // indent continuation lines to line up under the
-                                                   // initial prompt
-    bool no_help;                                  // show short help line for history search etc.
-    bool no_hint;                                  // allow hinting?
-    bool no_highlight;                             // enable highlighting?
-    bool no_bracematch;                            // enable brace matching?
-    bool no_autobrace;                             // enable automatic brace insertion?
-                                                   // completions?
+    bool no_multiline_indent;                      // do not indent continuation lines?
+    bool no_help;                                  // hide the menu control help line?
+    bool no_hint;                                  // disable hints?
+    bool no_highlight;                             // disable highlighting?
+    bool no_bracematch;                            // disable brace matching?
+    bool no_autobrace;                             // disable automatic brace insertion?
     bool spell_correct;                            // enable spell correction on completions?
     bool spell_correct_on_enter;                   // apply single spell correction when submitting?
     bool show_line_numbers;                        // show line numbers in multiline mode?

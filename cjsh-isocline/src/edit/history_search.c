@@ -31,136 +31,6 @@
 /* Prefix, substring, and fuzzy history search with metadata filters.
    This file is included in history.c. */
 
-ic_private bool history_search(const history_t* h, ssize_t from, const char* search, bool backward,
-                               ssize_t* hidx, ssize_t* hpos) {
-    if (h == NULL || search == NULL || history_is_disabled(h)) {
-        return false;
-    }
-    history_snapshot_t snap = {0};
-    history_t* mutable_h = (history_t*)h;
-    if (!history_snapshot_load(mutable_h, &snap, true)) {
-        return false;
-    }
-
-    const char* p = NULL;
-    ssize_t found = -1;
-    const ssize_t total = history_snapshot_count(&snap);
-
-    if (backward) {
-        for (ssize_t i = from; i < total; i++) {
-            const history_entry_t* entry = history_snapshot_get(&snap, i);
-            const char* cmd = entry != NULL ? entry->command : NULL;
-            if (cmd == NULL) {
-                continue;
-            }
-            p = strstr(cmd, search);
-            if (p != NULL) {
-                found = i;
-                break;
-            }
-        }
-    } else {
-        for (ssize_t i = from; i >= 0; i--) {
-            if (i >= total) {
-                continue;
-            }
-            const history_entry_t* entry = history_snapshot_get(&snap, i);
-            const char* cmd = entry != NULL ? entry->command : NULL;
-            if (cmd == NULL) {
-                continue;
-            }
-            p = strstr(cmd, search);
-            if (p != NULL) {
-                found = i;
-                break;
-            }
-        }
-    }
-
-    if (found >= 0 && p != NULL) {
-        const history_entry_t* entry = history_snapshot_get(&snap, found);
-        if (hidx != NULL) {
-            *hidx = found;
-        }
-        if (hpos != NULL && entry != NULL && entry->command != NULL) {
-            *hpos = (ssize_t)(p - entry->command);
-        }
-        history_snapshot_free(mutable_h, &snap);
-        return true;
-    }
-
-    history_snapshot_free(mutable_h, &snap);
-    return false;
-}
-
-ic_private bool history_search_prefix(const history_t* h, ssize_t from, const char* prefix,
-                                      bool backward, ssize_t* hidx) {
-    if (prefix == NULL || h == NULL || history_is_disabled(h)) {
-        return false;
-    }
-
-    history_snapshot_t snap = {0};
-    history_t* mutable_h = (history_t*)h;
-    if (!history_snapshot_load(mutable_h, &snap, true)) {
-        return false;
-    }
-
-    const ssize_t total = history_snapshot_count(&snap);
-    const size_t prefix_len = strlen(prefix);
-    if (prefix_len == 0) {
-        bool result = false;
-        if (backward) {
-            if (from < total) {
-                if (hidx != NULL) {
-                    *hidx = from;
-                }
-                result = true;
-            }
-        } else {
-            if (from >= 0) {
-                if (hidx != NULL) {
-                    *hidx = from;
-                }
-                result = true;
-            }
-        }
-        history_snapshot_free(mutable_h, &snap);
-        return result;
-    }
-
-    if (backward) {
-        for (ssize_t i = from; i < total; i++) {
-            const history_entry_t* e = history_snapshot_get(&snap, i);
-            const char* entry = e != NULL ? e->command : NULL;
-            if (entry != NULL && strncmp(entry, prefix, prefix_len) == 0) {
-                if (hidx != NULL) {
-                    *hidx = i;
-                }
-                history_snapshot_free(mutable_h, &snap);
-                return true;
-            }
-        }
-    } else {
-        for (ssize_t i = from; i >= 0; i--) {
-            if (i >= total) {
-                continue;
-            }
-            const history_entry_t* e = history_snapshot_get(&snap, i);
-            const char* entry = e != NULL ? e->command : NULL;
-            if (entry != NULL && strncmp(entry, prefix, prefix_len) == 0) {
-                if (hidx != NULL) {
-                    *hidx = i;
-                }
-                history_snapshot_free(mutable_h, &snap);
-                return true;
-            }
-        }
-    }
-
-    history_snapshot_free(mutable_h, &snap);
-    return false;
-}
-
 static int compare_matches(const void* a, const void* b) {
     const history_match_t* ma = (const history_match_t*)a;
     const history_match_t* mb = (const history_match_t*)b;
@@ -305,10 +175,7 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
     bool has_metadata_token = false;
     size_t sanitized_len = 0;
 
-    ssize_t original_query_len = ic_strlen(query);
-    if (original_query_len < 0) {
-        original_query_len = 0;
-    }
+    const ssize_t original_query_len = ic_strlen(query);
     sanitized_query = mem_malloc_tp_n(mutable_h->mem, char, (size_t)original_query_len + 1);
     if (sanitized_query != NULL) {
         sanitized_query[0] = '\0';
@@ -422,33 +289,8 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
         *match_count = count;
     }
 
-    if (sanitized_query != NULL) {
-        mem_free(mutable_h->mem, sanitized_query);
-    }
+    mem_free(mutable_h->mem, sanitized_query);
     history_query_filters_free(mutable_h, filters, filter_count);
 
     return count > 0;
-}
-
-ic_private bool history_fuzzy_search_with_case(const history_t* h, const char* query,
-                                               history_match_t* matches, ssize_t max_matches,
-                                               ssize_t* match_count, bool* metadata_filter_applied,
-                                               bool case_sensitive) {
-    history_snapshot_t snap = {0};
-    const bool loaded = h != NULL && query != NULL && matches != NULL && max_matches > 0 &&
-                        history_snapshot_load((history_t*)h, &snap, true);
-    const bool found =
-        history_snapshot_fuzzy_search(h, loaded ? &snap : NULL, query, matches, max_matches,
-                                      match_count, metadata_filter_applied, case_sensitive);
-    history_snapshot_free((history_t*)h, &snap);
-    return found;
-}
-
-ic_private bool history_fuzzy_search(const history_t* h, const char* query,
-                                     history_match_t* matches, ssize_t max_matches,
-                                     ssize_t* match_count, bool* metadata_filter_applied) {
-    history_t* mutable_h = (history_t*)h;
-    const bool case_sensitive = history_is_fuzzy_case_sensitive(mutable_h);
-    return history_fuzzy_search_with_case(h, query, matches, max_matches, match_count,
-                                          metadata_filter_applied, case_sensitive);
 }

@@ -92,7 +92,6 @@ ic_private bool code_is_unicode(code_t c, unicode_t* uchr);
 ic_private bool code_is_virt_key(code_t c);
 
 ic_private bool tty_term_resize_event(tty_t* tty);  // did the terminal resize?
-ic_private bool tty_async_stop(const tty_t* tty);   // unblock the read asynchronously
 ic_private void tty_set_esc_delay(tty_t* tty, long initial_delay_ms, long followup_delay_ms);
 ic_private void tty_set_last_mouse_event(tty_t* tty, const tty_mouse_event_t* event);
 ic_private void tty_clear_last_mouse_event(tty_t* tty);

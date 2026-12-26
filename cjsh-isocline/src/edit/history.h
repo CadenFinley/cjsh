@@ -101,7 +101,6 @@ ic_private bool history_matches_directory(const history_t* h, const char* direct
 ic_private bool history_visit_entries(history_t* h, ic_history_visit_fun_t* visitor, void* arg,
                                       bool newest_first);
 ic_private const char* history_get_filename(const history_t* h);
-ic_private ssize_t history_count(const history_t* h);
 
 ic_private void history_load_from(history_t* h, const char* fname, long max_entries);
 ic_private void history_set_file_limit(history_t* h, long max_records);
@@ -117,15 +116,8 @@ ic_private void history_begin_edit(history_t* h);
 ic_private void history_end_edit(history_t* h, const char* entry);
 ic_private bool history_enable_auto_add(history_t* h, bool enable);
 ic_private bool history_update(history_t* h, const char* entry);
-ic_private const char* history_get(const history_t* h, ssize_t n);
 ic_private void history_remove_last(history_t* h);
 ic_private const char* history_entry_get_metadata(const history_entry_t* entry, const char* key);
-
-ic_private bool history_search(const history_t* h, ssize_t from, const char* search, bool backward,
-                               ssize_t* hidx, ssize_t* hpos);
-
-ic_private bool history_search_prefix(const history_t* h, ssize_t from, const char* prefix,
-                                      bool backward, ssize_t* hidx);
 
 ic_private bool history_snapshot_load(history_t* h, history_snapshot_t* snap, bool dedup);
 ic_private bool history_snapshot_refresh(history_t* h, history_snapshot_t* snap, bool dedup);
@@ -141,18 +133,9 @@ typedef struct history_match_s {
     ssize_t match_len;  // length of match
 } history_match_t;
 
-ic_private bool history_fuzzy_search(const history_t* h, const char* query,
-                                     history_match_t* matches, ssize_t max_matches,
-                                     ssize_t* match_count, bool* metadata_filter_applied);
-
 ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_snapshot_t* snap,
                                               const char* query, history_match_t* matches,
                                               ssize_t max_matches, ssize_t* match_count,
                                               bool* metadata_filter_applied, bool case_sensitive);
-
-ic_private bool history_fuzzy_search_with_case(const history_t* h, const char* query,
-                                               history_match_t* matches, ssize_t max_matches,
-                                               ssize_t* match_count, bool* metadata_filter_applied,
-                                               bool case_sensitive);
 
 #endif  // IC_HISTORY_H

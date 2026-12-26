@@ -60,7 +60,6 @@ ic_private void editstate_done(alloc_t* mem, editstate_t** es) {
         mem_free(mem, *es);
         *es = next;
     }
-    *es = NULL;
 }
 
 ic_private bool editstate_capture(alloc_t* mem, editstate_t** es, const char* input, ssize_t len,

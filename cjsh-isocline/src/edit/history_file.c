@@ -33,15 +33,11 @@
 
 static void history_load(history_t* h);
 static bool history_set_filename(history_t* h, const char* fname) {
-#ifndef _WIN32
     // Follow an existing data-file symlink before choosing the lock name.
     // Sessions using aliases must share the target's lock and replacement.
     char* resolved = realpath(fname, NULL);
     h->fname = mem_strdup(h->mem, resolved == NULL ? fname : resolved);
     free(resolved);
-#else
-    h->fname = mem_strdup(h->mem, fname);
-#endif
     return h->fname != NULL;
 }
 
@@ -54,10 +50,8 @@ ic_private void history_load_from(history_t* h, const char* fname, long max_entr
     h->disk_store = NULL;
     h->disk_lock_gen = 0;
     h->has_disk_lock_gen = false;
-    if (h->fname != NULL) {
-        mem_free(h->mem, h->fname);
-        h->fname = NULL;
-    }
+    mem_free(h->mem, h->fname);
+    h->fname = NULL;
 
     if (fname != NULL) {
         (void)history_set_filename(h, fname);
@@ -580,7 +574,6 @@ static bool history_read_file_to_buffer(alloc_t* mem, const char* fname, ssize_t
     *has_status_out = false;
     *missing_out = false;
 
-#ifndef _WIN32
     // Open without blocking and check the opened file so a FIFO cannot hang the reader.
     const int fd = open(fname, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
@@ -650,65 +643,6 @@ static bool history_read_file_to_buffer(alloc_t* mem, const char* fname, ssize_t
     *len_out = len;
     *start_out = start;
     return true;
-#else
-    ic_unused(want);
-    FILE* f = fopen(fname, "rb");
-    if (f == NULL) {
-        if (errno == ENOENT) {
-            *missing_out = true;
-            return true;
-        }
-        return false;
-    }
-    struct stat st;
-    if (fstat(fileno(f), &st) != 0) {
-        (void)fclose(f);
-        return false;
-    }
-    size_t cap = (st.st_size > 0 ? (size_t)st.st_size + 1 : 4096);
-    char* buf = mem_malloc_tp_n(mem, char, (ssize_t)cap);
-    if (buf == NULL) {
-        (void)fclose(f);
-        return false;
-    }
-    size_t len = 0;
-    while (true) {
-        if (cap - len <= 1) {
-            const size_t next_cap = cap * 2;
-            char* resized = mem_realloc_tp(mem, char, buf, (ssize_t)next_cap);
-            if (resized == NULL) {
-                mem_free(mem, buf);
-                (void)fclose(f);
-                return false;
-            }
-            buf = resized;
-            cap = next_cap;
-        }
-        const size_t nread = fread(buf + len, 1, cap - len - 1, f);
-        len += nread;
-        if (nread == 0) {
-            if (ferror(f)) {
-                mem_free(mem, buf);
-                (void)fclose(f);
-                return false;
-            }
-            break;
-        }
-    }
-    buf[len] = '\0';
-    struct stat final_status;
-    *has_status_out =
-        fstat(fileno(f), &final_status) == 0 && history_file_same(&st, &final_status, true);
-    *st_out = st;
-    const bool close_ok = (fclose(f) == 0);
-    if (!close_ok) {
-        mem_free(mem, buf);
-        return false;
-    }
-    *buf_out = buf;
-    *len_out = len;
-    return true;
-#endif
 }
 
 static void history_read_lock_info(const char* fname, const struct stat* status, ssize_t* limit,
@@ -835,9 +769,7 @@ static bool history_load_records(history_t* h, history_store_t* store, ssize_t w
     store->loaded_bytes = len;
     store->missing_newline = len > 0 && buf[len - 1] != '\n';
     store->needs_rewrite = store->missing_newline;
-#ifndef _WIN32
     store->needs_rewrite = store->needs_rewrite || (store->file_status.st_mode & 07777) != 0600;
-#endif
 
     // Reserve entries using a rough average of 64 bytes per record to reduce reallocs.
     bool ok = true;
@@ -951,7 +883,6 @@ static int history_lock(history_t* h) {
     if (history_is_disabled(h) || h->fname == NULL) {
         return -1;
     }
-#ifndef _WIN32
     const size_t len = strlen(h->fname) + 6;
     char* path = mem_malloc_tp_n(h->mem, char, (ssize_t)len);
     if (path == NULL) {
@@ -979,40 +910,27 @@ static int history_lock(history_t* h) {
     }
     history_persistence_error(h);
     return -1;
-#else
-    return 0;
-#endif
 }
 
 static void history_unlock(int fd) {
-#ifndef _WIN32
     if (fd >= 0) {
         close(fd);
     }
-#else
-    ic_unused(fd);
-#endif
 }
 
 static uint64_t history_lock_read_gen(int lock_fd) {
-#ifndef _WIN32
     uint64_t gen = 0;
     if (lock_fd >= 0 && pread(lock_fd, &gen, sizeof(gen), 0) == (ssize_t)sizeof(gen)) {
         return gen;
     }
-#else
-    ic_unused(lock_fd);
-#endif
     return 0;
 }
 
 static uint64_t history_file_mtime(const struct stat* status) {
 #if defined(__APPLE__)
     const long nanoseconds = status->st_mtimespec.tv_nsec;
-#elif !defined(_WIN32)
-    const long nanoseconds = status->st_mtim.tv_nsec;
 #else
-    const long nanoseconds = 0;
+    const long nanoseconds = status->st_mtim.tv_nsec;
 #endif
     return (uint64_t)status->st_mtime * 1000000000U + (uint64_t)nanoseconds;
 }
@@ -1026,7 +944,6 @@ static uint64_t history_file_mtime(const struct stat* status) {
 
 // Record the state of the file after a transaction.
 static void history_lock_commit(history_t* h, int lock_fd) {
-#ifndef _WIN32
     const uint64_t gen = history_lock_read_gen(lock_fd) + 1;
     uint64_t words[IC_HISTORY_LOCK_WORDS] = {gen, 0, gen, 0, 0, 0};
     const history_store_t* store = h->disk_store;
@@ -1038,10 +955,6 @@ static void history_lock_commit(history_t* h, int lock_fd) {
     }
     (void)pwrite(lock_fd, words, sizeof(words), 0);
     h->disk_lock_gen = gen;
-#else
-    ic_unused(lock_fd);
-    h->disk_lock_gen = 0;
-#endif
     h->has_disk_lock_gen = true;
 }
 
@@ -1051,7 +964,6 @@ static void history_read_lock_info(const char* fname, const struct stat* status,
                                    ssize_t* records) {
     *limit = -1;
     *records = -1;
-#ifndef _WIN32
     char path[PATH_MAX + 8];
     const int written = snprintf(path, sizeof(path), "%s.lock", fname);
     if (written < 0 || (size_t)written >= sizeof(path)) {
@@ -1072,10 +984,6 @@ static void history_read_lock_info(const char* fname, const struct stat* status,
         }
     }
     (void)close(fd);
-#else
-    ic_unused(fname);
-    ic_unused(status);
-#endif
 }
 
 // Lock the file. Drop the cached entries when another session changed the file.
@@ -1119,12 +1027,10 @@ ic_public long ic_history_file_limit(const char* fname) {
     }
     ssize_t limit = -1;
     ssize_t records = -1;
-#ifndef _WIN32
     // Use the lock of the symlink target, as history_load_from() does.
     char* resolved = realpath(fname, NULL);
     history_read_lock_info(resolved == NULL ? fname : resolved, &status, &limit, &records);
     free(resolved);
-#endif
     return (long)limit;
 }
 
@@ -1132,14 +1038,6 @@ static bool history_append_single_entry(history_t* h, history_store_t* store,
                                         history_entry_t* new_entry, const char* record_buf,
                                         size_t record_len, bool* appended_out) {
     *appended_out = false;
-#ifdef _WIN32
-    ic_unused(h);
-    ic_unused(store);
-    ic_unused(new_entry);
-    ic_unused(record_buf);
-    ic_unused(record_len);
-    return true;
-#else
     if (h == NULL || h->fname == NULL || store == NULL || record_buf == NULL || record_len == 0) {
         return true;
     }
@@ -1231,14 +1129,9 @@ static bool history_append_single_entry(history_t* h, history_store_t* store,
 
     history_store_release(store);
     return true;
-#endif
 }
 
-#ifndef _WIN32
 #define history_fseek(file, offset) fseeko((file), (off_t)(offset), SEEK_SET)
-#else
-#define history_fseek(file, offset) _fseeki64((file), (__int64)(offset), SEEK_SET)
-#endif
 
 // Return true when the file is still the file that the store describes.
 static bool history_file_unchanged(history_t* h, const history_store_t* store) {
@@ -1260,15 +1153,11 @@ static FILE* history_open_file(history_t* h, const history_store_t* store) {
     if (!history_file_unchanged(h, store)) {
         return NULL;
     }
-#ifndef _WIN32
     const int fd = open(h->fname, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     FILE* file = fd >= 0 ? fdopen(fd, "rb") : NULL;
     if (file == NULL && fd >= 0) {
         (void)close(fd);
     }
-#else
-    FILE* file = fopen(h->fname, "rb");
-#endif
     return file;
 }
 
@@ -1399,11 +1288,6 @@ static bool history_can_blank(const history_store_t* store) {
 // Replace the removed records with comment lines of the same size. This change does not move the
 // other records.
 static bool history_blank_omitted(history_t* h, history_store_t* store) {
-#ifdef _WIN32
-    ic_unused(h);
-    ic_unused(store);
-    return false;
-#else
     if (store->needs_rewrite || !history_can_blank(store) || !history_file_unchanged(h, store)) {
         return false;
     }
@@ -1446,7 +1330,6 @@ static bool history_blank_omitted(history_t* h, history_store_t* store) {
         store->removed_records = 0;
     }
     return ok;
-#endif
 }
 
 typedef struct history_copy_s {
@@ -1473,7 +1356,6 @@ static FILE* history_create_temporary(history_t* h, char** path_out) {
     const int written = snprintf(path, len, "%s.tmp.XXXXXX", h->fname);
     FILE* file = NULL;
     if (written >= 0 && (size_t)written < len) {
-#ifndef _WIN32
         const int fd = mkstemp(path);
         if (fd >= 0) {
             file = fdopen(fd, "wb");
@@ -1482,11 +1364,6 @@ static FILE* history_create_temporary(history_t* h, char** path_out) {
                 (void)remove(path);
             }
         }
-#else
-        if (_mktemp_s(path, len) == 0) {
-            file = fopen(path, "wb");
-        }
-#endif
     }
     if (file == NULL) {
         mem_free(h->mem, path);
@@ -1525,7 +1402,6 @@ static void history_store_rebase(history_store_t* store, size_t first_kept, size
     store->missing_newline = false;
 }
 
-#ifndef _WIN32
 // A program that does not use the lock can append to the old file until the rename. Move these
 // records to the new file. Set `moved` when there are any.
 static bool history_move_late_records(history_t* h, int old_file, off_t offset, bool* moved) {
@@ -1547,7 +1423,6 @@ static bool history_move_late_records(history_t* h, int old_file, off_t offset, 
     }
     return ok;
 }
-#endif
 
 // Replace the file with a copy that has no omitted ranges, keeps the newest `keep` records, and
 // ends with the unsaved entries. The copy keeps all other data, also the records that the store
@@ -1615,34 +1490,21 @@ static bool history_write_store(history_t* h, history_store_t* store, ssize_t ke
         }
         ok = ok && (records.len == 0 || fwrite(records.data, 1, records.len, file) == records.len);
         ok = fflush(file) == 0 && ferror(file) == 0 && ok;
-#ifndef _WIN32
         ok = ok && fsync(fileno(file)) == 0;
-#endif
         have_written_status = ok && fstat(fileno(file), &written_status) == 0;
         ok = fclose(file) == 0 && ok;
     }
-#ifdef _WIN32
-    if (source != NULL) {
-        (void)fclose(source);
-    }
-#endif
     mem_free(h->mem, records.data);
 
     // A program that does not use the lock can change the file during the copy.
     const bool unchanged = !ok || history_file_unchanged(h, store);
     if (ok && unchanged) {
-#ifndef _WIN32
         ok = rename(temporary, h->fname) == 0;
-#else
-        ok = MoveFileExA(temporary, h->fname, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) !=
-             0;
-#endif
     }
     if (temporary != NULL && (!ok || !unchanged)) {
         (void)remove(temporary);
     }
     mem_free(h->mem, temporary);
-#ifndef _WIN32
     if (source != NULL) {
         bool moved = false;
         if (ok && unchanged) {
@@ -1651,7 +1513,6 @@ static bool history_write_store(history_t* h, history_store_t* store, ssize_t ke
         (void)fclose(source);
         cache_result = cache_result && !moved;
     }
-#endif
     if (!ok || !unchanged) {
         return false;
     }

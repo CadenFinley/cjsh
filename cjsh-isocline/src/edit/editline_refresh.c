@@ -147,7 +147,7 @@ static bool edit_refresh_rows_iter(const char* s, ssize_t row, ssize_t row_start
             ic_term_mark_inline_prompt(info->env, true);
             bbcode_style_open(info->env->bbcode, "ic-diminish");
             term_write(term, info->env->line_wrap_marker);
-            bbcode_style_close(info->env->bbcode, NULL);
+            bbcode_style_close(info->env->bbcode);
             ic_term_mark_input_start(info->env);
         }
         if (should_attempt_inline_right) {
@@ -215,27 +215,6 @@ static bool sbuf_ends_with_newline(stringbuf_t* sbuf) {
     return (sbuf_char_at(sbuf, len - 1) == '\n');
 }
 
-static ssize_t count_logical_lines(stringbuf_t* sbuf) {
-    if (sbuf == NULL) {
-        return 1;
-    }
-    ssize_t len = sbuf_len(sbuf);
-    if (len <= 0) {
-        return 1;
-    }
-    const char* data = sbuf_string(sbuf);
-    if (data == NULL) {
-        return 1;
-    }
-    ssize_t lines = 1;
-    for (ssize_t i = 0; i < len; ++i) {
-        if (data[i] == '\n') {
-            lines++;
-        }
-    }
-    return lines;
-}
-
 static ssize_t logical_line_at_pos(stringbuf_t* sbuf, ssize_t pos) {
     if (sbuf == NULL) {
         return 0;
@@ -251,9 +230,6 @@ static ssize_t logical_line_at_pos(stringbuf_t* sbuf, ssize_t pos) {
         pos = len;
     }
     const char* data = sbuf_string(sbuf);
-    if (data == NULL) {
-        return 0;
-    }
     ssize_t line = 0;
     for (ssize_t i = 0; i < pos; ++i) {
         if (data[i] == '\n') {
@@ -261,6 +237,10 @@ static ssize_t logical_line_at_pos(stringbuf_t* sbuf, ssize_t pos) {
         }
     }
     return line;
+}
+
+static ssize_t count_logical_lines(stringbuf_t* sbuf) {
+    return logical_line_at_pos(sbuf, sbuf_len(sbuf)) + 1;
 }
 
 static bool edit_current_line_is_empty(editor_t* eb) {
@@ -313,14 +293,11 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
     rowcol_t rc = {0};
     ssize_t rows_input = 0;
     ssize_t rows = 0;
-    ssize_t indent_target = compute_continuation_indent_target(env, eb, promptw);
+    ssize_t indent_target = compute_continuation_indent_target(env, promptw);
     int layout_adjustments = 0;
     ssize_t cursor_row_for_display = 0;
     ssize_t logical_line_count = count_logical_lines(eb->input);
     ssize_t cursor_logical_line = logical_line_at_pos(eb->input, eb->pos);
-    if (cursor_logical_line >= logical_line_count) {
-        cursor_logical_line = logical_line_count - 1;
-    }
     ssize_t cursor_line_for_display = 0;
     const ssize_t visible_termh = edit_available_terminal_rows(env, eb);
     const ssize_t scrollbar_margin =
@@ -345,20 +322,17 @@ static void edit_refresh_impl(ic_env_t* env, editor_t* eb, bool full_input) {
         cursor_line_for_display = (eb->force_linear_line_numbers ? -1 : cursor_logical_line);
 
         if (line_numbers_enabled(env)) {
-            ssize_t max_line_number_width = 0;
-            if (logical_line_count > 0) {
-                char line_number_str[16];
-                format_line_number_prompt(line_number_str, sizeof(line_number_str), 0,
-                                          cursor_line_for_display, env->relative_line_numbers);
-                max_line_number_width = (ssize_t)strlen(line_number_str);
+            char line_number_str[16];
+            format_line_number_prompt(line_number_str, sizeof(line_number_str), 0,
+                                      cursor_line_for_display, env->relative_line_numbers);
+            ssize_t max_line_number_width = (ssize_t)strlen(line_number_str);
 
-                format_line_number_prompt(line_number_str, sizeof(line_number_str),
-                                          logical_line_count - 1, cursor_line_for_display,
-                                          env->relative_line_numbers);
-                ssize_t last_width = (ssize_t)strlen(line_number_str);
-                if (last_width > max_line_number_width) {
-                    max_line_number_width = last_width;
-                }
+            format_line_number_prompt(line_number_str, sizeof(line_number_str),
+                                      logical_line_count - 1, cursor_line_for_display,
+                                      env->relative_line_numbers);
+            ssize_t last_width = (ssize_t)strlen(line_number_str);
+            if (last_width > max_line_number_width) {
+                max_line_number_width = last_width;
             }
 
             ssize_t desired_cpromptw =

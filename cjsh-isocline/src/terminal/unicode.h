@@ -45,22 +45,11 @@ typedef uint32_t unicode_codepoint_t;
 // Core UTF-8 encoding/decoding functions
 bool unicode_decode_utf8(const uint8_t* data, ssize_t length, unicode_codepoint_t* codepoint,
                          ssize_t* bytes_read);
-int unicode_encode_utf8(unicode_codepoint_t codepoint, uint8_t out[4]);
 bool unicode_is_valid_codepoint(unicode_codepoint_t codepoint);
 
 // Character width and properties
 int unicode_codepoint_width(unicode_codepoint_t codepoint);
 bool unicode_is_control_codepoint(unicode_codepoint_t codepoint);
-
-// Display width calculation
-// Calculates the display width of a UTF-8 string with ANSI escape sequences
-// If count_ansi_chars is not NULL, it will be set to the number of ANSI escape characters
-// If count_visible_chars is not NULL, it will be set to the number of visible characters
-size_t unicode_calculate_display_width(const char* str, size_t str_len, size_t* count_ansi_chars,
-                                       size_t* count_visible_chars);
-
-// Calculates the display width of a UTF-8 string without ANSI escape sequences
-size_t unicode_calculate_utf8_width(const char* str, size_t str_len);
 
 #ifdef __cplusplus
 }

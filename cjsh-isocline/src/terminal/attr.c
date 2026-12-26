@@ -308,7 +308,6 @@ ic_private ssize_t attrbuf_len(attrbuf_t* ab) {
 }
 
 ic_private const attr_t* attrbuf_attrs(attrbuf_t* ab, ssize_t expected_len) {
-    assert(expected_len <= ab->count);
     if (ab->count < expected_len) {
         if (!attrbuf_ensure_capacity(ab, expected_len)) {
             return NULL;

@@ -308,13 +308,10 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     eb.termw = term_get_width(env->term);
     eb.inputw = eb.termw;
     eb.termh = term_get_height(env->term);
-    eb.pos = 0;
     eb.cur_rows = 1;
     eb.input_rows = 1;
-    eb.cur_row = 0;
     eb.view_rows = 1;
     eb.view_input_rows = 1;
-    eb.modified = false;
 
     const char* original_prompt = (prompt_text != NULL ? prompt_text : "");
     bool line_has_content = term_line_has_visible_content(env->term);
@@ -342,11 +339,9 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
             }
         } else {
             char fallback_mark = '%';
-#if !defined(_WIN32)
             if (geteuid() == 0) {
                 fallback_mark = '#';
             }
-#endif
 
             attr_t eol_attr = attr_default();
             eol_attr.x.bold = IC_ON;
@@ -390,10 +385,7 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     eb.replace_prompt_line_with_number = prompt_line_should_use_line_numbers(env, &eb);
 
     eb.inline_right_text = inline_right_text;
-    eb.inline_right_width = 0;
-    eb.line_number_column_width = 0;
 
-    eb.history_idx = 0;
     editstate_init(&eb.undo);
     editstate_init(&eb.redo);
 
@@ -433,9 +425,7 @@ static char* edit_line(ic_env_t* env, const char* prompt_text, const char* inlin
     edit_write_prompt(env, &eb, 0, false, 0, 0, 0, false);
 
     // Force refresh if initial input was provided to display it immediately
-    if (env->initial_input != NULL) {
-        edit_refresh(env, &eb);
-    } else if (inline_right_text != NULL || seeded_multiline_lines) {
+    if (env->initial_input != NULL || inline_right_text != NULL || seeded_multiline_lines) {
         edit_refresh(env, &eb);
     }
 
@@ -742,10 +732,7 @@ edit_loop_entry:
             }
 
             if (env->vi_mode_enabled && edit_vi_handle_key(env, &eb, c)) {
-                if (pending_hint != NULL) {
-                    mem_free(eb.mem, pending_hint);
-                    pending_hint = NULL;
-                }
+                mem_free(eb.mem, pending_hint);
                 continue;
             }
 
@@ -783,46 +770,31 @@ edit_loop_entry:
 
             if ((c < IC_KEY_EVENT_BASE || c >= IC_KEY_UNICODE_MAX) &&
                 key_binding_execute(env, &eb, c)) {
-                if (pending_hint != NULL) {
-                    mem_free(eb.mem, pending_hint);
-                    pending_hint = NULL;
-                }
+                mem_free(eb.mem, pending_hint);
                 continue;
             }
 
             if (edit_key_is_mouse_toggle_binding(env, c)) {
                 edit_toggle_mouse_reporting(env, &eb);
-                if (pending_hint != NULL) {
-                    mem_free(eb.mem, pending_hint);
-                    pending_hint = NULL;
-                }
+                mem_free(eb.mem, pending_hint);
                 continue;
             }
 
             bool terminal_selection = false;
             if (edit_should_auto_suspend_mouse_reporting(env, &eb, c, &terminal_selection)) {
                 edit_set_mouse_auto_suspended(env, &eb, true, terminal_selection);
-                if (pending_hint != NULL) {
-                    mem_free(eb.mem, pending_hint);
-                    pending_hint = NULL;
-                }
+                mem_free(eb.mem, pending_hint);
                 continue;
             }
 
             if (eb.mouse_reporting_enabled && KEY_NO_MODS(c) == KEY_EVENT_MOUSE_OTHER &&
                 (edit_activate_completion_auto_menu_on_click(env, &eb) ||
                  edit_handle_mouse_click(env, &eb, pending_hint))) {
-                if (pending_hint != NULL) {
-                    mem_free(eb.mem, pending_hint);
-                    pending_hint = NULL;
-                }
+                mem_free(eb.mem, pending_hint);
                 continue;
             }
 
-            if (pending_hint != NULL) {
-                mem_free(eb.mem, pending_hint);
-                pending_hint = NULL;
-            }
+            mem_free(eb.mem, pending_hint);
 
             if (c == KEY_ENTER) {
                 edit_clear_history_preview(&eb);
@@ -951,16 +923,12 @@ edit_loop_entry:
                         edit_cursor_row_down(env, &eb);
                         break;
                     case KEY_HOME:
+                    case KEY_CTRL_A:
                         edit_cursor_line_start(env, &eb);
                         break;
-                    case KEY_CTRL_A:
-                        edit_cursor_ctrl_a(env, &eb);
-                        break;
                     case KEY_END:
-                        edit_cursor_line_end(env, &eb);
-                        break;
                     case KEY_CTRL_E:
-                        edit_cursor_ctrl_e(env, &eb);
+                        edit_cursor_line_end(env, &eb);
                         break;
                     case KEY_CTRL_LEFT:
                     case WITH_SHIFT(KEY_LEFT):
@@ -1072,7 +1040,7 @@ edit_loop_entry:
     }
 
     // Final chance to expand pending abbreviations (e.g., buffered typeahead ending in space)
-    if (!idle_timeout_received && !ctrl_c_pressed && !ctrl_d_pressed && c != KEY_EVENT_STOP) {
+    if (!idle_timeout_received && !ctrl_c_pressed && !ctrl_d_pressed) {
         (void)edit_expand_abbreviation_if_needed(env, &eb, false);
     }
 
@@ -1112,9 +1080,6 @@ edit_loop_entry:
         res = mem_strdup(env->mem, IC_READLINE_TOKEN_CTRL_D);
     } else if (ctrl_c_pressed) {
         res = mem_strdup(env->mem, IC_READLINE_TOKEN_CTRL_C);
-    } else if ((c == KEY_CTRL_D && sbuf_len(eb.input) == 0) || c == KEY_CTRL_C ||
-               c == KEY_EVENT_STOP) {
-        res = NULL;
     } else if (!tty_is_utf8(env->tty)) {
         res = sbuf_strdup_from_utf8(eb.input);
     } else {
@@ -1124,13 +1089,11 @@ edit_loop_entry:
     env->last_readline_cursor_pos = to_size_t(eb.pos);
     if (idle_timeout_received) {
         env->last_readline_disposition = IC_READLINE_DISPOSITION_IDLE;
-    } else if (ctrl_d_pressed || (c == KEY_CTRL_D && sbuf_len(eb.input) == 0)) {
+    } else if (ctrl_d_pressed) {
         env->last_readline_disposition = IC_READLINE_DISPOSITION_EOF;
-    } else if (ctrl_c_pressed || c == KEY_CTRL_C) {
+    } else if (ctrl_c_pressed) {
         env->last_readline_disposition = (stop_event_received ? IC_READLINE_DISPOSITION_STOP
                                                               : IC_READLINE_DISPOSITION_INTERRUPT);
-    } else if (c == KEY_EVENT_STOP) {
-        env->last_readline_disposition = IC_READLINE_DISPOSITION_STOP;
     } else if (res == NULL) {
         env->last_readline_disposition = IC_READLINE_DISPOSITION_ERROR;
     } else {

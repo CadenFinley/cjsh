@@ -48,6 +48,7 @@
 #include "env_internal.h"
 #include "fuzzy_match.h"
 #include "history.h"
+#include "history_test_helpers.h"
 #include "isocline.h"
 #include "keybindings.h"
 #include "keycodes.h"
@@ -227,24 +228,8 @@ static bool test_terminal_queries_without_environment(void) {
     const int saved = dup(STDOUT_FILENO);
     CHECK(saved >= 0 && dup2(fileno(output), STDOUT_FILENO) >= 0);
     ic_style_def("example", "b");
-    ic_style_open("example");
-    ic_print("text");
     ic_println("line");
-    ic_printf("%d", 42);
-    ic_style_close();
-    ic_term_style("example");
-    ic_term_color_ansi(true, 1);
-    ic_term_color_rgb(false, 0xff0000);
-    ic_term_underline_color_ansi(2);
-    ic_term_underline_color_rgb(0x00ff00);
-    ic_term_bold(true);
-    ic_term_italic(true);
-    ic_term_underline(true);
-    ic_term_reverse(true);
     ic_term_write("text");
-    ic_term_writeln("line");
-    ic_term_writef("%d", 42);
-    ic_term_reset();
     ic_term_flush();
     const bool silent = fflush(stdout) == 0 && ftell(output) == 0;
     CHECK(dup2(saved, STDOUT_FILENO) >= 0);
@@ -287,13 +272,9 @@ static bool test_options_without_environment_memory(void) {
         ic_enable_spell_correct,
         ic_enable_spell_correct_on_enter,
         ic_enable_highlight,
-        ic_enable_inline_help,
         ic_enable_status_line_under_menu,
-        ic_enable_mouse_clicking,
         ic_enable_mouse_reporting_status_line,
         ic_enable_inline_right_prompt_cursor_follow,
-        ic_enable_brace_matching,
-        ic_enable_brace_insertion,
         ic_enable_typeahead,
     };
     for (size_t i = 0; i < sizeof(toggles) / sizeof(toggles[0]); ++i) {
@@ -308,7 +289,6 @@ static bool test_options_without_environment_memory(void) {
     CHECK(!ic_inline_right_prompt_follows_cursor());
     CHECK(!ic_hint_is_enabled());
     ic_clear_abbreviations();
-    CHECK(!ic_remove_abbreviation("abbr"));
     CHECK(ic_set_completion_menu_max_line_count(4) == 15 &&
           ic_get_completion_menu_max_line_count() == 15);
     CHECK(ic_enable_history_fuzzy_case_sensitive(false));
@@ -326,7 +306,6 @@ static bool test_options_without_environment_memory(void) {
     CHECK(ic_set_mouse_clicking_mode(IC_MOUSE_CLICKING_SMART) == IC_MOUSE_CLICKING_DISABLED);
     CHECK(ic_get_mouse_clicking_mode() == IC_MOUSE_CLICKING_DISABLED);
     const char* sort_key = "directory";
-    CHECK(!ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, sort_key));
     CHECK(ic_get_history_search_sort(&sort_key) == IC_HISTORY_SEARCH_SORT_RECENT &&
           sort_key == NULL);
 
@@ -340,19 +319,15 @@ static bool test_options_without_environment_memory(void) {
     CHECK(strcmp(ic_get_key_binding_profile(), "emacs") == 0);
     ic_prepare_terminal_for_command();
     ic_recover_terminal();
-    ic_set_typeahead_capture_allowed_callback(NULL, NULL);
     ic_typeahead_clear();
-    CHECK(!ic_typeahead_is_enabled());
     CHECK(!ic_typeahead_capture_available_input());
     CHECK(!ic_typeahead_discard());
 
     CHECK(test_terminal_queries_without_environment());
     ic_set_history(NULL, 0);
     ic_history_add("echo hello");
-    ic_history_remove_last();
     ic_history_clear();
     ic_set_prompt_refresh(0, NULL, NULL);
-    ic_set_tty_esc_delay(10, 10);
     ic_set_default_highlighter(NULL, NULL);
     ic_set_unhandled_key_handler(NULL, NULL);
     ic_set_check_for_continuation_or_return_callback(NULL, NULL);
@@ -360,18 +335,11 @@ static bool test_options_without_environment_memory(void) {
     ic_set_command_palette_entry_handler(NULL, NULL);
     CHECK(!ic_set_command_palette_entries(NULL, 0));
     ic_clear_command_palette_entries();
-    ic_set_matching_braces("()");
-    ic_set_insertion_braces("[]");
-    CHECK(ic_strdup("prompt") == NULL);
     ic_free(NULL);
     ic_set_prompt_marker(">", "|");
     ic_set_prompt_eol_mark("!");
     ic_set_history_search_prompt("history");
     ic_set_command_palette_prompt("commands");
-    ic_set_whitespace_marker(".");
-    CHECK(ic_get_prompt_marker() == NULL && ic_get_continuation_prompt_marker() == NULL);
-    CHECK(ic_get_history_search_prompt() == NULL && ic_get_command_palette_prompt() == NULL);
-    CHECK(ic_get_whitespace_marker() == NULL && ic_malloc(10) == NULL);
     CHECK(ic_get_env_if_initialized() == NULL && allocation.live_blocks == 0);
 
     allocation.fail_size = 0;
@@ -386,15 +354,7 @@ static bool test_option_updates_survive_allocation_failure(void) {
     alloc_t* original_allocator = env->mem;
     ic_clear_command_palette_entries();
     ic_clear_abbreviations();
-    CHECK(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_RECENT, NULL));
     env->mem = &allocator;
-
-    allocation.fail_at = allocation.attempts + 1;
-    CHECK(ic_strdup("initial input") == NULL);
-    allocation.fail_at = 0;
-    const char* copy = ic_strdup("initial input");
-    CHECK(copy != NULL && strcmp(copy, "initial input") == 0);
-    ic_free((void*)copy);
 
     const ic_command_palette_entry_t replacement[] = {
         {.id = "new-a", .name = "New A", .description = "first", .keywords = "new"},
@@ -404,8 +364,8 @@ static bool test_option_updates_survive_allocation_failure(void) {
     CHECK(ic_set_command_palette_entries(replacement, 2));
     const size_t copy_attempts = allocation.attempts - initial_attempts;
     CHECK(!ic_set_command_palette_entries(replacement, SIZE_MAX));
-    ic_command_palette_entry_t current[2];
-    CHECK(ic_list_command_palette_entries(current, 2) == 2);
+    const ic_command_palette_entry_internal_t* current = env->command_palette_entries;
+    CHECK(env->command_palette_entry_count == 2);
     CHECK(strcmp(current[1].id, "New B") == 0 && current[1].description[0] == '\0' &&
           current[1].keywords[0] == '\0');
 
@@ -417,52 +377,35 @@ static bool test_option_updates_survive_allocation_failure(void) {
         allocation.fail_at = allocation.attempts + fail;
         CHECK(!ic_set_command_palette_entries(replacement, 2));
         CHECK(allocation.live_blocks == original_blocks && allocation.live_bytes == original_bytes);
-        CHECK(ic_list_command_palette_entries(current, 2) == 1);
-        CHECK(strcmp(current[0].name, "Original") == 0);
+        CHECK(env->command_palette_entry_count == 1);
+        CHECK(strcmp(env->command_palette_entries[0].name, "Original") == 0);
     }
     allocation.fail_at = 0;
     const ic_command_palette_entry_t invalid[] = {{.name = "Copies first"}, {.name = ""}};
     CHECK(!ic_set_command_palette_entries(invalid, 2));
     CHECK(allocation.live_blocks == original_blocks && allocation.live_bytes == original_bytes);
-    CHECK(ic_list_command_palette_entries(current, 2) == 1);
-    CHECK(strcmp(current[0].name, "Original") == 0);
+    CHECK(env->command_palette_entry_count == 1);
+    CHECK(strcmp(env->command_palette_entries[0].name, "Original") == 0);
     ic_clear_command_palette_entries();
-
-    CHECK(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_ASC, "rank"));
-    // The public setter must reject unknown sort modes.
-    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
-    const ic_history_search_sort_t unknown_sort = (ic_history_search_sort_t)99;
-    CHECK(!ic_set_history_search_sort(unknown_sort, "ignored"));
-    allocation.fail_at = allocation.attempts + 1;
-    CHECK(!ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_METADATA_DESC, "branch"));
-    const char* sort_key = NULL;
-    CHECK(ic_get_history_search_sort(&sort_key) == IC_HISTORY_SEARCH_SORT_METADATA_ASC);
-    CHECK(sort_key != NULL && strcmp(sort_key, "rank") == 0);
-    allocation.fail_at = 0;
-    CHECK(ic_set_history_search_sort(IC_HISTORY_SEARCH_SORT_RECENT, NULL));
 
     allocation.fail_at = allocation.attempts + 1;
     CHECK(!ic_add_abbreviation("first", "echo first"));
-    CHECK(!ic_remove_abbreviation("first"));
+    CHECK(env->abbreviation_count == 0);
     allocation.fail_at = 0;
     CHECK(ic_add_abbreviation("first", "echo first"));
     CHECK(ic_add_abbreviation("second", "echo second"));
-    CHECK(!ic_remove_abbreviation(""));
     for (size_t fail = 1; fail <= 2; ++fail) {
         const size_t old_blocks = allocation.live_blocks;
         allocation.fail_at = allocation.attempts + fail;
         CHECK(!ic_add_abbreviation("third", "echo third"));
         CHECK(allocation.live_blocks == old_blocks);
-        CHECK(!ic_remove_abbreviation("third"));
+        CHECK(env->abbreviation_count == 2);
     }
     allocation.fail_at = allocation.attempts + 1;
     CHECK(!ic_add_abbreviation("first", "echo replaced"));
     CHECK(env->abbreviation_count == 2);
     CHECK(strcmp(env->abbreviations[0].expansion, "echo first") == 0);
     allocation.fail_at = 0;
-    CHECK(ic_remove_abbreviation("first"));
-    CHECK(env->abbreviation_count == 1);
-    CHECK(strcmp(env->abbreviations[0].trigger, "second") == 0);
     CHECK(ic_add_abbreviation("three", "echo 3"));
     CHECK(ic_add_abbreviation("four", "echo 4"));
     CHECK(ic_add_abbreviation("five", "echo 5"));
@@ -470,7 +413,6 @@ static bool test_option_updates_survive_allocation_failure(void) {
     CHECK(!ic_add_abbreviation("six", "echo 6"));
     allocation.fail_at = 0;
     CHECK(ic_add_abbreviation("six", "echo 6"));
-    CHECK(ic_remove_abbreviation("six") && ic_remove_abbreviation("second"));
     ic_clear_abbreviations();
     env->mem = original_allocator;
     CHECK(ic_add_abbreviation("abbr", "abbreviate"));
@@ -560,7 +502,6 @@ static void large_completer(ic_completion_env_t* cenv, const char* prefix) {
 
 static bool verify_completions(completions_t* cms, ssize_t count) {
     CHECK(completions_count(cms) == count);
-    completions_sort(cms);
     for (ssize_t i = 0; i < count; ++i) {
         char name[64];
         (void)snprintf(name, sizeof(name), "common-prefix-%08zd", i);
@@ -1477,7 +1418,7 @@ static bool test_history_append_past_limit(void) {
                               names[7],  names[6],  names[5],  names[4]};
     CHECK(history_shows(writer, appended, 16));
     CHECK(history_shows(reader, appended, 16));
-    CHECK(history_count(reader) == 16 && strcmp(history_get(reader, 15), names[4]) == 0);
+    CHECK(test_history_count(reader) == 16 && strcmp(test_history_get(reader, 15), names[4]) == 0);
 
     // A repeated entry still rewrites the file without the earlier record.
     CHECK(history_push(writer, names[10]));
@@ -1551,7 +1492,7 @@ static bool test_history_shared_file_past_limit(void) {
 
     // A disabled history neither shows nor changes the file.
     history_load_from(second, filename, 0);
-    CHECK(history_count(second) == 0 && !history_push(second, "ignored"));
+    CHECK(test_history_count(second) == 0 && !history_push(second, "ignored"));
     CHECK(history_file_records(filename) == 2);
 
     history_free(first);
@@ -1590,16 +1531,16 @@ static bool test_history_limit_change_keeps_hidden_records_hidden(void) {
 
     // A larger limit does not show the records that the smaller limit hid.
     history_load_from(large, filename, 32);
-    CHECK(history_count(large) == 16 && strcmp(history_get(large, 15), names[4]) == 0);
+    CHECK(test_history_count(large) == 16 && strcmp(test_history_get(large, 15), names[4]) == 0);
     CHECK(history_file_records(filename) == 16);
-    CHECK(history_count(small) == 16 && strcmp(history_get(small, 15), names[4]) == 0);
+    CHECK(test_history_count(small) == 16 && strcmp(test_history_get(small, 15), names[4]) == 0);
 
     // Lowering and then raising the limit keeps only the entries of the lower limit.
     history_load_from(small, filename, 12);
     CHECK(history_file_records(filename) == 12);
     history_load_from(small, filename, 16);
-    CHECK(history_count(small) == 12 && strcmp(history_get(small, 11), names[8]) == 0);
-    CHECK(history_count(large) == 12);
+    CHECK(test_history_count(small) == 12 && strcmp(test_history_get(small, 11), names[8]) == 0);
+    CHECK(test_history_count(large) == 12);
 
     // An older writer changes only the first generation, so its records are not hidden.
     const int lock = open(lockname, O_RDWR);
@@ -1612,7 +1553,7 @@ static bool test_history_limit_change_keeps_hidden_records_hidden(void) {
     history_append_plain_records(filename, "older", 6);
     CHECK(ic_history_file_limit(filename) == -1);
     history_load_from(large, filename, 32);
-    CHECK(history_count(large) == 18 && strcmp(history_get(large, 0), "older 5") == 0);
+    CHECK(test_history_count(large) == 18 && strcmp(test_history_get(large, 0), "older 5") == 0);
     CHECK(ic_history_file_limit(filename) == 32);
 
     history_free(small);
@@ -1676,7 +1617,7 @@ static bool test_history_file_limit_keeps_unloaded_records(void) {
     CHECK(allocation.peak_bytes < strlen(original));
     history_load_from(second, filename, 16);
     CHECK(file_matches_text(filename, original) && rename_count == renames);
-    CHECK(strcmp(history_get(first, 0), "echo old command with a long argument 01999") == 0);
+    CHECK(strcmp(test_history_get(first, 0), "echo old command with a long argument 01999") == 0);
     history_snapshot_t snap = {0};
     CHECK(history_snapshot_refresh(first, &snap, true));
     CHECK(history_entry_get_metadata(history_snapshot_get(&snap, 0), "timestamp") == NULL);
@@ -1687,11 +1628,11 @@ static bool test_history_file_limit_keeps_unloaded_records(void) {
     CHECK(rename_count == renames && file_keeps_prefix(filename, original, 2));
     CHECK(history_push(first, "added 1") && history_push(second, "added 1"));
     CHECK(rename_count == renames && file_keeps_prefix(filename, original, 2));
-    CHECK(strcmp(history_get(first, 0), "added 1") == 0);
-    CHECK(strcmp(history_get(first, 1), "added 2") == 0);
+    CHECK(strcmp(test_history_get(first, 0), "added 1") == 0);
+    CHECK(strcmp(test_history_get(first, 1), "added 2") == 0);
     CHECK(history_update(first, "added 3") && file_keeps_prefix(filename, original, 2));
     history_remove_last(second);
-    CHECK(strcmp(history_get(second, 0), "added 2") == 0);
+    CHECK(strcmp(test_history_get(second, 0), "added 2") == 0);
     CHECK(file_keeps_prefix(filename, original, 1));
     CHECK(history_remove_at(first, 0, 1) && file_keeps_prefix(filename, original, 0));
     // The user can also remove a record of another shell.
@@ -1718,7 +1659,7 @@ static bool test_history_file_limit_keeps_unloaded_records(void) {
     free(text);
 
     history_clear(first);
-    CHECK(file_matches_text(filename, "") && history_count(second) == 0);
+    CHECK(file_matches_text(filename, "") && test_history_count(second) == 0);
     history_free(first);
     history_free(second);
     free(original);
@@ -1760,26 +1701,27 @@ static bool test_history_file_limit_values(void) {
     CHECK(rename_count == renames);
     history_apply_file_limit(history);
     CHECK(count_shared_records(filename) == 3001 &&
-          strcmp(history_get(history, 2), "added 2") == 0);
+          strcmp(test_history_get(history, 2), "added 2") == 0);
 
     // A limit below the entries of the editor applies when the session starts and ends.
     history_set_file_limit(history, 5);
     history_load_from(history, filename, 16);
     // One of the five records does not decode, so the editor does not show it.
-    CHECK(count_shared_records(filename) == 5 && history_count(history) == 4);
+    CHECK(count_shared_records(filename) == 5 && test_history_count(history) == 4);
     char name[16];
     for (int i = 0; i < 8; ++i) {
         CHECK(snprintf(name, sizeof(name), "added %d", 10 + i) > 0);
         CHECK(history_push(history, name));
     }
-    CHECK(history_count(history) == 12);
+    CHECK(test_history_count(history) == 12);
     history_apply_file_limit(history);
-    CHECK(count_shared_records(filename) == 5 && strcmp(history_get(history, 4), "added 13") == 0);
+    CHECK(count_shared_records(filename) == 5 &&
+          strcmp(test_history_get(history, 4), "added 13") == 0);
 
     history_set_file_limit(history, 0);
     history_load_from(history, filename, 16);
-    CHECK(file_matches_text(filename, "") && history_count(history) == 0);
-    CHECK(history_push(history, "added 1") && strcmp(history_get(history, 0), "added 1") == 0);
+    CHECK(file_matches_text(filename, "") && test_history_count(history) == 0);
+    CHECK(history_push(history, "added 1") && strcmp(test_history_get(history, 0), "added 1") == 0);
     history_apply_file_limit(history);
     CHECK(file_matches_text(filename, ""));
 
@@ -1827,9 +1769,9 @@ static bool test_history_large_file(void) {
     CHECK(rename_count == renames && file_keeps_prefix(filename, original, 2));
     history_load_from(reader, filename, 100);
     // Half of the old records do not decode, and the editor still gets 100 entries.
-    CHECK(history_count(reader) == 100 && strcmp(history_get(reader, 0), "added 2") == 0);
-    CHECK(strcmp(history_get(reader, 1), "added 1") == 0);
-    CHECK(strcmp(history_get(reader, 2), "echo old command with a long argument 19999") == 0);
+    CHECK(test_history_count(reader) == 100 && strcmp(test_history_get(reader, 0), "added 2") == 0);
+    CHECK(strcmp(test_history_get(reader, 1), "added 1") == 0);
+    CHECK(strcmp(test_history_get(reader, 2), "echo old command with a long argument 19999") == 0);
     history_snapshot_t snap = {0};
     CHECK(history_snapshot_refresh(reader, &snap, true));
     CHECK(strcmp(history_entry_get_metadata(history_snapshot_get(&snap, 0), "frequency"), "50") ==
@@ -1883,7 +1825,7 @@ static bool test_history_write_from_another_program(void) {
             attempts = allocation.attempts;
             CHECK(attempts > 0);
         }
-        CHECK(at != 0 || strcmp(history_get(history, 0), "echo other program") == 0);
+        CHECK(at != 0 || strcmp(test_history_get(history, 0), "echo other program") == 0);
         CHECK(file_keeps_prefix(filename, original, 2));
         char* text = read_text(filename);
         CHECK(count_text(text, "\necho other program\n") == 1);
@@ -1924,13 +1866,13 @@ static bool test_history_write_during_append(void) {
             attempts = allocation.attempts;
             CHECK(attempts > 0);
         }
-        CHECK(!other || strcmp(history_get(history, 0), "echo other program") == 0 ||
-              strcmp(history_get(history, 1), "echo other program") == 0);
+        CHECK(!other || strcmp(test_history_get(history, 0), "echo other program") == 0 ||
+              strcmp(test_history_get(history, 1), "echo other program") == 0);
         // The removal of the earlier record must not change the record of the other program.
         CHECK(history_push(history, "added 1"));
-        CHECK(strcmp(history_get(history, 0), "added 1") == 0);
-        CHECK(!other || strcmp(history_get(history, 1), "echo other program") == 0);
-        CHECK(strcmp(history_get(history, other ? 2 : 1), "added 2") == 0);
+        CHECK(strcmp(test_history_get(history, 0), "added 1") == 0);
+        CHECK(!other || strcmp(test_history_get(history, 1), "echo other program") == 0);
+        CHECK(strcmp(test_history_get(history, other ? 2 : 1), "added 2") == 0);
         CHECK(rename_count == renames && file_keeps_prefix(filename, original, 2));
         char* text = read_text(filename);
         CHECK(count_text(text, "\necho other program\n") == (other ? 1 : 0));
@@ -1970,7 +1912,7 @@ static bool test_history_busy_file(void) {
         CHECK(!history_push(history, "added 3"));
         allocation.write_at_each = false;
         CHECK(history_push(history, "added 4") && rename_count > renames);
-        CHECK(strcmp(history_get(history, 0), "added 4") == 0);
+        CHECK(strcmp(test_history_get(history, 0), "added 4") == 0);
         char* text = read_text(filename);
         CHECK(count_text(text, "\nadded 3\n") == 0 && count_text(text, "\nadded 4\n") == 1);
         CHECK(limited != 0 ||
@@ -2032,9 +1974,9 @@ static bool test_history_shared_file_is_not_replaced(void) {
     CHECK(count_text(text, "\necho other program\n") == 1);
     free(text);
     CHECK(rename_count == renames && file_keeps_prefix(filename, original, 2));
-    CHECK(strcmp(history_get(history, 0), "echo other program") == 0);
-    CHECK(strcmp(history_get(history, 1), "added 1") == 0);
-    CHECK(strcmp(history_get(history, 2), "added 2") == 0);
+    CHECK(strcmp(test_history_get(history, 0), "echo other program") == 0);
+    CHECK(strcmp(test_history_get(history, 1), "added 1") == 0);
+    CHECK(strcmp(test_history_get(history, 2), "added 2") == 0);
     history_free(history);
     free(original);
     CHECK(remove(filename) == 0 && remove(lockname) == 0);

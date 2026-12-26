@@ -48,11 +48,7 @@
 #include "keycodes.h"
 #include "unicode.h"  // IWYU pragma: keep
 
-#if defined(_WIN32)
-#include <windows.h>
-#else
 #include <unistd.h>  // IWYU pragma: keep
-#endif
 
 #include "common.h"
 #include "completions.h"
@@ -111,7 +107,7 @@ static void edit_scrollbar_write_cell(ic_env_t* env, const edit_scrollbar_t* bar
     const bool utf8 = tty_is_utf8(env->tty);
     bbcode_style_open(env->bbcode, thumb ? "ic-emphasis" : "ic-diminish");
     term_write(env->term, thumb ? (utf8 ? "\xE2\x96\x88" : "#") : (utf8 ? "\xE2\x94\x82" : "|"));
-    bbcode_style_close(env->bbcode, NULL);
+    bbcode_style_close(env->bbcode);
 }
 
 // Menus redraw the same rows on each key. Keep their highlight attributes for the session.
@@ -249,10 +245,6 @@ static bool line_numbers_enabled(const ic_env_t* env) {
 }
 
 static bool prompt_line_should_use_line_numbers(const ic_env_t* env, const editor_t* eb) {
-    if (env == NULL || eb == NULL) {
-        return false;
-    }
-
     if (eb->force_prompt_text_visible) {
         return false;
     }
@@ -293,8 +285,6 @@ static void edit_history_prev_with_spell(ic_env_t* env, editor_t* eb);
 static void edit_cursor_row_down(ic_env_t* env, editor_t* eb);
 static void edit_cursor_line_start(ic_env_t* env, editor_t* eb);
 static void edit_cursor_line_end(ic_env_t* env, editor_t* eb);
-static void edit_cursor_ctrl_a(ic_env_t* env, editor_t* eb);
-static void edit_cursor_ctrl_e(ic_env_t* env, editor_t* eb);
 static void edit_cursor_prev_word(ic_env_t* env, editor_t* eb);
 static void edit_cursor_next_word(ic_env_t* env, editor_t* eb);
 static void edit_cursor_to_start(ic_env_t* env, editor_t* eb);
@@ -328,9 +318,6 @@ static void edit_scrollbar_release(ic_env_t* env, editor_t* eb, edit_scrollbar_t
 static bool edit_try_spell_correct_on_enter(ic_env_t* env, editor_t* eb);
 
 static void edit_reset_last_arg_state(editor_t* eb) {
-    if (eb == NULL) {
-        return;
-    }
     eb->last_arg_yank_active = false;
     eb->last_arg_yank_history_idx = 0;
     eb->last_arg_yank_start = 0;
@@ -389,18 +376,10 @@ static bool key_action_execute(ic_env_t* env, editor_t* eb, ic_key_action_t acti
             edit_cursor_row_down(env, eb);
             return true;
         case IC_KEY_ACTION_CURSOR_LINE_START:
-            if (key == KEY_CTRL_A) {
-                edit_cursor_ctrl_a(env, eb);
-            } else {
-                edit_cursor_line_start(env, eb);
-            }
+            edit_cursor_line_start(env, eb);
             return true;
         case IC_KEY_ACTION_CURSOR_LINE_END:
-            if (key == KEY_CTRL_E) {
-                edit_cursor_ctrl_e(env, eb);
-            } else {
-                edit_cursor_line_end(env, eb);
-            }
+            edit_cursor_line_end(env, eb);
             return true;
         case IC_KEY_ACTION_CURSOR_WORD_PREV:
             edit_cursor_prev_word(env, eb);
@@ -494,9 +473,6 @@ static bool edit_key_resets_last_arg_state(const ic_env_t* env, code_t key) {
 }
 
 static bool key_binding_execute(ic_env_t* env, editor_t* eb, code_t key) {
-    if (env == NULL || env->key_binding_count <= 0) {
-        return false;
-    }
     ic_key_action_t action = IC_KEY_ACTION__MAX;
     if (key_binding_lookup_action(env, key, &action)) {
         if (action == IC_KEY_ACTION_NONE) {
@@ -517,15 +493,8 @@ static bool insert_initial_input(const char* initial_input, editor_t* eb, size_t
                                  bool cursor_pos_set);  // defined below
 
 static void edit_set_rendered_hint_snapshot(editor_t* eb, const char* hint_text) {
-    if (eb == NULL || eb->mem == NULL) {
-        return;
-    }
-
-    if (eb->rendered_hint_snapshot != NULL) {
-        mem_free(eb->mem, eb->rendered_hint_snapshot);
-        eb->rendered_hint_snapshot = NULL;
-    }
-
+    mem_free(eb->mem, eb->rendered_hint_snapshot);
+    eb->rendered_hint_snapshot = NULL;
     if (hint_text != NULL && hint_text[0] != '\0') {
         eb->rendered_hint_snapshot = mem_strdup(eb->mem, hint_text);
     }
@@ -537,15 +506,9 @@ static bool sbuf_ends_with_newline(stringbuf_t* sbuf);
 static bool edit_update_status_message(ic_env_t* env, editor_t* eb);
 
 static int64_t edit_monotonic_time_ms(void) {
-#if defined(_WIN32)
-    return (int64_t)GetTickCount64();
-#else
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
-        return ((int64_t)now.tv_sec * 1000) + ((int64_t)now.tv_nsec / 1000000);
-    }
-    return (int64_t)time(NULL) * 1000;
-#endif
+    struct timespec now = {0, 0};
+    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    return ((int64_t)now.tv_sec * 1000) + ((int64_t)now.tv_nsec / 1000000);
 }
 
 static long edit_milliseconds_until(int64_t deadline_ms) {
@@ -570,9 +533,6 @@ static int64_t edit_deadline_after(int64_t start_ms, long delay_ms) {
 }
 
 static void edit_note_input_activity(ic_env_t* env, editor_t* eb) {
-    if (env == NULL || eb == NULL) {
-        return;
-    }
     eb->last_activity_ms = edit_monotonic_time_ms();
     eb->idle_deadline_ms = edit_deadline_after(eb->last_activity_ms, env->idle_timeout);
 }
@@ -632,7 +592,7 @@ static bool edit_run_prompt_refresh(ic_env_t* env, editor_t* eb) {
 static void edit_process_readline_event(ic_env_t* env);
 
 static bool edit_menu_read_key(ic_env_t* env, editor_t* eb, code_t* code) {
-    if (env == NULL || eb == NULL || code == NULL || env->tty == NULL) {
+    if (env->tty == NULL) {
         return false;
     }
     // A nested menu owns its redraws. The main loop rules for deferral and status stop here.
@@ -763,7 +723,6 @@ static void editor_start_modify_internal(editor_t* eb, bool preserve_last_arg_st
     editor_undo_capture(eb);
     editstate_done(eb->mem, &eb->redo);  // clear redo
     eb->modified = true;
-    // Clear history preview when user starts modifying input
     edit_clear_history_preview(eb);
     if (!preserve_last_arg_state) {
         edit_reset_last_arg_state(eb);

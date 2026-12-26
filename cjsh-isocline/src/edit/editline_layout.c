@@ -31,8 +31,7 @@
 /* Prompt width, row and column positioning, and mouse clicks in the input.
    This file is included in editline.c. */
 
-static ssize_t compute_continuation_indent_target(ic_env_t* env, editor_t* eb, ssize_t promptw) {
-    ic_unused(eb);
+static ssize_t compute_continuation_indent_target(ic_env_t* env, ssize_t promptw) {
     ssize_t cmarkerw = bbcode_column_width(env->bbcode, env->cprompt_marker);
     if (env->no_multiline_indent) {
         return cmarkerw;
@@ -64,7 +63,7 @@ static void edit_get_prompt_width(ic_env_t* env, editor_t* eb, bool in_extra, ss
         ssize_t markerw = bbcode_column_width(env->bbcode, env->prompt_marker);
         ssize_t base_promptw = markerw + textw;
 
-        ssize_t indent_target = compute_continuation_indent_target(env, eb, base_promptw);
+        ssize_t indent_target = compute_continuation_indent_target(env, base_promptw);
         ssize_t line_prefix_width = indent_target;
         if (line_numbers_enabled(env)) {
             ssize_t cached_width =
@@ -287,12 +286,8 @@ static bool edit_handle_mouse_click(ic_env_t* env, editor_t* eb, const char* ren
             sbuf_set_caret_controls(display_input_with_hint, true);  // measure as drawn
             sbuf_replace(display_input_with_hint, sbuf_string(eb->input));
             display_hint_len = ic_strlen(active_hint);
-            if (display_hint_len > 0) {
-                (void)sbuf_insert_at(display_input_with_hint, active_hint, display_hint_insert_pos);
-                display_input = display_input_with_hint;
-            } else {
-                display_hint_len = 0;
-            }
+            (void)sbuf_insert_at(display_input_with_hint, active_hint, display_hint_insert_pos);
+            display_input = display_input_with_hint;
         }
     }
 

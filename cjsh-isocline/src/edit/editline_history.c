@@ -55,20 +55,9 @@ static bool history_search_extract_preview_key(const char* query, char* key_buf,
 
     bool found = false;
     const char* cursor = query;
-    while (*cursor != '\0') {
-        while (*cursor == ' ' || *cursor == '\t') {
-            cursor++;
-        }
-        if (*cursor == '\0') {
-            break;
-        }
-
-        const char* token_start = cursor;
-        while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t') {
-            cursor++;
-        }
-
-        size_t token_len = (size_t)(cursor - token_start);
+    const char* token_start = NULL;
+    size_t token_len = 0;
+    while (ic_fuzzy_next_token(&cursor, &token_start, &token_len)) {
         if (token_len < 3) {
             continue;
         }
@@ -95,35 +84,16 @@ static bool history_search_has_valid_metadata_tag(const char* query) {
     }
 
     const char* cursor = query;
-    while (*cursor != '\0') {
-        while (*cursor == ' ' || *cursor == '\t') {
-            cursor++;
-        }
-        if (*cursor == '\0') {
-            break;
-        }
-
-        const char* token_start = cursor;
-        while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t') {
-            cursor++;
-        }
-
-        size_t token_len = (size_t)(cursor - token_start);
+    const char* token_start = NULL;
+    size_t token_len = 0;
+    while (ic_fuzzy_next_token(&cursor, &token_start, &token_len)) {
         if (token_len < 3) {
             continue;
         }
 
         for (size_t i = 1; i + 1 < token_len; ++i) {
             if (token_start[i] == ':' && token_start[i + 1] == ':') {
-                bool valid_key = true;
-                for (size_t j = 0; j < i; ++j) {
-                    char c = token_start[j];
-                    if (c == ' ' || c == '\t' || c == '=') {
-                        valid_key = false;
-                        break;
-                    }
-                }
-                if (valid_key) {
+                if (memchr(token_start, '=', i) == NULL) {
                     return true;
                 }
             }
@@ -465,9 +435,6 @@ static int history_search_compare_text(const char* left, const char* right) {
 
 static int history_search_compare_recent(const history_match_t* left,
                                          const history_match_t* right) {
-    if (left == NULL || right == NULL) {
-        return 0;
-    }
     if (left->hidx < right->hidx) {
         return -1;
     }
@@ -526,10 +493,6 @@ static int history_search_compare_matches_for_sort(const void* left_ptr, const v
     const history_match_t* left = (const history_match_t*)left_ptr;
     const history_match_t* right = (const history_match_t*)right_ptr;
     const history_search_match_sort_context_t* ctx = g_history_search_match_sort_context;
-
-    if (ctx == NULL || left == NULL || right == NULL) {
-        return 0;
-    }
 
     const history_entry_t* left_entry = history_snapshot_get(ctx->snap, left->hidx);
     const history_entry_t* right_entry = history_snapshot_get(ctx->snap, right->hidx);
@@ -1309,37 +1272,18 @@ again:;
         stringbuf_t* metadata_suffix_buffer = sbuf_new(env->mem);
         stringbuf_t* selected_preview = NULL;
 
+        char title[96] = "History";
         if (showing_all_due_to_no_matches) {
-            (void)sbuf_appendf(eb->extra,
-                               "[ic-info]No matches - showing available history - "
-                               "case %s - scope %s - nested %s - parents %s - sort %s%s[/]\n",
-                               session_case_sensitive ? "sensitive" : "insensitive", scope_label,
-                               nested_label, parents_label, sort_label, mouse_suffix);
+            (void)snprintf(title, sizeof(title), "No matches - showing available history");
         } else if (is_filtered) {
-            if (metadata_filter_applied) {
-                (void)sbuf_appendf(eb->extra,
-                                   "[ic-info]%zd match%s found (metadata filter) - case %s - scope "
-                                   "%s - nested %s - parents %s - sort %s%s[/]\n",
-                                   match_count, match_count == 1 ? "" : "es",
-                                   session_case_sensitive ? "sensitive" : "insensitive",
-                                   scope_label, nested_label, parents_label, sort_label,
-                                   mouse_suffix);
-            } else {
-                (void)sbuf_appendf(eb->extra,
-                                   "[ic-info]%zd match%s found - case %s - scope %s - nested %s - "
-                                   "parents %s - sort %s%s[/]\n",
-                                   match_count, match_count == 1 ? "" : "es",
-                                   session_case_sensitive ? "sensitive" : "insensitive",
-                                   scope_label, nested_label, parents_label, sort_label,
-                                   mouse_suffix);
-            }
-        } else {
-            (void)sbuf_appendf(
-                eb->extra,
-                "[ic-info]History - case %s - scope %s - nested %s - parents %s - sort %s%s[/]\n",
-                session_case_sensitive ? "sensitive" : "insensitive", scope_label, nested_label,
-                parents_label, sort_label, mouse_suffix);
+            (void)snprintf(title, sizeof(title), "%zd match%s found%s", match_count,
+                           match_count == 1 ? "" : "es",
+                           metadata_filter_applied ? " (metadata filter)" : "");
         }
+        (void)sbuf_appendf(
+            eb->extra, "[ic-info]%s - case %s - scope %s - nested %s - parents %s - sort %s%s[/]\n",
+            title, session_case_sensitive ? "sensitive" : "insensitive", scope_label, nested_label,
+            parents_label, sort_label, mouse_suffix);
 
         const bool show_empty_selection = (has_live_input && selected_idx < 0);
         if (show_empty_selection) {
@@ -1479,19 +1423,12 @@ again:;
         sbuf_free(selected_preview);
     } else {
         scroll_offset = 0;
-        if (metadata_filter_applied) {
-            (void)sbuf_appendf(eb->extra,
-                               "[ic-info]No history entries matched metadata filters - case %s - "
-                               "scope %s - nested %s - parents %s - sort %s%s[/]\n",
-                               session_case_sensitive ? "sensitive" : "insensitive", scope_label,
-                               nested_label, parents_label, sort_label, mouse_suffix);
-        } else {
-            (void)sbuf_appendf(eb->extra,
-                               "[ic-info]No matches found - case %s - scope %s - nested %s - "
-                               "parents %s - sort %s%s[/]\n",
-                               session_case_sensitive ? "sensitive" : "insensitive", scope_label,
-                               nested_label, parents_label, sort_label, mouse_suffix);
-        }
+        (void)sbuf_appendf(
+            eb->extra, "[ic-info]%s - case %s - scope %s - nested %s - parents %s - sort %s%s[/]\n",
+            metadata_filter_applied ? "No history entries matched metadata filters"
+                                    : "No matches found",
+            session_case_sensitive ? "sensitive" : "insensitive", scope_label, nested_label,
+            parents_label, sort_label, mouse_suffix);
         if (has_live_input && selected_idx < 0) {
             history_search_append_empty_selection(env, eb);
         }
