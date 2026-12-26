@@ -98,6 +98,8 @@ Arithmetic follows the operators, precedence, and integer forms of bash, in both
   for bases 2 to 64.
 - A variable's value is evaluated as an expression, so `x=1+2; echo $((x*2))` prints `6`.
 - `&&`, `||`, and `?:` do not evaluate, or assign in, the operand that they do not use.
+- After a number or a group in parentheses, `--` and `++` are a binary sign and a unary sign, so `$((7--3))` is `10`.
+  Next to a variable, each is one operator.
 - An invalid digit, operator, or operand is an error with status 1, or 2 in POSIX mode.
 
 In a native array literal, `values=(")" "" "two words")` preserves all three elements.
@@ -308,9 +310,11 @@ Scripts and subshells exit immediately.
 In `--posix` mode, an error in a special builtin ends a non-interactive shell, as in dash.
 A syntax error in `eval`, or in a file that `.` reads, ends the shell with status 2.
 The `command` prefix removes this exit. After `command eval 'if'`, the status is 2 and the script continues.
+After `command break` or `command continue` with an invalid count, the script and the loop continue, as in dash.
 In POSIX mode, `set` with an invalid option and `exit` with more than one operand give status 2.
 An invalid `trap` option also ends a non-interactive POSIX shell with status 2. The shell continues after an action without a condition (status 2), as dash does, and after an invalid condition name (status 1).
 In POSIX mode, a pattern removal such as `${@%pattern}` applies to each positional parameter, as in Bash, ksh, and yash.
+A test such as `"${@:-word}"` gives one field for each positional parameter, as in dash and Bash.
 In POSIX mode, a command with a name does its redirections before the shell expands its prefix assignments, as in dash, ksh, yash, and zsh. A command substitution in an assignment sees the files and the descriptors of those redirections. The error for a readonly name goes to the error stream that those redirections set. Bash and the other dialects expand the assignments first.
 An assignment to a readonly variable also ends a non-interactive POSIX shell with status 2, as in dash and yash.
 In POSIX mode, `hash` without operands prints one path name on each line, as dash and yash do. An empty table prints nothing.

@@ -1041,6 +1041,7 @@ var-op-test#33	Unquoted with array as default value
 var-op-test#4	Lazy Evaluation of Alternative
 var-op-test#414	$@ ("") and - and +
 var-op-test#437	$@ ("" "") and - and +
+var-op-test#450	$* ("" "") and - and + (IFS=)
 var-op-test#470	"$*" ("" "") and - and + (IFS=)
 var-op-test#51	Quoted with array as default value
 var-op-test#543	Error when unset
