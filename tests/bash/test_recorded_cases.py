@@ -64,7 +64,7 @@ def read_cases(path: Path) -> list[tuple[str, str, int, str]]:
     return cases
 
 
-def run(argv: list[str], script: str) -> tuple[int, str, str]:
+def run(argv: list[str], script: str, launcher: Path) -> tuple[int, str, str]:
     with tempfile.TemporaryDirectory(prefix="cjsh-recorded-") as tmp:
         root = Path(tmp).resolve()
         home, tools = root / "home", root / "bin"
@@ -74,8 +74,7 @@ def run(argv: list[str], script: str) -> tuple[int, str, str]:
         for tool in TOOLS:
             if target := shutil.which(tool, path="/usr/bin:/bin"):
                 (tools / tool).symlink_to(target)
-        (tools / "shell").write_text(f"#!/bin/sh\nexec {shlex.join(argv)} \"$@\"\n")
-        (tools / "shell").chmod(0o755)
+        (tools / "shell").symlink_to(launcher)
         env = {"HOME": str(home), "PATH": str(tools), "LC_ALL": "C", "TERM": "dumb",
                "SELF": str(tools / "shell")}
         result = subprocess.run([*argv, "-c", script], cwd=home, env=env, timeout=60, check=False,
@@ -86,19 +85,29 @@ def run(argv: list[str], script: str) -> tuple[int, str, str]:
 
 
 def main() -> int:
-    if sys.argv[1] == "--record":
-        bash, path = sys.argv[2], Path(sys.argv[3])
-        blocks = []
-        for name, script, _, _ in read_cases(path):
-            status, output, _ = run([bash, "--noprofile", "--norc"], script)
-            blocks.append(f"=== {name}\n{script}\n--- {status}\n{output}")
-        path.write_text("".join(blocks))
-        return 0
-
-    binary, path, prefix = os.path.abspath(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
+    record = sys.argv[1] == "--record"
+    path = Path(sys.argv[3 if record else 2])
+    if record:
+        argv = [sys.argv[2], "--noprofile", "--norc"]
+    else:
+        argv = [os.path.abspath(sys.argv[1]), *sys.argv[3:]]
     cases = read_cases(path)
-    with ThreadPoolExecutor(os.cpu_count()) as pool:
-        results = list(pool.map(lambda case: run([binary, *prefix], case[1]), cases))
+    with tempfile.TemporaryDirectory(prefix="cjsh-recorded-") as tmp:
+        # Linux does not start a script that a process has open for writing. A process that a
+        # thread starts holds each open file of this process until it calls exec. Thus this
+        # script must exist before the threads start.
+        launcher = Path(tmp).resolve() / "shell"
+        launcher.write_text(f"#!/bin/sh\nexec {shlex.join(argv)} \"$@\"\n")
+        launcher.chmod(0o755)
+        if record:
+            blocks = []
+            for name, script, _, _ in cases:
+                status, output, _ = run(argv, script, launcher)
+                blocks.append(f"=== {name}\n{script}\n--- {status}\n{output}")
+            path.write_text("".join(blocks))
+            return 0
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            results = list(pool.map(lambda case: run(argv, case[1], launcher), cases))
     failed = 0
     for (name, script, status, output), actual in zip(cases, results):
         if actual[:2] != (status, output):
