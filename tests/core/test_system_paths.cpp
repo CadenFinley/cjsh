@@ -215,6 +215,29 @@ bool test_interactive_path_cache(const std::filesystem::path& root, test_support
 
     (void)setenv("PATH", "", 1);
     expect(interactive("tool").empty(), "empty PATH must discard previous interactive results");
+
+    const auto previous = fs::current_path();
+    fs::current_path(first);
+    for (const std::string& value :
+         {std::string(), ":" + bulk_b.string(), bulk_b.string() + "::" + bulk_c.string(),
+          bulk_b.string() + ":"}) {
+        (void)setenv("PATH", value.c_str(), 1);
+        reset_interactive_path_cache();
+        const auto names = get_path_completion_candidates_with_prefix("new-t", true);
+        expect(interactive("new-tool") == "./new-tool" &&
+                   resolve_executable_for_execution("new-tool") == "./new-tool" &&
+                   names.size() == 1 && names.front() == "new-tool",
+               "an empty PATH entry must name the working directory");
+    }
+    fs::current_path(second);
+    expect(interactive("plain").empty(),
+           "a new working directory must invalidate results of an empty PATH entry");
+    (void)unsetenv("PATH");
+    fs::current_path(first);
+    reset_interactive_path_cache();
+    expect(interactive("new-tool").empty() && get_path_completion_candidates().empty(),
+           "an unset PATH must not name the working directory");
+    fs::current_path(previous);
     reset_path_hash();
     return ok;
 }

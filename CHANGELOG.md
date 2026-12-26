@@ -111,6 +111,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- `type`, `command -v`, `hash`, completion, and highlighting read an empty `PATH` entry as the
+  working directory. Before, only the start of a command did so, and on musl a script without an
+  interpreter line did not start.
 - Page Down moves in the completion menu also when the list has the maximum of 10,000 completions.
   Before, it made the same list again.
 - In the `cjsh` and `bash` dialects, `$?` after a command substitution in the same command gives the
