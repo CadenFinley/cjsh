@@ -109,6 +109,7 @@ assign#141	Assignment doesn't do glob expansion
 assign#147	Env binding in readonly/declare is NOT exported!  (pitfall)
 assign#16	Env binding can use preceding bindings, but not subsequent ones
 assign#166	assignments / array assignments not interpreted after 'echo'
+assign#173	dynamic local variables (and splitting)
 assign#198	readonly x= gives empty string (regression)
 assign#252	declare in an if statement
 assign#268	Modify a temporary binding
@@ -124,6 +125,7 @@ assign#49	Multiple temporary envs on the stack
 assign#505	assign and glob
 assign#538	readonly $x where x='b c'
 assign#570	export a=1 no_value c=2
+assign#578	local a=loc $var c=loc
 assign#596	redirect after assignment builtin (eval redirects after evaluating arguments)
 assign#611	redirect after command sub (like case above but without assignment builtin)
 assign#620	redirect after bare assignment
@@ -279,6 +281,7 @@ builtin-eval-source#134	exit within eval (regression)
 builtin-eval-source#140	exit within source (regression)
 builtin-eval-source#148	Source
 builtin-eval-source#177	Source with arguments
+builtin-eval-source#186	Source from a function, mutating argv and defining a local var
 builtin-eval-source#210	Source with syntax error
 builtin-eval-source#224	Eval with syntax error
 builtin-eval-source#311	source looks in PATH for files
@@ -286,6 +289,7 @@ builtin-eval-source#321	source finds files in PATH before current dir
 builtin-eval-source#334	source works for files in subdirectory
 builtin-eval-source#343	source doesn't crash when targeting a directory
 builtin-eval-source#351	sourcing along PATH should ignore directories
+builtin-eval-source#39	eval string with 'break continue return error'
 builtin-eval-source#4	Eval
 builtin-eval-source#9	eval accepts/ignores --
 builtin-getopts#10	getopts sees unknown arg
@@ -348,6 +352,7 @@ builtin-meta#60	command -v with multiple names
 builtin-meta-assign#159	\command readonly - similar issue
 builtin-meta-assign#207	Dynamic $c readonly - bash and dash change behavior, mksh bug
 builtin-meta-assign#38	command export,readonly
+builtin-meta-assign#67	command local
 builtin-misc#142	shift
 builtin-misc#154	Shifting too far
 builtin-misc#160	Invalid shift argument
@@ -411,6 +416,7 @@ builtin-process#35	exec -- 2>&1
 builtin-process#358	ulimit that is 64 bits
 builtin-process#386	arg that would overflow 64 bits is detected
 builtin-process#46	Exit out of function
+builtin-process#503	ulimit -S for soft limit (default), -H for hard limit
 builtin-process#561	Changing resource limit is denied
 builtin-process#59	Exit builtin with too many args
 builtin-process#603	ulimit -n limits file descriptors
@@ -460,6 +466,7 @@ builtin-set#373	set +a stops exporting
 builtin-set#38	set -u -- x y z
 builtin-set#384	set -o allexport (long form)
 builtin-set#395	variables set before set -a are not exported
+builtin-set#405	set -a exports local variables
 builtin-set#44	set -u with undefined variable exits the interpreter
 builtin-set#65	set -u with undefined var in interactive shell does NOT exit the interpreter
 builtin-set#99	set -u error can break out of nested evals
@@ -516,8 +523,11 @@ builtin-type-bash#60	type -t -> file
 builtin-type-bash#67	type -t doesn't find non-executable (like command -v)
 builtin-type-bash#79	type -t -> not found
 builtin-type-bash#90	type -p and -P builtin -> file
+builtin-vars#103	Export existing local variable
+builtin-vars#116	Export a local that shadows a global
 builtin-vars#133	Export a variable before defining it
 builtin-vars#139	Unset exported variable, then define it again.  It's NOT still exported.
+builtin-vars#155	Exporting a parent func variable (dynamic scope)
 builtin-vars#180	Dependent export setting
 builtin-vars#186	Exporting a variable doesn't change it
 builtin-vars#228	assign to readonly variable
@@ -526,9 +536,11 @@ builtin-vars#273	Unset a variable
 builtin-vars#283	Unset exit status
 builtin-vars#289	Unset nonexistent variable
 builtin-vars#321	Unset has dynamic scope
+builtin-vars#334	Unset and scope (bug #653)
 builtin-vars#416	Unset nonexistent variable
 builtin-vars#423	Unset -v
 builtin-vars#436	Unset -f
+builtin-vars#595	Use local twice
 builtin-vars#78	Export a global variable and unset it
 builtin-vars#8	Export sets a global variable
 builtin-vars#93	Export existing global variables
@@ -569,6 +581,7 @@ command-sub#55	Here doc with pipeline
 command-sub#62	Command Sub word split
 command-sub#7	case in subshell
 command-sub#76	Command Sub and exit code
+command-sub#88	Command Sub in local sets exit code
 command_#11	Permission denied
 command_#133	Non-executable on $PATH
 command_#154	hash without args prints the cache
@@ -661,6 +674,7 @@ func-parsing#98	Nested definition
 glob#13	glob backslash escape
 glob#162	set -o noglob (bug #698)
 glob#17	1 char glob
+glob#170	Splitting/Globbing doesn't happen on local assignment
 glob#184	Glob of unescaped [[] and []]
 glob#194	Glob of negated unescaped [[] and []]
 glob#22	0 char glob -- does NOT work
@@ -891,8 +905,11 @@ sh-func#12	Globals leak
 sh-func#124	return $empty
 sh-func#138	Subshell function
 sh-func#20	Return statement
+sh-func#30	Dynamic Scope
 sh-func#4	Locals don't leak
+sh-func#41	Dynamic Scope Mutation (wow this is bad)
 sh-func#59	Assign local separately
+sh-func#69	Assign a local and global on same line
 sh-func#84	Return without args gives previous
 sh-options#109	interactive shell starts with emacs mode on
 sh-options#15	$- with pipefail
@@ -960,6 +977,9 @@ smoke#92	$@ $*
 subshell#3	Subshell exit code
 subshell#9	Subshell with redirects
 temp-binding#156	FOO=bar $unset - temp binding, then empty argv from unquoted unset var (#2411)
+temp-binding#40	Temp bindings with local
+temp-binding#7	More eval 'local v='
+tilde#123	tilde expansion an assignment keyword
 tilde#137	x=${undef-~:~}
 tilde#18	No ~ expansion in dynamic assignment
 tilde#25	No tilde expansion in word that looks like assignment but isn't
@@ -1162,6 +1182,7 @@ word-split#58	$@
 word-split#621	4 x 3 table - with for loop
 word-split#64	"$@"
 word-split#69	empty argv
+word-split#7	IFS is scoped
 word-split#73	$* with empty IFS
 word-split#813	""$A"" - empty string on both sides - derived from spec/toysh-posix #15
 word-split#85	Word elision with space
@@ -1171,6 +1192,7 @@ word-split#90	Word elision with non-whitespace IFS
 xtrace#115	xtrace with paths
 xtrace#183	xtrace written before command executes
 xtrace#203	Assignments and assign builtins
+xtrace#255	PS4 is scoped
 xtrace#28	set -o verbose prints unevaluated code
 xtrace#296	xtrace with variables in PS4
 xtrace#331	PS4 with unterminated ${

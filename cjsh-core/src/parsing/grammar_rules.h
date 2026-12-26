@@ -73,6 +73,8 @@ struct GrammarRules {
     bool quotes_in_double_quoted_parameter = false;
     // A function name must not be a special builtin, such as eval() { ...; }.
     bool reject_special_builtin_function = true;
+    // POSIX mode accepts local NAME and local NAME=VALUE, but no option of local.
+    bool reject_local_options = true;
     // In $'...', \c takes the next character, even a quote: $'\c'' is one string (dash).
     bool control_escape_takes_quote = true;
 };

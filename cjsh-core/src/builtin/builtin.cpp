@@ -398,7 +398,7 @@ constexpr std::array<BuiltinEntry, 78> kBuiltins = {{
     {"local",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::local_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagPosixCustomReject},
+     kFlagNone},
     {"logout", [](Built_ins&, const std::vector<std::string>& a) { return ::logout_command(a); },
      kFlagPosixRestricted},
     {"mapfile",

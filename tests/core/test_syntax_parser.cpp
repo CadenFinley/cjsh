@@ -462,6 +462,10 @@ void test_dialect_rules() {
              Case{"x=$((echo a); (echo b))", true, true},
              Case{"((cd x) && y)", true, true},
              Case{"a &> b", true, false},
+             Case{"f() { local x y=1; local; }", true, true},
+             Case{"local -r x", true, false},
+             Case{"if a; then local +x y; fi", true, false},
+             Case{"echo local -r; local x -r", true, true},
          }) {
         expect(error_of(item.source, native()).empty() == item.native,
                std::string("native: ") + item.source);
@@ -473,7 +477,7 @@ void test_dialect_rules() {
     expect(native_program.items.size() == 1 && first_redirection(native_program, 0).op == "&>",
            "native &> redirects output and errors");
     for (const char* source : {"[[ -n x ]]", "function f { :; }", "((x = 1))", "a=(1)",
-                               "cat <(echo)", "a &> b", "echo ${x:1}"}) {
+                               "cat <(echo)", "a &> b", "echo ${x:1}", "local -r x"}) {
         const std::string error = error_of(source, posix());
         expect(error.find("is not available in POSIX mode") != std::string::npos,
                std::string("POSIX reports the extension: ") + source + " (" + error + ")");
