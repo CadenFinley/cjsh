@@ -179,6 +179,8 @@ int errexit_exit(int status);
 int parameter_error_exit();
 // POSIX shell errors terminate a noninteractive execution environment, independent of -e.
 int posix_error_exit(int status);
+// An assignment or expansion error. An interactive POSIX shell skips the rest of the line.
+int posix_line_error_exit(int status);
 // The status after an assignment to a readonly variable. The error ends a POSIX shell.
 int readonly_assignment_exit();
 
@@ -199,6 +201,8 @@ struct PreparedCommand {
     bool default_path = false;
     // The caller wrote the xtrace line. The `command` builtin sets this for the command it runs.
     bool traced = false;
+    // The command as the user gave it, for the jobs list. Empty when the caller has only words.
+    std::string job_text;
 
     void set_args(std::vector<std::string> words, size_t assignment_count);
     const std::vector<std::string>& original_args() const {

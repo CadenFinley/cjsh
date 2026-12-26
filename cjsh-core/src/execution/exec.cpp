@@ -582,6 +582,9 @@ bool is_background_command_job(const Command& cmd) {
 }
 
 std::string job_display_text(const Command& cmd) {
+    if (!cmd.job_text.empty()) {
+        return cmd.job_text;
+    }
     return cmd.tree_action || cmd.prepare_in_child ? cmd.original_text : join_arguments(cmd.args);
 }
 
@@ -880,7 +883,7 @@ bool path_holds_file(const std::string& name) {
 
     const bool permission_error = (saved_errno == EACCES || saved_errno == EISDIR);
     const bool exec_format_error = (saved_errno == ENOEXEC);
-    const int exit_code = (permission_error || exec_format_error) ? 126 : 127;
+    const int exit_code = exec_utils::exec_failure_exit_code(saved_errno);
 
     std::string detail = permission_error    ? "permission denied"
                          : exec_format_error ? "exec format error"
@@ -2178,7 +2181,8 @@ int Exec::execute_prepared_command_sync(cjsh_env::PreparedCommand command) {
 
     int job_id = add_job(job);
 
-    std::string full_command = join_arguments(args);
+    std::string full_command =
+        command.job_text.empty() ? join_arguments(args) : std::move(command.job_text);
     int new_job_id = JobManager::instance().add_job(job, full_command);
 
     put_job_in_foreground(job_id);
@@ -2246,7 +2250,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     auto finalize_exit = [&](int exit_code) -> int {
         int effective = exit_code;
-        if (pipeline_negated) {
+        // An error that stops the line keeps its status, as in dash and Bash.
+        const ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
+        if (pipeline_negated && (interpreter == nullptr || !interpreter->line_stopped())) {
             effective = (exit_code == 0) ? 1 : 0;
         }
         last_exit_code = effective;
@@ -2532,7 +2538,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                                             cmd.auto_background_on_stop_silent, false);
                 int job_id = add_job(job);
 
-                std::string full_command = join_arguments(cmd.args);
+                std::string full_command = job_display_text(cmd);
                 (void)JobManager::instance().add_job(job, full_command);
                 JobManager::instance().set_last_background_pid(pid);
 
@@ -2564,7 +2570,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         attach_output_relay_to_job(*job, output_pty, output_relay);
 
         int job_id = add_job(job);
-        std::string full_command = join_arguments(cmd.args);
+        std::string full_command = job_display_text(cmd);
         int managed_job_id = JobManager::instance().add_job(job, full_command);
         job->defer_stop_notification = cmd.auto_background_on_stop;
         put_job_in_foreground(job_id);
@@ -3097,8 +3103,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 last_foreground_sigint = WIFSIGNALED(last_stage_wait_status) &&
                                          WTERMSIG(last_stage_wait_status) == SIGINT;
                 const Command& last = commands.back();
-                set_error_from_wait_status(last.args.empty() ? job_name : last.args.front(),
-                                           last_stage_wait_status);
+                set_error_from_wait_status(
+                    last.args.empty() ? last.original_text : last.args.front(),
+                    last_stage_wait_status);
             }
         }
 
@@ -3142,7 +3149,13 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     if (job->background) {
         put_job_in_background(job_id);
         if (!job->suppress_notifications && prints_job_notices()) {
-            std::cerr << "[" << new_job_id << "] " << pgid << " " << job->command_name << '\n';
+            if (config::is_posix_mode() || config::is_bash_mode()) {
+                // POSIX: the format is "[%d] %d\n". Like Bash, the process ID is the value of $!.
+                std::cerr << "[" << new_job_id << "] " << (pids.empty() ? pgid : pids.back())
+                          << '\n';
+            } else {
+                std::cerr << "[" << new_job_id << "] " << pgid << " " << job->command_name << '\n';
+            }
         }
         raw_exit = 0;
     } else {

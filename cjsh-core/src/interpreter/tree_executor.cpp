@@ -1707,7 +1707,12 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
             if (stage.kind == syntax::CommandKind::Subshell) {
                 prepared.original_text =
                     source.substr(stage.span.begin, stage.span.end - stage.span.begin);
-                prepared.subshell_job = shell->is_job_control_enabled();
+                // A subshell with redirections also runs in a child of the executor. That child
+                // does the redirections, as in dash, Bash, and zsh. A copy of a replaced
+                // descriptor in this process would stay open in each background command of
+                // the subshell.
+                prepared.subshell_job =
+                    shell->is_job_control_enabled() || !stage.redirections.empty();
                 prepared.subshell_stage = true;
                 prepared.tree_action = [this, &stage, source, stage_line,
                                         job = prepared.subshell_job] {
@@ -1716,7 +1721,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                             return execute_tree_list(stage.lists.front(), source, stage.span.begin,
                                                      stage_line);
                         },
-                        job);
+                        job, source.substr(stage.span.begin, stage.span.end - stage.span.begin));
                 };
             } else if (stage.kind != syntax::CommandKind::Simple || stage.words.empty()) {
                 TreeNode node{&stage, source, stage_line, i + 1, stage_count, 0};
@@ -2065,6 +2070,13 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         stage_counted = stage.span.begin;
         Command& stage_cmd = stage_count == 1 ? single_stage : pipeline_stages[i];
         stage_cmd.source_line = stage_line + 1;
+        // POSIX: jobs prints the command that the user gave, as Bash, yash, and zsh do. Bash
+        // also prints the text of each here-document. dash and yash print one line.
+        if (stage.kind == syntax::CommandKind::Simple &&
+            (terminator == "&" || shell->is_job_control_enabled())) {
+            stage_cmd.job_text = config::is_bash_mode() ? syntax::print_command(stage, source)
+                                                        : syntax::print_command_line(stage, source);
+        }
         // Expansions of a background command must not change the parent shell.
         if ((stage_count > 1 || terminator == "&") && !stage_can_prepare_in_parent(stage)) {
             stage_cmd.original_text =

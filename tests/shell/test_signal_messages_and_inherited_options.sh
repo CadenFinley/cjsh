@@ -88,6 +88,21 @@ for dialect in cjsh bash posix; do
     run "$dialect: SIGINT and SIGPIPE give no message" "130 141" \
         'sh -c '"'"'kill -INT $$'"'"'; a=$?; sh -c '"'"'kill -PIPE $$'"'"'; echo "$a $?"' \
         --dialect "$dialect"
+    # "; :" keeps the subshell process as the parent of sh.
+    contains "$dialect: a subshell that SIGHUP ends gives a message" \
+        "( sh -c 'kill -HUP \$PPID'; : ): Hangup" \
+        '( sh -c '"'"'kill -HUP $PPID'"'"'; : ); echo "status $?"' --dialect "$dialect"
+    contains "$dialect: the shell continues after a signal ends a subshell" "status 129" \
+        '( sh -c '"'"'kill -HUP $PPID'"'"'; : ); echo "status $?"' --dialect "$dialect"
+    contains "$dialect: a redirected subshell that SIGHUP ends gives a message" \
+        "( sh -c 'kill -HUP \$PPID'; : ) >/dev/null: Hangup" \
+        '( sh -c '"'"'kill -HUP $PPID'"'"'; : ) >/dev/null' --dialect "$dialect"
+    contains "$dialect: the message names the last stage of a pipeline" \
+        "( sh -c 'kill -HUP \$PPID'; : ): Hangup" \
+        ': | ( sh -c '"'"'kill -HUP $PPID'"'"'; : )' --dialect "$dialect"
+    run "$dialect: SIGINT and SIGPIPE give no message for a subshell" "130 141" \
+        '( sh -c '"'"'kill -INT $PPID'"'"'; : ); a=$?; ( sh -c '"'"'kill -PIPE $PPID'"'"'; : ); echo "$a $?"' \
+        --dialect "$dialect"
 done
 
 for dialect in cjsh bash; do

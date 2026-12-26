@@ -379,6 +379,75 @@ jobs_p_option_stays_silent_when_empty() {
     return 0
 }
 
+# POSIX: jobs prints the command that the user gave. Bash, yash, and zsh print the words
+# before expansion, with the quotes and the redirections.
+jobs_shows_the_command_as_given() {
+    log "Test: jobs prints a simple command as the user gave it"
+    local output expected dialect
+    expected="sleep \$x '5 0' > /dev/null 2>&1"
+    for dialect in "" "--posix" "--dialect bash"; do
+        output=$("$CJSH_PATH" --no-config $dialect -c \
+            "x=1; sleep \$x '5 0' >/dev/null 2>&1 & jobs; kill %1; wait" 2>&1)
+        case $output in
+            *"Running"*"$expected"*) ;;
+            *)
+                echo "FAIL: jobs text (${dialect:-native}), expected '$expected', got: $output"
+                return 1
+                ;;
+        esac
+    done
+    # Bash also prints the text of a here-document. dash and yash print one line.
+    for dialect in "" "--posix" "--dialect bash"; do
+        output=$("$CJSH_PATH" --no-config $dialect -c 'sleep 5 <<END >/dev/null 2>&1 & jobs
+text $HOME
+END
+kill %1; wait' 2>&1)
+        expected='sleep 5 <<END > /dev/null 2>&1'
+        if [ "$dialect" = "--dialect bash" ]; then
+            expected="$expected
+text \$HOME
+END
+ &"
+        fi
+        case $output in
+            *"Running"*"$expected" | *"Running"*"$expected &") ;;
+            *)
+                echo "FAIL: here-document job text (${dialect:-native}), got: $output"
+                return 1
+                ;;
+        esac
+    done
+    echo "PASS"
+    return 0
+}
+
+# With job control, a subshell runs as a job in the child that the executor starts. A
+# subshell in its body is a new process, so its exit does not end the body.
+nested_subshell_in_a_subshell_job_ends_only_itself() {
+    log "Test: a subshell in a subshell job ends only itself"
+    local output expected dialect
+    expected='after 3
+end 0
+a
+b
+c
+inner more
+second
+after'
+    for dialect in "" "--posix" "--dialect bash"; do
+        output=$("$CJSH_PATH" --no-config $dialect -c 'set -m
+( (exit 3); echo "after $?" ); echo "end $?"
+( ( (echo a); echo b ); echo c ) | cat
+( x=$( (echo inner); echo more ); echo $x; (echo second); echo after )' 2>&1)
+        if [ "$output" != "$expected" ]; then
+            echo "FAIL: nested subshell (${dialect:-native}), got: $output"
+            return 1
+        fi
+    done
+    echo "PASS"
+    return 0
+}
+
 fg_command_name_resolves_job() {
     log "Test: fg resolves job by command name"
     local output
@@ -1055,6 +1124,14 @@ if ! jobs_p_option_stays_silent_when_empty; then
     status=1
 fi
 
+if ! jobs_shows_the_command_as_given; then
+    status=1
+fi
+
+if ! nested_subshell_in_a_subshell_job_ends_only_itself; then
+    status=1
+fi
+
 if ! fg_command_name_resolves_job; then
     status=1
 fi
@@ -1226,8 +1303,9 @@ wait $! 2>/dev/null; echo "$?"')
     fg_order=$("$CJSH_PATH" --no-config $dialect -c 'set -m
 sh -c "kill -s STOP \$\$; echo two"
 fg' 2>/dev/null | tail -n 2 | tr '\n' '|')
+    # fg prints the command as the user gave it, with its quotes.
     case $fg_order in
-        *'echo two|two|') ;;
+        *'echo two"|two|') ;;
         *)
             echo "FAIL: fg writes the command before the job continues (${dialect:-native}, got '$fg_order')"
             status=1

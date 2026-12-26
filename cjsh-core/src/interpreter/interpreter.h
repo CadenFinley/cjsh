@@ -224,6 +224,12 @@ class ShellScriptInterpreter {
     void drop_line() {
         list_abort_ = true;
     }
+    // Stop the commands of the input line after a fatal error.
+    void abandon_line();
+    // True after an error stopped the commands of the line.
+    bool line_stopped() const {
+        return list_abort_ || parameter_expansion_failed();
+    }
 
     VariableManager& get_variable_manager();
 
@@ -349,7 +355,8 @@ class ShellScriptInterpreter {
         std::string saved_;
     };
     int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
-    int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child);
+    // text is the source of the subshell, for the message after a signal ends it.
+    int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child, std::string_view text);
     // Read $(< file) or $(< <(cmd)) directly in non-POSIX modes without an external cat.
     bool try_input_redirection_substitution(const syntax::List& body, std::string_view source,
                                             std::string& output, int& status);

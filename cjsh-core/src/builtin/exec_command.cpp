@@ -63,16 +63,6 @@ void print_exec_runtime_error(const std::string& detail) {
     print_error({ErrorType::RUNTIME_ERROR, "exec", detail, {}});
 }
 
-int exec_failure_exit_code(int exec_errno) {
-    if (exec_errno == ENOENT) {
-        return 127;
-    }
-    if (exec_errno == EACCES || exec_errno == ENOEXEC || exec_errno == EISDIR) {
-        return 126;
-    }
-    return 1;
-}
-
 struct ExecOptions {
     std::optional<std::string> name;
     bool login_name = false;
@@ -128,7 +118,7 @@ int try_substitution_exec(const std::vector<std::string>& launch_args, const Exe
         const int error = try_exec(launch_args, options);
         while (write(result_pipe[1], &error, sizeof(error)) < 0 && errno == EINTR) {
         }
-        _exit(exec_failure_exit_code(error));
+        _exit(exec_utils::exec_failure_exit_code(error));
     }
     (void)close(result_pipe[1]);
     ssize_t count;
@@ -163,9 +153,9 @@ int exec_replacing_shell(const std::vector<std::string>& exec_args, const ExecOp
     if (!config::interactive_mode && (config::is_posix_mode() || config::is_bash_mode()) &&
         !shell->get_shell_option(ShellOption::Execfail)) {
         cjsh_env::request_exit();
-        cjsh_env::set_exit_code(exec_failure_exit_code(saved_errno));
+        cjsh_env::set_exit_code(exec_utils::exec_failure_exit_code(saved_errno));
     }
-    return exec_failure_exit_code(saved_errno);
+    return exec_utils::exec_failure_exit_code(saved_errno);
 }
 
 }  // namespace

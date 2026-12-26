@@ -169,6 +169,23 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Continue the command list after a trapped or ignored `SIGINT`, as dash, Bash, and zsh do. `trap 'echo int' INT; (kill -INT $$; exit 130); echo after` ended before `echo after`.
 - In an interactive shell that traps or ignores `SIGINT`, run the rest of the line after Ctrl-C ends the foreground job, as Bash does. The line stopped.
 - Report an error from `fg` and `bg` in a pipeline member for a job of the parent shell, as dash and Bash do. `fg` printed the command of the job.
+- In an interactive POSIX shell, stop the command line after an assignment to a readonly variable or an error in `$((expression))`. dash, Bash, ksh, yash, and zsh do the same. The shell ran the rest of the line.
+- End a subshell of an interactive shell after an error that ends a non-interactive shell, as POSIX requires. In POSIX mode, `(r=2; echo next)` printed `next` for a readonly `r`.
+- Keep the error status of a command line that an error stopped. A leading `!` changed the status to 0.
+- Warn about stopped jobs when `exit` runs in an interactive POSIX shell, as dash, Bash, ksh, and yash do. A second `exit` ends the shell. The first `exit` ended the shell.
+- Set `$?` to 130 after Ctrl-C at the prompt, as dash, Bash, and zsh do. `$?` kept its value.
+- Run the `INT` trap action after Ctrl-C at the prompt, as dash, Bash, ksh, and zsh do. The action did not run.
+- In POSIX mode and the `bash` dialect, print `[1] 1234` for a new background job, as POSIX requires. The process ID is the value of `$!`. The notice also had the command name.
+- In POSIX mode and the `bash` dialect, print the notice for an ended or stopped job in the format of the `jobs` line. POSIX requires this format. A notice such as `[1] Done` had no mark for the current job, and a tab came before the command.
+- Show a simple command in `jobs` and in each job notice as the user gave it, as Bash, yash, and zsh do. POSIX requires this text. The list showed the expanded words without the quotes and the redirections.
+- With job control, run the rest of a subshell after a subshell in its body. `( (exit 3); echo after )` printed nothing in an interactive shell and with `set -m`: the exit of the inner subshell ended the outer one.
+- Do the redirections of a foreground subshell in the process of the subshell, as dash, Bash, and zsh do. `( (daemon) & ) >/dev/null 2>&1` kept a copy of the caller's output open in the background command, so a command substitution or a pipeline waited for it.
+- Accept an extended glob in the pattern of `=`, `==`, and `!=` in `[[ ]]` during the syntax check, as Bash does. `cjsh -n` reported a syntax error for `[[ $x == @(a|b) ]]` without `shopt -s extglob`, although the shell ran the command.
+- Print no window title sequence on a dumb terminal. With `TERM=dumb`, the `cjsh` and `bash` dialects printed the escape sequence of the title before each prompt, and the terminal showed it as text.
+- Run each line that the user types ahead on a terminal without the line editor, such as a dumb terminal. The shell took the lines that came during a command and did not run them, so the second of two lines sent together was lost.
+- On a terminal without the line editor, such as a dumb terminal, show a new prompt after Ctrl-C, as dash and Bash do. The shell ended, because it took the interrupted read as the end of the input. The status is 130, the `INT` trap action runs one time, and the interrupt drops a partial line and an incomplete command. A signal with a trap action also ended the shell during the read, and so did `SIGTERM` in an interactive POSIX shell.
+- On a terminal without the line editor, read the terminal again after the end-of-input key, as dash and Bash do. With `set -o ignoreeof`, one Ctrl-D printed the notice ten times and ended the shell. The shell also ended after a partial line that Ctrl-D gave to it.
+- Give status 126 for a command that exists but that the system cannot start, as POSIX requires. An argument list that was too long gave status 127, and `exec` gave status 1. A path that the system cannot resolve gives status 127, as in dash and zsh. `exec` gave status 1 for such a path.
 - Read the `}` that closes `${ command; }` also when other text follows it, as Bash does. `"${ command; }"` in double quotes and `${ command; }text` reported a syntax error.
 - Read the next lines of an incomplete command at the `PS2` prompt on a terminal without the line editor, such as `TERM=dumb`. cjsh reported a syntax error for the first line.
 - Keep a tilde that follows an expansion in an assignment value. `a=${empty}~` assigned the home directory.

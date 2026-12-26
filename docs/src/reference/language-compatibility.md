@@ -200,6 +200,10 @@ With `-f` and `-v` together, `unset` applies the last option in POSIX mode. The 
 `unset LINENO` removes the special meaning of `LINENO`. A later assignment makes an ordinary variable.
 `kill -l 130` prints `INT`. Use `--` to end option parsing in `kill`.
 `jobs` prints nothing when no jobs exist. `export NAME` can export a readonly variable.
+`jobs` and each job notice show a simple command as the user gave it, such as `sleep $x > /dev/null`. The text does not show the expanded words. Only the `bash` dialect also shows the text of a here-document.
+In POSIX mode and the `bash` dialect, an interactive shell prints `[1] 1234` for a new background job, as POSIX requires. The number after the job number is the value of `$!`.
+In these two modes, the notice for a job that ended or stopped has the format of the `jobs` line, such as `[1] + Done sleep 1` in POSIX mode.
+The `cjsh` dialect adds the command name to the first notice and keeps its own format for the other notices.
 
 ## Script error rules
 
@@ -251,6 +255,8 @@ The same rule applies to a job that `fg` waits for.
 The `SIGINT` trap action does not run in that case, because the shell did not receive the signal.
 After a trapped or ignored `SIGINT`, the commands that follow continue.
 An interactive shell that traps or ignores `SIGINT` runs the rest of the line after Ctrl-C ends the foreground job, as in Bash.
+Ctrl-C at the prompt sets `$?` to 130, as in dash, Bash, and zsh.
+The `INT` trap action runs then, as in dash, Bash, ksh, and zsh.
 A trapped signal interrupts `wait`. The status is 128 plus the signal number.
 A signal that arrives while a trap action runs starts its action in that action, as in dash and Bash.
 As in Bash, `WINCH` and `CHLD` do not start their action again in that action.
@@ -262,6 +268,9 @@ The shell keeps its `SIGCHLD` handler when a script ignores or resets `CHLD`, so
 In POSIX mode, a pending `CHLD` action stops `wait` with status 128 plus the signal number when `wait` must wait longer, as in dash.
 In the other dialects, the `CHLD` action runs and `wait` continues, as in Bash.
 A directory of `PATH` with the name of a command is not a command. The status is 127, as in dash and Bash.
+A command that the system finds but cannot start gives status 126, as in dash and Bash. An example is an argument list that is too long.
+A path that the system cannot resolve gives status 127, as in dash and zsh. Examples are a path through a file, a loop of symbolic links, and a name that is too long. Bash gives status 126 for these paths.
+`exec` gives the same status as a simple command for each of these errors.
 `wait` handles its operands in order, and the last operand sets the status.
 Without operands, `wait` in a subshell ignores the jobs of the parent shell and returns status 0.
 `fg` and `bg` in a subshell fail for a job of the parent shell.
@@ -283,8 +292,18 @@ exit after these errors. It stops the current command line and shows a new promp
 For the two parameter errors above, the child exits with status 1 in native mode and 2
 in `--posix` mode.
 
-`exit` asks for confirmation only in an interactive top-level native or `bash` shell.
-Interactive POSIX shells, scripts, and subshells exit immediately even when background jobs run.
+A subshell of an interactive shell follows the rules for a non-interactive shell, as POSIX requires.
+An error that ends a non-interactive shell ends that subshell, and the interactive shell continues.
+In `--posix` mode, an interactive shell also stops the command line after an assignment to a readonly variable or an error in `$((expression))`.
+The status is 2. dash, Bash, ksh, yash, and zsh stop the line too.
+After an error in a special builtin, an interactive `--posix` shell continues the line, as Bash does. dash stops the line.
+An error that stops the line keeps its status. A leading `!` does not change it.
+
+`exit` asks for confirmation only in an interactive top-level shell.
+A native or `bash` shell asks when it has a running job or a stopped job.
+A POSIX shell asks only when it has a stopped job, as dash, Bash, ksh, and yash do.
+A second `exit` directly after the warning ends the shell.
+Scripts and subshells exit immediately.
 
 In `--posix` mode, an error in a special builtin ends a non-interactive shell, as in dash.
 A syntax error in `eval`, or in a file that `.` reads, ends the shell with status 2.
