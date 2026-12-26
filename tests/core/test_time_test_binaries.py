@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# test_release_version.py
+# test_time_test_binaries.py
 #
 # This file is part of cjsh, CJ's Shell
 #
