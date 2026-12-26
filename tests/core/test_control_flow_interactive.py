@@ -30,14 +30,75 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import pty
 import re
+import select
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from test_idle_hook_interactive import COMMAND_OUTPUT_END, IdleHookSession
+
+DIALECTS = ((), ("--posix",), ("--dialect", "bash"))
+
+
+class PlainTerminal:
+    """A shell on a terminal without the line editor. The terminal sends SIGINT for Ctrl-C."""
+
+    def __init__(self, binary: str, home: Path, *dialect: str) -> None:
+        self.output = b""
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            env = dict(os.environ, HOME=str(home), TERM="dumb", PS1="$ ", PS2="> ")
+            argv = [binary, *dialect, "--no-config", "--no-sh-warning", "--no-titleline", "-i"]
+            # The fixture starts the selected test binary directly on its PTY.
+            os.execve(binary, argv, env)  # nosemgrep: dangerous-os-exec-tainted-env-args
+
+    def read(self) -> bool:
+        """Read the output that is ready. Return False when the terminal has no more output."""
+        if not select.select([self.fd], [], [], 0.05)[0]:
+            return True
+        try:
+            data = os.read(self.fd, 4096)
+        except OSError:
+            return False
+        self.output += data
+        return bool(data)
+
+    def wait(self, marker: bytes, start: int) -> bytes:
+        """Return the output from START when it holds MARKER."""
+        deadline = time.monotonic() + 5.0
+        while marker not in self.output[start:]:
+            if not self.read() or time.monotonic() > deadline:
+                raise AssertionError(f"missing {marker!r} in {self.output[start:]!r}")
+        return self.output[start:]
+
+    def send(self, data: bytes, marker: bytes) -> bytes:
+        """Write DATA. Return the output that follows it when that output holds MARKER."""
+        start = len(self.output)
+        os.write(self.fd, data)
+        return self.wait(marker, start)
+
+    def exit_status(self) -> int:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            waited, status = os.waitpid(self.pid, os.WNOHANG)
+            if waited == self.pid:
+                self.pid = -1
+                return os.waitstatus_to_exitcode(status)
+            self.read()
+        raise AssertionError(f"the shell did not end: {self.output!r}")
+
+    def close(self) -> None:
+        # Close the terminal first. A shell cannot end while its terminal holds output.
+        if self.fd >= 0:
+            os.close(self.fd)
+        if self.pid > 0:
+            os.kill(self.pid, signal.SIGKILL)
+            os.waitpid(self.pid, 0)
 
 
 class ControlFlowInteractiveTests(unittest.TestCase):
@@ -47,6 +108,12 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="cjsh-control-flow-")
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name).resolve()
+
+    def plain_terminal(self, *dialect: str) -> PlainTerminal:
+        terminal = PlainTerminal(self.binary, self.home, *dialect)
+        self.addCleanup(terminal.close)
+        terminal.wait(b"$ ", 0)
+        return terminal
 
     def session(self, *dialect: str) -> IdleHookSession:
         argv = [self.binary, *dialect, "--no-source", "--no-titleline", "--no-prompt-vars",
@@ -319,6 +386,14 @@ class ControlFlowInteractiveTests(unittest.TestCase):
         self.type_line(session, b"echo then-branch", runs=False)
         start = self.type_line(session, b"fi", runs=True)
         self.assertIn(b"then-branch", self.output_since(session, start))
+
+    def test_a_dumb_terminal_gets_no_window_title(self) -> None:
+        # A dumb terminal shows an escape sequence as text.
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect):
+                terminal = self.plain_terminal(*dialect)
+                terminal.send(b"echo out-$((1+1))\n", b"out-2\r\n$ ")
+                self.assertNotIn(b"\x1b", terminal.output)
 
 
 if __name__ == "__main__":

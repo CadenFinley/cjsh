@@ -181,6 +181,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - With job control, run the rest of a subshell after a subshell in its body. `( (exit 3); echo after )` printed nothing in an interactive shell and with `set -m`: the exit of the inner subshell ended the outer one.
 - Do the redirections of a foreground subshell in the process of the subshell, as dash, Bash, and zsh do. `( (daemon) & ) >/dev/null 2>&1` kept a copy of the caller's output open in the background command, so a command substitution or a pipeline waited for it.
 - Accept an extended glob in the pattern of `=`, `==`, and `!=` in `[[ ]]` during the syntax check, as Bash does. `cjsh -n` reported a syntax error for `[[ $x == @(a|b) ]]` without `shopt -s extglob`, although the shell ran the command.
+- Print no window title sequence on a dumb terminal. With `TERM=dumb`, the `cjsh` and `bash` dialects printed the escape sequence of the title before each prompt, and the terminal showed it as text.
 - Read the `}` that closes `${ command; }` also when other text follows it, as Bash does. `"${ command; }"` in double quotes and `${ command; }text` reported a syntax error.
 - Read the next lines of an incomplete command at the `PS2` prompt on a terminal without the line editor, such as `TERM=dumb`. cjsh reported a syntax error for the first line.
 - Keep a tilde that follows an expansion in an assignment value. `a=${empty}~` assigned the home directory.

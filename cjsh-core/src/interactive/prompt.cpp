@@ -1574,7 +1574,8 @@ void initialize_colors() {
 }
 
 void apply_terminal_window_title() {
-    if (!config::interactive_mode || config::is_posix_mode()) {
+    // A dumb terminal shows the title sequence as text.
+    if (!config::interactive_mode || config::is_posix_mode() || is_dumb_terminal()) {
         return;
     }
     FILE* output = isatty(STDOUT_FILENO) ? stdout : (isatty(STDERR_FILENO) ? stderr : nullptr);
