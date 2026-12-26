@@ -119,7 +119,9 @@ int source_command(const std::vector<std::string>& args) {
     if (std::filesystem::exists(target_path, status_ec) &&
         std::filesystem::is_directory(target_path, status_ec)) {
         print_error({ErrorType::RUNTIME_ERROR, command_name, "is a directory: " + filename, {}});
-        return posix_special_builtin_error(1);
+        // A POSIX shell continues after this error, as in dash and Bash. A file that the
+        // shell cannot read ends it.
+        return 1;
     }
 
     int status = 0;
