@@ -145,10 +145,10 @@ run_expect_posix_code "here-string disabled" "cat <<< hi" "POSIX004"
 run_expect_posix_code "process substitution input disabled" "cat <(echo hi)" "POSIX003"
 run_expect_posix_code "process substitution output disabled" "echo hi > >(cat)" "POSIX003"
 run_expect_posix_code "source builtin syntax disabled" "source '$tmp_source_file'" "POSIX009"
-run_expect_posix_code "local builtin syntax disabled" "local foo=1" "POSIX010"
+run_expect_posix_code "local option syntax disabled" "local -r foo=1" "POSIX010"
 
 run_expect_literal "a disabled builtin in a function returns to its caller" \
-    'f() { local v=1; echo status=$?; }; f' "status=1"
+    'f() { local -r v=1; echo status=$?; }; f' "status=1"
 
 run_expect_posix_code "declare builtin syntax disabled" "declare foo=1" "POSIX011"
 run_expect_posix_code "typeset builtin syntax disabled" "typeset foo=1" "POSIX011"
@@ -159,8 +159,8 @@ run_expect_posix_code "case ;;& pattern continuation disabled" \
 run_expect_fail "source builtin disabled at runtime" \
     "if true; then source '$tmp_source_file'; fi" \
     "'source' is disabled in POSIX mode"
-run_expect_fail "local builtin disabled at runtime" "f() { local foo=1; }; f" \
-    "'local' is disabled in POSIX mode"
+run_expect_fail "local option disabled at runtime" "f() { local -r foo=1; }; f" \
+    "'local' options are disabled in POSIX mode"
 run_expect_fail "declare builtin disabled at runtime" "if true; then declare foo=1; fi" \
     "'declare' is disabled in POSIX mode"
 run_expect_fail "typeset builtin disabled at runtime" "if true; then typeset foo=1; fi" \
@@ -197,8 +197,8 @@ run_expect_posix_code "invalid space in an array reference in a skipped branch" 
 fi' "POSIX014"
 run_expect_fail "source disabled through command builtin" "command source '$tmp_source_file'" \
     "'source' is disabled in POSIX mode"
-run_expect_fail "local disabled through command builtin" "command local foo=1" \
-    "'local' is disabled in POSIX mode"
+run_expect_fail "local option disabled through command builtin" "command local -r foo=1" \
+    "'local' options are disabled in POSIX mode"
 run_expect_fail "declare disabled through command builtin" "command declare foo=1" \
     "'declare' is disabled in POSIX mode"
 run_expect_fail "shopt -s globstar disabled" "shopt -s globstar" "not available in POSIX mode"

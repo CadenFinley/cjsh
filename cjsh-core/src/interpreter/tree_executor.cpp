@@ -681,8 +681,10 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
             if (word == "source") {
                 return PosixTreeIssue{"POSIX009", "'source' is disabled in POSIX mode"};
             }
-            if (word == "local") {
-                return PosixTreeIssue{"POSIX010", "'local' is disabled in POSIX mode"};
+            if (word == "local" && command.words.size() > 1 &&
+                (source[command.words[1].span.begin] == '-' ||
+                 source[command.words[1].span.begin] == '+')) {
+                return PosixTreeIssue{"POSIX010", "'local' options are disabled in POSIX mode"};
             }
             if (word == "declare" || word == "typeset") {
                 return PosixTreeIssue{"POSIX011",
