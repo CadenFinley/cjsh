@@ -1,5 +1,5 @@
 /*
-  bash_compat_commands.cpp
+  mapfile_command.cpp
 
   This file is part of cjsh, CJ's Shell
 
@@ -26,8 +26,6 @@
   SOFTWARE.
 */
 
-#include "bash_compat_commands.h"
-
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -36,16 +34,13 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
-#include <iostream>
 #include <string>
 #include <vector>
 
-#include "arithmetic_evaluator.h"
-#include "builtin.h"
+#include "bash_commands.h"
 #include "builtin_help.h"
 #include "cjsh_filesystem.h"
 #include "error_out.h"
-#include "exit_command.h"
 #include "interpreter.h"
 #include "numeric_utils.h"
 #include "parser_utils.h"
@@ -53,40 +48,7 @@
 #include "readonly_command.h"
 #include "shell.h"
 #include "shell_env.h"
-
-int let_command(const std::vector<std::string>& args, Shell* shell) {
-    if (builtin_handle_help(
-            args, {"Usage: let ARG [ARG ...]", "Evaluate arithmetic expressions.",
-                   "Returns 0 if the last expression evaluates to non-zero, otherwise 1."})) {
-        return 0;
-    }
-
-    size_t start = 1;
-    if (start < args.size() && args[start] == "--") {
-        ++start;
-    }
-    if (start >= args.size()) {
-        print_error({ErrorType::INVALID_ARGUMENT, "let", "expression expected", {}});
-        return 1;
-    }
-
-    if (shell == nullptr || shell->get_interpreter() == nullptr) {
-        print_error({ErrorType::RUNTIME_ERROR, "let", "shell interpreter not available", {}});
-        return 1;
-    }
-
-    auto* interpreter = shell->get_interpreter();
-    long long last_value = 0;
-    for (size_t i = start; i < args.size(); ++i) {
-        try {
-            last_value = interpreter->evaluate_arithmetic_expression(args[i]);
-        } catch (const ArithmeticError& e) {
-            print_error({ErrorType::INVALID_ARGUMENT, "let", std::string(e.what()), {}});
-            return 1;
-        }
-    }
-    return last_value == 0 ? 1 : 0;
-}
+#include "variable_manager.h"
 
 int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
     const std::string command_name = args.empty() ? "mapfile" : args[0];
@@ -391,165 +353,5 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     give_back_unread();
-    return status;
-}
-
-int caller_command(const std::vector<std::string>& args, Shell* shell) {
-    if (builtin_handle_help(
-            args, {"Usage: caller [EXPR]", "Return the context of the current subroutine call."})) {
-        return 0;
-    }
-
-    size_t arg_index = 1;
-    if (arg_index < args.size() && args[arg_index] == "--") {
-        ++arg_index;
-    }
-
-    if (shell == nullptr || shell->get_interpreter() == nullptr) {
-        return 1;
-    }
-
-    const auto& stack = shell->get_interpreter()->get_call_stack();
-    if (stack.empty()) {
-        return 1;
-    }
-
-    bool with_expr = false;
-    long frame_index = 0;
-    if (arg_index < args.size()) {
-        if (arg_index + 1 < args.size()) {
-            print_error({ErrorType::INVALID_ARGUMENT, "caller", "too many arguments", {}});
-            return 2;
-        }
-        with_expr = true;
-        if (!numeric_utils::parse_long_strict(args[arg_index], frame_index) || frame_index < 0) {
-            print_error(
-                {ErrorType::INVALID_ARGUMENT, "caller", args[arg_index] + ": invalid number", {}});
-            return 2;
-        }
-    }
-
-    const size_t idx = static_cast<size_t>(frame_index);
-    if (idx >= stack.size()) {
-        return 1;
-    }
-
-    const auto& frame = stack[stack.size() - 1 - idx];
-    if (with_expr) {
-        // Match Bash: `caller N` prints "<lineno> <subroutine> <filename>".
-        const std::string& caller_func =
-            (idx + 1 < stack.size()) ? stack[stack.size() - 2 - idx].funcname : "main";
-        std::cout << frame.call_line << ' ' << caller_func << ' ' << frame.source << '\n';
-    } else {
-        std::cout << frame.call_line << ' ' << frame.source << '\n';
-    }
-    return 0;
-}
-
-int logout_command(const std::vector<std::string>& args) {
-    if (builtin_handle_help(args, {"Usage: logout [N]", "Exit a login shell."})) {
-        return 0;
-    }
-    if (!config::login_mode) {
-        print_error({ErrorType::INVALID_ARGUMENT, "logout", "not login shell: use `exit'", {}});
-        return 1;
-    }
-    return exit_command(args);
-}
-
-int enable_command(const std::vector<std::string>& args, Built_ins* builtins) {
-    if (builtin_handle_help(
-            args, {"Usage: enable [-anps] [NAME ...]", "Enable and disable shell builtins.",
-                   "  -a  Print a list of builtins showing enabled status",
-                   "  -n  Disable each NAME or display disabled builtins",
-                   "  -p  Print a list of shell builtins in reusable format",
-                   "  -s  Restrict output to POSIX special builtins"})) {
-        return 0;
-    }
-
-    if (builtins == nullptr) {
-        return 1;
-    }
-
-    bool list_all = false;
-    bool disable_flag = false;
-    bool print_flag = false;
-    bool special_only = false;
-
-    size_t i = 1;
-    for (; i < args.size(); ++i) {
-        const std::string& arg = args[i];
-        if (arg == "--") {
-            ++i;
-            break;
-        }
-        if (arg.size() < 2 || arg[0] != '-') {
-            break;
-        }
-        for (size_t j = 1; j < arg.size(); ++j) {
-            switch (arg[j]) {
-                case 'a':
-                    list_all = true;
-                    break;
-                case 'n':
-                    disable_flag = true;
-                    break;
-                case 'p':
-                    print_flag = true;
-                    break;
-                case 's':
-                    special_only = true;
-                    break;
-                case 'd':
-                case 'f':
-                    print_error({ErrorType::INVALID_ARGUMENT,
-                                 "enable",
-                                 "dynamic loading of builtins is not supported",
-                                 {}});
-                    return 1;
-                default:
-                    print_error({ErrorType::INVALID_ARGUMENT,
-                                 "enable",
-                                 std::string("invalid option: -") + arg[j],
-                                 {}});
-                    return 2;
-            }
-        }
-    }
-
-    const bool has_names = i < args.size();
-    if (!has_names || print_flag) {
-        auto entries = builtins->list_builtins_with_status(special_only);
-        for (const auto& [name, enabled] : entries) {
-            if (list_all) {
-                std::cout << "enable " << (enabled ? "" : "-n ") << name << '\n';
-            } else if (disable_flag) {
-                if (!enabled) {
-                    std::cout << "enable -n " << name << '\n';
-                }
-            } else if (enabled) {
-                std::cout << "enable " << name << '\n';
-            }
-        }
-        if (!has_names) {
-            return 0;
-        }
-    }
-
-    int status = 0;
-    for (; i < args.size(); ++i) {
-        const std::string& name = args[i];
-        if (!builtins->has_builtin_entry(name)) {
-            print_error(
-                {ErrorType::INVALID_ARGUMENT, "enable", name + ": not a shell builtin", {}});
-            status = 1;
-            continue;
-        }
-        if (disable_flag) {
-            builtins->disable_builtin(name);
-        } else {
-            builtins->enable_builtin(name);
-        }
-    }
     return status;
 }
