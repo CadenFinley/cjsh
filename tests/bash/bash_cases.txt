@@ -7695,7 +7695,7 @@ builtin
 file
 1
 === umask, ulimit, hash, and getopts
-umask 022; umask; umask -S; umask u=rwx,g=,o=; umask; umask -p; umask 9 2>/dev/null; echo $?; umask g+w,o-x; umask; ulimit -n >/dev/null; echo $?; ulimit -Z 2>/dev/null; echo $?; hash -r; hash ls; hash -t ls >/dev/null; echo $?; hash -d ls; hash nocmd 2>/dev/null; echo $?; hash -p /bin/echo e2; e2 hi; hash -l | grep e2; getopts ab: o -a -b v x; echo $o $OPTIND; getopts ab: o -a -b v x; echo $o $OPTARG $OPTIND; getopts :ab: o -b; echo "$o"
+umask 022; umask; umask -S; umask u=rwx,g=,o=; umask; umask -p; umask 9 2>/dev/null; echo $?; umask g+w,o-x; umask; ulimit -n >/dev/null; echo $?; ulimit -Z 2>/dev/null; echo $?; hash -r; hash ls; hash -t ls >/dev/null; echo $?; hash -d ls; hash nocmd 2>/dev/null; echo $?; printf '#!/bin/sh\necho $1\n' > e; chmod +x e; hash -p ./e e2; e2 hi; hash -l | grep e2; getopts ab: o -a -b v x; echo $o $OPTIND; getopts ab: o -a -b v x; echo $o $OPTARG $OPTIND; getopts :ab: o -b; echo "$o"
 --- 0
 0022
 u=rwx,g=rx,o=rx
@@ -7708,7 +7708,7 @@ umask 0077
 0
 1
 hi
-builtin hash -p /bin/echo e2
+builtin hash -p ./e e2
 a 2
 b v 4
 ?
@@ -9825,7 +9825,7 @@ u=,g=,o=
 2
 3
 === let, eval, source, and exec
-let 'x = 3' 'y = x * 2'; echo $x $y $?; let x-3; echo $?; let 2>/dev/null; echo $?; let 'x +' 2>/dev/null; echo $?; eval; echo $?; eval 'echo a' 'b'; eval '(exit 3)'; echo $?; eval -x 2>/dev/null; echo $?; eval -- echo c; source nosuch 2>/dev/null; echo $?; echo 'echo "s $1 $#"; return 4' > s; source ./s a b; echo $?; . ./s; echo $?; source 2>/dev/null; echo $?; mkdir d; source ./d 2>/dev/null; echo $?; set -- p q; . ./s; echo 'set -- z' > t; . ./t; echo $1; . ./t a; echo $1; exec -a name sh -c 'echo $0'; echo no
+let 'x = 3' 'y = x * 2'; echo $x $y $?; let x-3; echo $?; let 2>/dev/null; echo $?; let 'x +' 2>/dev/null; echo $?; eval; echo $?; eval 'echo a' 'b'; eval '(exit 3)'; echo $?; eval -x 2>/dev/null; echo $?; eval -- echo c; source nosuch 2>/dev/null; echo $?; echo 'echo "s $1 $#"; return 4' > s; source ./s a b; echo $?; . ./s; echo $?; source 2>/dev/null; echo $?; mkdir d; source ./d 2>/dev/null; echo $?; set -- p q; . ./s; echo 'set -- z' > t; . ./t; echo $1; . ./t a; echo $1; exec -a -sh sh -c 'echo $0'; echo no
 --- 0
 3 6 0
 1
@@ -9846,7 +9846,7 @@ s  0
 s p 2
 z
 z
-name
+-sh
 === return, exit, and unset
 return 2>/dev/null; echo $?; f() { return 300; }; f; echo $?; f() { return -1; }; f; echo $?; f() { return x; }; f 2>/dev/null; echo $?; f() { return 1 2; }; f 2>/dev/null; echo $?; f() { false; return; }; f; echo $?; (exit 300); echo $?; (exit -1); echo $?; (exit x) 2>/dev/null; echo $?; (exit 1 2) 2>/dev/null; echo $?; (false; exit); echo $?; f() { exit 6; }; (f); echo $?; unset -f f; f 2>/dev/null; echo $?; f() { unset -f f; echo in; }; f; f 2>/dev/null; echo $?; unset 1a 2>/dev/null; echo $?; unset -v nosuch; echo $?; unset -Z 2>/dev/null; echo $?; readonly k=1; unset k 2>/dev/null; echo $?; k=2 2>/dev/null; echo $?; x=1; f() { :; }; unset x f; echo ${x-gone}; type f 2>/dev/null; f() { :; }; x=1; unset x; type -t f; unset -n nosuch; echo $?; unset -f nosuch; echo $?
 --- 1
@@ -10929,6 +10929,23 @@ d
 1
 2
 9
+=== an empty PATH entry in each lookup
+echo 'echo ran $1' > s; chmod +x s; p=$PATH; PATH=; type s; command -v s; type -p s; type -P s; type -a s; hash s; echo $?; hash -t s; s a; PATH=/no:; hash -r; type s; s b; PATH=/no::/nope; command -v s; PATH=/no; command -v s; echo $?; PATH=:$p; mkdir d; cd d; command -v s; echo $?; cd ..; command -v s
+--- 0
+s is ./s
+./s
+./s
+./s
+s is ./s
+0
+./s
+ran a
+s is ./s
+ran b
+./s
+1
+1
+./s
 === files that are not programs
 /nonexistent/x 2>/dev/null; echo $?; mkdir d; ./d 2>/dev/null; echo $?; echo 'echo script $1' > s; ./s 2>/dev/null; echo $?; chmod +x s; ./s arg; echo $?; printf '#!/bin/sh\necho sh $0\n' > t; chmod +x t; ./t; printf '#!/no/interpreter\n' > u; chmod +x u; ./u 2>/dev/null; echo $?; : > e; chmod +x e; ./e; echo $?; PATH=.:$PATH; s z; nosuch 2>/dev/null; echo $?; PATH= ; s y; echo $?
 --- 0
@@ -10994,12 +11011,12 @@ alias
 2
 0
 === hash options
-hash ls; echo $?; hash -r; hash nosuch 2>/dev/null; echo $?; hash -p /bin/ls myls; myls -d /; hash -t myls; hash -d myls; hash -t myls 2>/dev/null; echo $?; set +h; hash 2>/dev/null; echo $?
+hash ls; echo $?; hash -r; hash nosuch 2>/dev/null; echo $?; printf '#!/bin/sh\necho ran $1\n' > l; chmod +x l; hash -p ./l myl; myl a; hash -t myl; hash -d myl; hash -t myl 2>/dev/null; echo $?; set +h; hash 2>/dev/null; echo $?
 --- 0
 0
 1
-/
-/bin/ls
+ran a
+./l
 1
 1
 === directory stack operations
@@ -11350,7 +11367,7 @@ a4
 5
 9
 === status of a substitution with job control
-set -m; false; echo $(/bin/sh -c 'exit 8') $?; echo $(/usr/bin/false) $?; echo $(false) $?; echo $(printf '') $?; echo `exit 2` $?
+set -m; false; echo $(/bin/sh -c 'exit 8') $?; echo $(/bin/sh -c 'exit 1') $?; echo $(false) $?; echo $(printf '') $?; echo `exit 2` $?
 --- 0
 8
 1
