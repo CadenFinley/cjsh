@@ -335,7 +335,16 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                     if not state or "Z" in state:
                         break
                     terminal.read()
+                # The notice waits for the end of the line. A new terminal size or the
+                # end-of-input key does not print it.
+                os.kill(terminal.pid, signal.SIGWINCH)
+                terminal.read()
+                os.write(terminal.fd, b"\x04")
+                terminal.read()
+                self.assertNotIn(b"Done", terminal.output)
                 terminal.send(b"tial-$((5+6))\n", b"partial-11\r\n")
+                terminal.send(b"echo next-$((6+7))\n", b"next-13\r\n")
+                self.assertEqual(terminal.output.count(b"Done"), 1)
 
     def test_sigterm_at_a_posix_prompt_without_the_line_editor_is_ignored(self) -> None:
         terminal = self.plain_terminal("--posix")
@@ -357,6 +366,25 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                     time.sleep(0.01)
                 self.assertLess(time.monotonic(), deadline, "the shell stays without a terminal")
                 terminal.pid = -1
+
+    def test_the_end_of_a_fifo_ends_the_shell_without_the_line_editor(self) -> None:
+        # macOS reports the end of a FIFO one time. A partial line or a command takes it.
+        rest = b"echo last-$((1+2))"
+        for dialect in DIALECTS:
+            for command, marker in ((b"echo go-$((1+1))\n", b"last-3\r\n"),
+                                    (b"echo go-$((1+1)); cat\n", rest)):
+                with self.subTest(dialect=dialect, command=command):
+                    terminal = self.plain_terminal(*dialect)
+                    fifo = Path(tempfile.mkdtemp(dir=self.home)) / "fifo"
+                    os.mkfifo(fifo)
+                    start = len(terminal.output)
+                    os.write(terminal.fd, b"exec <'%s'\n" % os.fsencode(fifo))
+                    with open(fifo, "wb", buffering=0) as writer:
+                        writer.write(command)
+                        terminal.wait(b"go-2\r\n", start)
+                        writer.write(rest)
+                    self.assertEqual(terminal.exit_status(), 0)
+                    self.assertIn(marker, terminal.output[start:])
 
     def test_job_notices_have_the_format_of_the_jobs_utility(self) -> None:
         # POSIX: "[%d] %d\n" for a new background job, and the format of the jobs utility

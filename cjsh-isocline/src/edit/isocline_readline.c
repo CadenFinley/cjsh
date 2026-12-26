@@ -28,8 +28,17 @@
   SOFTWARE.
 */
 
+// Strict C11 hides pselect() and the signal mask functions on glibc.
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
 #include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
+#include <sys/select.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "bbcode.h"
 #include "common.h"
@@ -61,31 +70,78 @@ static ic_readline_disposition_t plain_read_event(ic_env_t* env) {
     return IC_READLINE_DISPOSITION_SUBMIT;
 }
 
+// Read a block from a FIFO without a wait. Return -1 when there is no input, or no FIFO.
+// macOS reports the end of a FIFO to pselect() only one time, and a command can take that report.
+// A read still returns 0 then. Commands share the descriptor, so its flags change only here.
+static ssize_t plain_read_fifo(ic_env_t* env) {
+    struct stat status;
+    const int flags = fcntl(STDIN_FILENO, F_GETFL);
+    if (flags < 0 || fstat(STDIN_FILENO, &status) != 0 || !S_ISFIFO(status.st_mode) ||
+        fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) != 0) {
+        return -1;
+    }
+    const ssize_t count = read(STDIN_FILENO, env->plain_input, sizeof(env->plain_input));
+    (void)fcntl(STDIN_FILENO, F_SETFL, flags);
+    return count;
+}
+
+// Wait for input, and read a block of it. The caller blocks all signals. Only pselect() and read()
+// use the WAITING mask, so a signal that comes after the event check ends the wait.
+static ic_readline_disposition_t plain_read_block(ic_env_t* env, const sigset_t* waiting) {
+    const ic_readline_disposition_t disposition = plain_read_event(env);
+    if (disposition != IC_READLINE_DISPOSITION_SUBMIT) {
+        return disposition;
+    }
+    ssize_t count = plain_read_fifo(env);
+    bool ended = (count == 0);
+    if (count < 0) {
+        fd_set input;
+        FD_ZERO(&input);
+        FD_SET(STDIN_FILENO, &input);
+        if (pselect(STDIN_FILENO + 1, &input, NULL, NULL, NULL, waiting) < 0 && errno == EINTR) {
+            return IC_READLINE_DISPOSITION_SUBMIT;
+        }
+        // Another process can take the input after the wait. A signal must end the read then.
+        sigset_t blocked;
+        (void)pthread_sigmask(SIG_SETMASK, waiting, &blocked);
+        count = read(STDIN_FILENO, env->plain_input, sizeof(env->plain_input));
+        ended = (count == 0 || (count < 0 && errno != EINTR));
+        (void)pthread_sigmask(SIG_SETMASK, &blocked, NULL);
+    }
+    env->plain_input_next = 0;
+    env->plain_input_length = (count > 0 ? count : 0);
+    return ended ? IC_READLINE_DISPOSITION_EOF : IC_READLINE_DISPOSITION_SUBMIT;
+}
+
 // Read one line without the editor. The result is the line, the token of an interrupt or
 // of the end of the input, or NULL.
 static char* ic_getline(ic_env_t* env, ic_readline_disposition_t* disposition) {
     stringbuf_t* sb = sbuf_new(env->mem);
+    sigset_t blocked;
+    sigset_t previous;
+    (void)sigfillset(&blocked);
+    (void)pthread_sigmask(SIG_SETMASK, &blocked, &previous);
+    // The event callback prints job notices. Hold SIGCHLD, so that no notice splits the line.
+    sigset_t waiting = previous;
+    (void)sigaddset(&waiting, SIGCHLD);
     // The shell can hold an event that came before this read, as it can for the editor.
     *disposition = plain_read_event(env);
     while (*disposition == IC_READLINE_DISPOSITION_SUBMIT) {
-        const int c = fgetc(stdin);
+        if (env->plain_input_next == env->plain_input_length) {
+            *disposition = plain_read_block(env, &waiting);
+            continue;
+        }
+        const char c = env->plain_input[env->plain_input_next++];
         if (c == '\n') {
             break;
         }
-        if (c != EOF) {
-            (void)sbuf_append_char(sb, (char)c);
-        } else if (ferror(stdin) != 0 && errno == EINTR) {
-            // A signal interrupted the read. The read keeps the bytes that it has.
-            clearerr(stdin);
-            *disposition = plain_read_event(env);
-        } else {
-            // The end of the input of a terminal is not permanent. The next read asks again.
-            clearerr(stdin);
-            if (sbuf_len(sb) == 0) {
-                *disposition = IC_READLINE_DISPOSITION_EOF;
-            }
-            break;
-        }
+        (void)sbuf_append_char(sb, c);
+    }
+    (void)pthread_sigmask(SIG_SETMASK, &previous, NULL);
+    // The end of the input submits a partial line. It is not permanent on a terminal, so the
+    // next read asks again.
+    if (*disposition == IC_READLINE_DISPOSITION_EOF && sbuf_len(sb) > 0) {
+        *disposition = IC_READLINE_DISPOSITION_SUBMIT;
     }
     if (*disposition == IC_READLINE_DISPOSITION_SUBMIT) {
         char* line = sbuf_free_dup(sb);

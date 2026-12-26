@@ -84,6 +84,9 @@ struct ic_env_s {
     void* readline_event_arg;
     bool readline_event_pending;                       // deferred while a nested menu is open
     ic_keycode_t* plain_read_event;                    // event of the plain reader callback
+    char plain_input[4096];                            // block that the plain reader holds
+    ssize_t plain_input_next;                          // next byte to use in plain_input
+    ssize_t plain_input_length;                        // number of bytes in plain_input
     stringbuf_t* notifications;                        // text queued on the readline thread
     ic_status_message_fun_t* status_message_callback;  // callback for status message text
     void* status_message_arg;                          // user state for status callback
