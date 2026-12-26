@@ -883,7 +883,7 @@ bool path_holds_file(const std::string& name) {
 
     const bool permission_error = (saved_errno == EACCES || saved_errno == EISDIR);
     const bool exec_format_error = (saved_errno == ENOEXEC);
-    const int exit_code = (permission_error || exec_format_error) ? 126 : 127;
+    const int exit_code = exec_utils::exec_failure_exit_code(saved_errno);
 
     std::string detail = permission_error    ? "permission denied"
                          : exec_format_error ? "exec format error"

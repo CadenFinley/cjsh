@@ -229,6 +229,43 @@ else
     fail "Expected 127 for the directory and 126 for the file, got $codes"
 fi
 
+log_test "Exit code 126 - The system cannot start a command that exists"
+# The system refuses an argument of this size. dash and Bash give 126 for that error.
+codes=
+for dialect in "" "--posix" "--dialect bash"; do
+    # shellcheck disable=SC2086
+    codes="$codes$("$SHELL_TO_TEST" --no-config $dialect -c "x=\$(head -c 3000000 /dev/zero | tr '\\0' a)
+        /bin/echo \"\$x\"; printf '%s ' \$?; : | /bin/echo \"\$x\"; printf '%s ' \$?
+        y=\$(/bin/echo \"\$x\"); printf '%s ' \$?; (exec /bin/echo \"\$x\"); printf '%s,' \$?" 2>/dev/null)"
+done
+if [ "$codes" = "126 126 126 126,126 126 126 126,126 126 126 126," ]; then
+    pass
+else
+    fail "Expected 126 for each command with an argument that is too large, got $codes"
+fi
+
+log_test "Exit code 127 - The system cannot resolve the path of a command"
+# dash and zsh give 127 for a path through a file, a link loop, and a name that is too long.
+: > "$test_dir/cjsh_plain_file"
+ln -s cjsh_loop_b "$test_dir/cjsh_loop_a"
+ln -s cjsh_loop_a "$test_dir/cjsh_loop_b"
+long_name=$(printf '%0300d' 0)
+codes=
+for dialect in "" "--posix" "--dialect bash"; do
+    for command in "$test_dir/cjsh_plain_file/x" "$test_dir/cjsh_loop_a" "$test_dir/$long_name"; do
+        # shellcheck disable=SC2086
+        codes="$codes$("$SHELL_TO_TEST" --no-config $dialect -c "$command; printf '%s ' \$?
+            (exec $command); printf '%s ' \$?" 2>/dev/null)"
+    done
+    codes="$codes,"
+done
+rm -f "$test_dir/cjsh_plain_file" "$test_dir/cjsh_loop_a" "$test_dir/cjsh_loop_b"
+if [ "$codes" = "127 127 127 127 127 127 ,127 127 127 127 127 127 ,127 127 127 127 127 127 ," ]; then
+    pass
+else
+    fail "Expected 127 for each path that the system cannot resolve, got $codes"
+fi
+
 direct_permission_denied_script=$(create_temp_file "echo 'direct script'" 000)
 
 log_test "Exit code 126 - Direct script permission denied"

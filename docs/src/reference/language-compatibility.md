@@ -268,6 +268,9 @@ The shell keeps its `SIGCHLD` handler when a script ignores or resets `CHLD`, so
 In POSIX mode, a pending `CHLD` action stops `wait` with status 128 plus the signal number when `wait` must wait longer, as in dash.
 In the other dialects, the `CHLD` action runs and `wait` continues, as in Bash.
 A directory of `PATH` with the name of a command is not a command. The status is 127, as in dash and Bash.
+A command that the system finds but cannot start gives status 126, as in dash and Bash. An example is an argument list that is too long.
+A path that the system cannot resolve gives status 127, as in dash and zsh. Examples are a path through a file, a loop of symbolic links, and a name that is too long. Bash gives status 126 for these paths.
+`exec` gives the same status as a simple command for each of these errors.
 `wait` handles its operands in order, and the last operand sets the status.
 Without operands, `wait` in a subshell ignores the jobs of the parent shell and returns status 0.
 `fg` and `bg` in a subshell fail for a job of the parent shell.
