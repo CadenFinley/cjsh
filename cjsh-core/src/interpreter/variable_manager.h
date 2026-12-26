@@ -152,8 +152,8 @@ class VariableManager {
     bool set_nameref(const std::string& name, const std::string& target, bool force_global = false);
     // Remove the nameref attribute while keeping its target string as a plain scalar value.
     bool clear_nameref_attribute(const std::string& name, bool force_global = false);
-    // mark a local readonly until its function scope ends.
-    void mark_local_readonly(const std::string& name);
+    // Mark a variable readonly. A local variable stays readonly until its function scope ends.
+    void mark_readonly(const std::string& name);
     // the variable that a write to target changes, after nameref resolution.
     std::string write_target_name(const std::string& target) const;
     bool writable(const std::string& name, const char* command_name = "assignment") const;

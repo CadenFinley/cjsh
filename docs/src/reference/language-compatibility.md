@@ -551,6 +551,19 @@ In the native dialect, `local` uses dynamic scope, as in Bash. A function can re
 and change a caller's local variables. A new local declaration hides a variable of
 the same name until the declaring function returns.
 
+POSIX does not define `local`, but dash, `bash --posix`, and many `sh` scripts use it.
+In POSIX mode, `local NAME` and `local NAME=VALUE` work in a function as in the native dialect:
+
+- `local NAME` without a value makes the variable unset, as in Bash. In dash, the variable keeps the value of the caller.
+- Outside a function, `local` gives an error and status 1, and the script continues, as in Bash. dash ends the script.
+- POSIX mode rejects the options of `local`, `NAME+=VALUE`, and array operands. `cjsh --posix -n` reports an option.
+  `declare` and `typeset` stay disabled.
+
+No cjsh dialect supports `local -`. In dash and Bash 5.3, that form restores the `set` options when the function returns.
+
+`readonly` in a function marks the local variable if one with that name is visible. The mark ends with the function
+that declared the variable. Without a local variable, `readonly` marks the global variable.
+
 ## Known boundaries
 
 - [`--posix`](../how-to/scripting.md#strict-posix-mode) targets POSIX.1-2024, with explicit extension restrictions and dedicated mode tests. It is not a standards certification.

@@ -2736,6 +2736,13 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             reject_array_literal(word.word);
         }
         if (command.words.size() == 1) {
+            if (rules_.reject_local_options &&
+                is_one_of(source_.substr(word.span.begin, 1), {"-", "+"}) &&
+                source_.substr(command.words[0].span.begin,
+                               command.words[0].span.end - command.words[0].span.begin) ==
+                    "local") {
+                not_available("'local' with an option", word.span.begin);
+            }
             command.words.reserve(4);
         }
         command.span.end = word.span.end;

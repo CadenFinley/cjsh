@@ -739,7 +739,7 @@ bool test_posix_extension_diagnostics() {
         {"echo data |& cat", "POSIX007"},
         {"echo data &>>file", "POSIX008"},
         {"source file", "POSIX009"},
-        {"local sample=1", "POSIX010"},
+        {"local -r sample=1", "POSIX010"},
         {"typeset sample=1", "POSIX011"},
         {"sleep 1 &^!", "POSIX012"},
         {"case x in x) : ;;& esac", "POSIX013"},
@@ -765,6 +765,9 @@ bool test_posix_extension_diagnostics() {
     ok = expect(plain.empty(),
                 "POSIX validation accepts quoted operators and arithmetic expansion") &&
          ok;
+    const auto local_names =
+        interpreter->validate_script_syntax({"local sample", "local sample=1"});
+    ok = expect(local_names.empty(), "POSIX validation accepts local without an option") && ok;
     const auto redirections =
         interpreter->validate_redirection_syntax({"cat <(echo text)", "cat <<<text"});
     ok = expect(redirections.size() == 2 && redirections[0].error_code == "POSIX003" &&

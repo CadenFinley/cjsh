@@ -269,7 +269,8 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         ok = False
     if status != expected_status:
         ok = False
-    if status < 0:
+    # A case can expect that a signal ends the shell, as for "ulimit -f 1".
+    if status < 0 and not ok:
         return 'CRASH', {'status': status, 'stdout': out[-300:], 'stderr': err[-300:]}
     return ('PASS' if ok else 'FAIL'), {'status': status, 'stdout': out[-400:], 'stderr': err[-300:]}
 

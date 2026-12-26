@@ -437,7 +437,7 @@ RESTRICTIONS = [Case(name, code, status=None, diagnostic="POSIX") for name, code
     ("auto background", 'true &^'),
     ("case retest", 'case a in a) : ;;& a) : ;; esac'),
     ("source", 'source ./fixture'),
-    ("local", 'f() { local x=one; }; f'),
+    ("local option", 'f() { local -r x=one; }; f'),
     ("declare", 'declare x=one'),
     ("typeset", 'typeset x=one'),
     ("builtin", 'builtin echo hi'),
@@ -477,6 +477,33 @@ BUILTINS = [
     Case("export unset value", 'unset x; export x; echo "${x-unset}"', "unset\n"),
     Case("readonly", 'readonly x=one; echo "$x"', "one\n"),
     Case("unset", 'x=one; unset x; echo "${x-unset}"', "unset\n"),
+    Case("local value", "v='a b'; x=outer; f() { local x=$v y=2; echo \"$x:$y\"; }; f; "
+         'echo "$x:${y-unset}"', "a b:2\nouter:unset\n"),
+    Case("local name is unset", 'x=outer; f() { local x; echo "${x-unset}"; x=in; echo "$x"; }; f; echo "$x"',
+         "unset\nin\nouter\n"),
+    Case("local is visible in a called function", 'g() { echo "$x"; x=g; }; x=outer; '
+         'f() { local x=f; g; echo "$x"; }; f; echo "$x"', "f\ng\nouter\n"),
+    Case("local keeps a getopts index", 'f() { local OPTIND=1 o; while getopts ab: o; do echo "$o"; done; '
+         'shift $((OPTIND - 1)); echo "$*"; }; f -a -b c d; f -a x', "a\nb\nd\na\nx\n"),
+    Case("local keeps the export attribute", "export x=1; f() { local x=2; sh -c 'echo $x'; }; f; "
+         "sh -c 'echo $x'", "2\n1\n"),
+    Case("local outside a function", 'local x=1; echo "$?:${x-unset}"', "1:unset\n",
+         diagnostic="not available outside of functions"),
+    Case("local outside a function with errexit", 'set -e; local x=1; echo bad', status=1,
+         diagnostic="not available outside of functions"),
+    Case("local accepts only names", 'f() { local x+=1 a[0]=2 y=3; echo "$?:${x-unset}:$y"; }; f',
+         "1:unset:3\n", diagnostic="invalid variable name"),
+    Case("local option in a skipped branch", 'f() { if false; then local -r x; fi; local x=1; echo "$x"; }; f',
+         "1\n"),
+    Case("local is a builtin", 'type local >/dev/null && command -v local', "local\n"),
+    Case("readonly local ends with its function",
+         'f() { local r=1; readonly r; echo "$r"; }; f; f; r=2; echo "$r"', "1\n1\n2\n"),
+    Case("readonly assigns a local variable",
+         'r=0; f() { local r; readonly r=1; echo "$r"; (r=3; echo bad); }; f; echo "$r"', "1\n0\n",
+         diagnostic="readonly"),
+    Case("readonly marks the local variable of a caller",
+         'g() { readonly r=7; }; f() { local r=1; g; echo "$r"; (r=2; echo bad); }; f; r=3; echo "$r"',
+         "7\n3\n", diagnostic="readonly"),
     Case("shift", 'set -- a b c; shift 2; echo "$#:$1"', "1:c\n"),
     Case("tilde home root avoids double slash", 'HOME=/; printf "%s:%s\\n" ~ ~/sub', "/:/sub\n"),
     Case("tilde home empty expands empty", 'HOME=""; printf "<%s>\\n" ~', "<>\n"),
@@ -610,6 +637,7 @@ def invocation(runner):
         ("allexport", ("-a", "-c", "x=value; sh -c 'echo $x'"), "", Case("", "", "value\n")),
         ("noclobber", ("-C", "-c", 'echo yes > output; echo bad > output; cat output'), "", Case("", "", "yes\n", diagnostic="output")),
         ("noexec", ("-n", "-c", "echo bad"), "", Case("", "")),
+        ("syntax only local", ("-n", "-c", "f() { local x y=1; local; }"), "", Case("", "")),
         ("long noexec after short disable", ("+n", "--no-exec", "-c", "echo bad"), "", Case("", "")),
         ("short disable after long noexec", ("--no-exec", "+n", "-c", "echo yes"), "", Case("", "", "yes\n")),
         ("long noexec after named disable", ("+o", "noexec", "--no-exec", "-c", "echo bad"), "", Case("", "")),
@@ -641,7 +669,7 @@ def invocation(runner):
         for name, flags, stdin, case in cases:
             runner.check(name, entry, case, "argv", flags, stdin)
         for case in RESTRICTIONS:
-            if case.name in {"double bracket", "function keyword", "array literal", "c style loop", "arithmetic command", "select", "array reference", "substring", "replacement"}:
+            if case.name in {"double bracket", "function keyword", "array literal", "c style loop", "arithmetic command", "select", "array reference", "substring", "replacement", "local option"}:
                 runner.check("syntax only " + case.name, entry, case, "argv", ("-n", "-c", case.script))
 
 

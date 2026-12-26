@@ -438,6 +438,33 @@ else
     fail_test "local PATH command lookup (got '$OUT')"
 fi
 
+# Bash 5.3 gives the same output for each of these cases.
+check_readonly_local() {
+    OUT=$("$CJSH_PATH" --no-config -c "$2" 2>/dev/null)
+    if [ "$OUT" = "$3" ]; then
+        pass_test "$1"
+    else
+        fail_test "$1 (expected '$3', got '$OUT')"
+    fi
+}
+
+check_readonly_local "readonly on a local variable ends with its function" \
+    'f() { local r=1; readonly r; echo "$r"; }; f; f; r=2; echo "$r"' "$(printf '1\n1\n2')"
+check_readonly_local "readonly NAME=VALUE assigns a local variable" \
+    'r=0; f() { local r; readonly r=1; echo "$r"; }; f; f; echo "$r"' "$(printf '1\n1\n0')"
+check_readonly_local "readonly marks the local variable of a caller" \
+    'g() { readonly r=7; }; f() { local r=1; g; echo "$r"; (r=2); echo "$r"; }; f; r=3; echo "$r"' \
+    "$(printf '7\n7\n3')"
+check_readonly_local "readonly marks a local array" \
+    'f() { local -a r=(1 2); readonly r; echo "${r[@]}"; }; f; f; r=3; echo "$r"' \
+    "$(printf '1 2\n1 2\n3')"
+check_readonly_local "a repeated readonly keeps the scope of a local variable" \
+    'f() { local r=1; readonly r; readonly r; }; f; r=2; echo "$r"' "2"
+check_readonly_local "readonly in a function without a local variable stays global" \
+    'f() { readonly r=1; }; f; (r=2); echo "$r"' "1"
+check_readonly_local "readonly follows a nameref" \
+    'declare -n ref=x; readonly ref=1; (x=2; echo "$x"); echo "$x"' "$(printf '1\n1')"
+
 echo ""
 echo "Local Variable Scoping Tests Summary:"
 echo "Passed: $TESTS_PASSED"

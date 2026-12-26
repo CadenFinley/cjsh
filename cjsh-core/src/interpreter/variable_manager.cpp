@@ -171,11 +171,12 @@ void VariableManager::apply_local_effect(const std::string& name) {
     }
 }
 
-void VariableManager::mark_local_readonly(const std::string& name) {
-    readonly_manager_set(name);
-    if (!local_readonly_stack.empty()) {
-        local_readonly_stack.back().push_back(name);
+void VariableManager::mark_readonly(const std::string& name) {
+    const size_t frame = find_local_frame(name);
+    if (frame < local_readonly_stack.size() && !readonly_manager_is_declared(name)) {
+        local_readonly_stack[frame].push_back(name);
     }
+    readonly_manager_set(name);
 }
 
 std::string VariableManager::write_target_name(const std::string& target) const {

@@ -26,7 +26,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Check that the Oils spec runner ignores the line of the LLVM profile runtime."""
+"""Check the results that the Oils spec runner gives."""
 
 from __future__ import annotations
 
@@ -45,9 +45,9 @@ run_spec = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(run_spec)
 
 
-class ProfileRuntimeLineTests(unittest.TestCase):
-    def verdict(self, code: str, expected: str) -> str:
-        case = {"code": code, "line": 1, "stdout": expected}
+class RunCaseTests(unittest.TestCase):
+    def verdict(self, code: str, expected: str, status: int = 0) -> str:
+        case = {"code": code, "line": 1, "stdout": expected, "status": status}
         with tempfile.TemporaryDirectory(prefix="cjsh-oils-runner-") as work, mock.patch.dict(
             os.environ, {"OILS_ROOT": work}
         ):
@@ -73,6 +73,11 @@ class ProfileRuntimeLineTests(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 self.assertEqual(self.verdict(f"echo __a=1; echo {line}", "__a=1\n"), "FAIL")
+
+    def test_a_signal_is_a_crash_only_when_the_case_does_not_expect_it(self) -> None:
+        self.assertEqual(self.verdict("echo a; kill -TERM $$", "a\n", -15), "PASS")
+        self.assertEqual(self.verdict("echo b; kill -TERM $$", "a\n", -15), "CRASH")
+        self.assertEqual(self.verdict("echo a; kill -TERM $$", "a\n"), "CRASH")
 
 
 if __name__ == "__main__":
