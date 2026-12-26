@@ -32,6 +32,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -95,6 +96,67 @@ class ReleaseVersionTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.strip(), "dev")
+
+    def test_archive_version(self):
+        shutil.rmtree(self.directory / ".git")
+        for content in ("9.8.7", "9.8.7\n"):
+            with self.subTest(content=content):
+                (self.directory / "VERSION").write_text(content, encoding="utf-8")
+                self.assert_version(self.resolve(), "9.8.7", "OFF")
+                version = subprocess.check_output(
+                    ["cmake", "-P", "cmake/CJSHVersion.cmake"], cwd=self.directory, text=True,
+                )
+                self.assertEqual(version.strip(), "9.8.7")
+
+    def test_invalid_archive_version(self):
+        shutil.rmtree(self.directory / ".git")
+        for content in ("", " ", "v1.2.3", "1.02.3", "1.2", "1.2.3-rc1",
+                        "1.2.3\n4.5.6", "1.2.3\n\n", "1.2.3\0bad"):
+            with self.subTest(content=content):
+                (self.directory / "VERSION").write_text(content, encoding="utf-8")
+                result = self.resolve()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("VERSION", result.stderr)
+
+    def test_checkout_ignores_archive_version(self):
+        (self.directory / "VERSION").write_text("9.8.7", encoding="utf-8")
+        self.assert_version(self.resolve(), "", "ON")
+        self.git("tag", "v1.2.3")
+        self.assert_version(self.resolve(), "1.2.3", "OFF")
+        self.commit("next")
+        self.assert_version(self.resolve(), "1.2.4", "ON")
+        self.assertNotEqual(self.resolve("v1.2.3").returncode, 0)
+
+    def source_archive(self, tag, output):
+        return subprocess.run(
+            ["sh", str(ROOT / ".github/scripts/create-source-archive.sh"), tag, output],
+            cwd=self.directory, text=True, capture_output=True, timeout=30,
+        )
+
+    def test_source_archive_uses_tagged_tree(self):
+        with tempfile.TemporaryDirectory() as output:
+            (self.directory / "link").symlink_to("history")
+            self.probe.chmod(0o755)
+            self.git("add", "link", "probe.cmake", "cmake")
+            self.commit("tagged")
+            self.git("tag", "-a", "v9.8.7", "-m", "test")
+            (self.directory / "history").write_text("dirty", encoding="utf-8")
+            status = self.git("status", "--porcelain").stdout
+            archive = Path(output) / "cjsh-v9.8.7-source.tar.gz"
+            result = self.source_archive("v9.8.7", output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = archive.read_bytes()
+            with tarfile.open(archive) as package:
+                self.assertEqual(package.extractfile("cjsh-9.8.7/VERSION").read().strip(), b"9.8.7")
+                self.assertEqual(package.extractfile("cjsh-9.8.7/history").read(), b"tagged")
+                self.assertEqual(package.getmember("cjsh-9.8.7/link").linkname, "history")
+                self.assertTrue(package.getmember("cjsh-9.8.7/probe.cmake").mode & 0o111)
+            self.assertEqual(self.source_archive("v9.8.7", output).returncode, 0)
+            self.assertEqual(archive.read_bytes(), data)
+            self.assertEqual(self.git("status", "--porcelain").stdout, status)
+            self.commit("next")
+            self.assertNotEqual(self.source_archive("v9.8.7", output).returncode, 0)
+            self.assertNotEqual(self.source_archive("", output).returncode, 0)
 
     def test_stable_tag_sets_numeric_version(self):
         self.git("tag", "-a", "v2.0.9", "-m", "v2.0.9")
