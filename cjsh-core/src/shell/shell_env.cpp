@@ -1441,7 +1441,7 @@ void TemporaryEnvAssignmentScope::keep_after_restore(const Backup& backup) const
     }
     (void)variables.assign_variable(backup.name, *backup.kept_value);
     if (backup.make_readonly) {
-        readonly_manager_set(backup.name);
+        variables.mark_readonly(backup.name);
     }
 }
 

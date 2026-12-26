@@ -317,7 +317,8 @@ Features rejected in POSIX mode include arrays, append assignments, `((…))`, C
 `function` keyword, `[[…]]`, process substitution, here-strings, `|&`, combined output
 redirections, `;;&`, and cjsh's auto-background operators. Parameter slicing, replacement,
 indirect expansion, and case conversion are rejected too. Brace expansion stays literal, and
-extglob and globstar are disabled.
+extglob and globstar are disabled. `local NAME` and `local NAME=VALUE` work in a function, but POSIX
+mode rejects the options of `local`.
 
 Startup follows the POSIX profile and `ENV` rules instead of the native cjsh files. `--no-config`
 disables automatic startup files for isolated scripts.

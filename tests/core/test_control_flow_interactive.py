@@ -322,11 +322,15 @@ class ControlFlowInteractiveTests(unittest.TestCase):
 
     def test_a_job_that_ends_keeps_a_partial_line_without_the_line_editor(self) -> None:
         for dialect in DIALECTS:
-            with self.subTest(dialect=dialect):
+            with self.subTest(dialect=dialect), tempfile.TemporaryDirectory() as directory:
                 terminal = self.plain_terminal(*dialect)
-                output = terminal.send(b"sleep 0.2 &\n", b"\n$ ")
+                # The job ends when the test opens the FIFO, also on a slow machine.
+                gate = os.path.join(directory, "gate")
+                os.mkfifo(gate)
+                output = terminal.send(f"cat {gate} &\n".encode(), b"\n$ ")
                 job = re.search(rb"\[1\] (\d+)", output).group(1).decode()
                 terminal.send(b"echo par", b"echo par")
+                os.close(os.open(gate, os.O_WRONLY))
                 # The job is a zombie from its end until the shell reads its status.
                 deadline = time.monotonic() + 5.0
                 while time.monotonic() < deadline:

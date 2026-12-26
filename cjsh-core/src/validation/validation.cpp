@@ -938,10 +938,11 @@ std::vector<ShellScriptInterpreter::SyntaxError> ShellScriptInterpreter::validat
                     add_posix_error("POSIX009", first_non_space, first_non_space + first_tok.size(),
                                     "'source' is disabled in POSIX mode",
                                     "Use '.' to read a file in the current shell");
-                } else if (first_tok == "local") {
+                } else if (first_tok == "local" && posix_tokens.size() > 1 &&
+                           (posix_tokens[1].front() == '-' || posix_tokens[1].front() == '+')) {
                     add_posix_error("POSIX010", first_non_space, first_non_space + first_tok.size(),
-                                    "'local' is disabled in POSIX mode",
-                                    "Use assignment without 'local' or redesign scope");
+                                    "'local' options are disabled in POSIX mode",
+                                    "Use 'local NAME' or 'local NAME=VALUE'");
                 } else if (first_tok == "declare" || first_tok == "typeset") {
                     add_posix_error("POSIX011", first_non_space, first_non_space + first_tok.size(),
                                     "'" + first_tok + "' is disabled in POSIX mode",
