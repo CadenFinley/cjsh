@@ -1516,6 +1516,9 @@ static edit_menu_input_t edit_menu_handle_input(ic_env_t* env, editor_t* eb, cod
     } else if (key == KEY_DEL) {
         edit_delete_char(env, eb);
         return EDIT_MENU_INPUT_QUERY;
+    } else if (key == KEY_CTRL_U) {
+        edit_delete_to_start_of_line(env, eb);
+        return EDIT_MENU_INPUT_QUERY;
     } else {
         char chr;
         unicode_t uchr;

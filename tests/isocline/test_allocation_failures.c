@@ -48,6 +48,7 @@
 #include "common.h"
 #include "env.h"
 #include "isocline.h"
+#include "keybindings.h"
 #include "keycodes.h"
 #include "tty.h"
 
@@ -331,7 +332,7 @@ static const session_t sessions[] = {
      "\x12"
      "ec" DOWN UP PAGE_DOWN PAGE_UP SHIFT_DOWN SHIFT_UP "\x7f\x1b"
      "c\x1bs\x1bs" F1 "\r\r"},
-    {"history search tags", prepare_history_tags, "exit:1 echo",
+    {"history search tags", prepare_history_tags, "echo",
      "\x12"
      "exit:1 \x1b"
      "d\x1bn\x1bp" WHEEL_DOWN CLICK(4, 3) "\x15"

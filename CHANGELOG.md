@@ -111,7 +111,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
-- A control key without a binding, such as Ctrl+X, no longer puts a control character in the line or in the query of a menu.
+- A control key without a binding, such as Ctrl+X, no longer puts a control character in the line or in the query of a menu. Ctrl+U clears the query of the history search and of other menus.
 - The line editor uses the history again after a change of the history file, when an earlier access to the storage failed.
 - `bg` for a job that already runs in the background gives status 0 in all modes, as POSIX requires.
 - `%-` names the only job when no previous job exists in non-POSIX modes, as in Bash.
