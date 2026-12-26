@@ -97,6 +97,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - In POSIX mode, print the job and return 0 from `bg` for a job that already runs. `wait` gives no message for a process ID that is not a child, and the status stays 127.
 - In POSIX mode, set `OPTARG` and `OPTIND` in `getopts` before it rejects an invalid variable name with status 2.
 - Accept `local NAME` and `local NAME=VALUE` in POSIX mode, as dash and `bash --posix` do. macOS `man` and Debian `dpkg-realpath` need them. The options of `local` stay disabled, and `cjsh --posix -n` now reports them.
+- In POSIX mode, run `cmd &> file` as `cmd &` and then `> file`, as dash and yash do. The command runs in the background, its output does not go to the file, and the shell gives no message. `&>>` follows the same rule. Before, each script with `&>` stopped with POSIX008, also in a branch that did not run. Each `configure` script from libtool has such a branch. `cjsh --posix -n` still reports both operators.
 - Run a trap action after the foreground command ends. `$?` in the action is the status of that command. When a signal interrupts `wait`, `$?` in the action is above 128.
 - Print the `time` report in the Bash format, with `real`, `user`, and `sys` on three lines. `time -p` keeps the POSIX format.
 - Print a message on standard error when a signal ends a foreground command, such as `Hangup` or `Terminated`, as Bash and dash do. `SIGINT` and `SIGPIPE` give no message. In the `cjsh` and `bash` dialects, `wait` also prints the message for a job, except after `SIGTERM`.

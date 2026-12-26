@@ -412,6 +412,12 @@ A descriptor that a redirection duplicates onto itself, such as `3>&3`, stays as
 A here-string does not split its text or expand globs in it.
 POSIX mode does not split a redirection target or expand globs in it.
 
+In POSIX mode, `cmd &> file` means `cmd &` and then `> file`, as in dash and yash.
+The command runs in the background with the standard output of the shell, and the file is empty.
+`cmd &>> file` means `cmd &` and then `>> file`. The shell gives no message for either form.
+Bash with `--posix` still writes the output and the errors of the command to the file.
+In a portable script, use `cmd > file 2>&1`. `cjsh --posix -n` reports `&>` and `&>>`.
+
 Pathname expansion keeps the slashes of the pattern, as dash and zsh do. The pattern `d//e*` gives `d//e1`.
 The last component of a pattern needs only read permission for its directory.
 A last component without a pattern character, or a slash after the last component, needs the file to exist.

@@ -476,6 +476,14 @@ void test_dialect_rules() {
     const syntax::List native_program = syntax::parse_program("a &> b", native());
     expect(native_program.items.size() == 1 && first_redirection(native_program, 0).op == "&>",
            "native &> redirects output and errors");
+    for (const char* op : {">", ">>"}) {
+        const std::string source = std::string("a &") + op + " b";
+        const syntax::List split =
+            syntax::parse_program(source, syntax::with_runtime_extensions(posix()));
+        expect(split.items.size() == 2 && split.items[0].background &&
+                   first_redirection(split, 1).op == op,
+               "POSIX execution ends the command at the ampersand: " + source);
+    }
     for (const char* source : {"[[ -n x ]]", "function f { :; }", "((x = 1))", "a=(1)",
                                "cat <(echo)", "a &> b", "echo ${x:1}", "local -r x"}) {
         const std::string error = error_of(source, posix());
