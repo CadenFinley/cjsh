@@ -274,7 +274,7 @@ ic_private ssize_t str_prev_ofs(const char* s, ssize_t pos, ssize_t* width) {
         }
     }
     if (width != NULL) {
-        *width = char_column_width(s + (pos - ofs), ofs);
+        *width = (ofs > 0 ? char_column_width(s + (pos - ofs), ofs) : 0);
     }
     return ofs;
 }

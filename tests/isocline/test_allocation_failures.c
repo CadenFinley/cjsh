@@ -460,7 +460,8 @@ static bool check_line(const session_t* session, long failure) {
 }
 
 int main(void) {
-    int primary = -1;
+    // The reader thread uses this descriptor until the process ends.
+    static int primary = -1;
     pthread_t reader;
     if (!open_terminal(&primary) || pthread_create(&reader, NULL, discard_output, &primary) != 0) {
         (void)fputs("[FAIL] cannot open a terminal\n", stderr);
