@@ -39,9 +39,11 @@ alias#545	alias with keywords
 alias#55	defining multiple aliases, then unalias
 alias#76	alias not defined
 alias#87	unalias not defined
+append#105	error: append used like env prefix
 append#11	Append array to array
 append#115	myarray[1]+=s - Append to element
 append#125	myarray[-1]+=s - Append to last element
+append#134	Try to append list to element
 append#157	Strings have value semantics, not reference semantics
 append#164	typeset s+=
 append#17	Append string to undefined variable
@@ -49,12 +51,16 @@ append#186	typeset s${dyn}+=
 append#210	export readonly +=
 append#234	local +=
 append#253	assign builtin appending array: declare d+=(d e)
+append#286	export+=array disallowed (strict_array)
 append#301	Type mismatching of lhs+=rhs should not cause a crash
 append#37	Append to array to undefined variable
 append#45	error: s+=(my array)
 append#5	Append string to string
+append#54	error: myarray+=s
 append#68	typeset s+=(my array)
+append#87	error: typeset myarray+=s
 arith#1002	s[0] with string 42
+arith#1021	s[0] with string '12 34'
 arith#137	Integer constant validation
 arith#17	Side Effect in Array Indexing
 arith#179	Newline in the middle of expression
@@ -92,11 +98,15 @@ arith#421	64-bit integer doesn't overflow
 arith#44	Arith word part
 arith#453	More 64-bit ops
 arith#48	Arith sub with word parts
+arith#507	Invalid LValue
+arith#519	Invalid LValue that looks like array
 arith#53	Constant with quotes like '1'
+arith#534	Invalid LValue: two sets of brackets
 arith#547	Operator Precedence
 arith#551	Exponentiation with **
 arith#565	Exponentiation operator has buggy precedence
 arith#575	Negative exponent
+arith#585	Comment not allowed in the middle of multiline arithmetic
 arith#608	Add integer to indexed array (a[0] decay)
 arith#61	Arith sub within arith sub
 arith#620	Add integer to associative array (a[0] decay)
@@ -114,8 +124,11 @@ arith#753	Dynamic parsing of arithmetic
 arith#772	Dynamic parsing on empty string
 arith#783	nested ternary (bug fix)
 arith#789	1 ? a=1 : b=2 ( bug fix)
+arith#803	Invalid constant
+arith#81	Invalid string to int with strict_arith
 arith#835	Negative numbers with integer division /
 arith#872	Negative numbers with %
+arith#886	Negative numbers with bit shift
 arith#932	undef[0]
 arith#958	undef[0] with nounset
 arith#980	s[0] with string abc
@@ -126,6 +139,7 @@ arith-context#12	Multiple right brackets inside expression
 arith-context#133	Empty expression (( ))  $(( ))
 arith-context#147	Empty expression for (( ))
 arith-context#162	Empty expression in ${a[@]: : }
+arith-context#205	Empty expression a[]
 arith-context#26	Slicing of string with constants
 arith-context#31	Slicing of string with variables
 arith-context#38	Array index on LHS of assignment
@@ -154,10 +168,14 @@ array#219	$*
 array#224	"$*"
 array#229	Interpolate array into array
 array#235	Exporting array doesn't do anything, not even first element
+array#258	strict_array prevents exporting array
+array#275	Arrays can't be used as env bindings
+array#287	Associative arrays can't be used as env bindings either
 array#297	Set element
 array#303	Set element with var ref
 array#31	Command with with word splitting in array
 array#310	Set element with array ref
+array#319	Set array item to array
 array#329	Slice of array with [@]
 array#337	Negative slice begin
 array#347	Negative slice length
@@ -173,12 +191,16 @@ array#399	Single array with :-
 array#4	nounset / set -u with empty array (bug in bash 4.3, fixed in 4.4)
 array#410	Stripping a whole array unquoted
 array#419	Stripping a whole array quoted
+array#427	Multiple subscripts not allowed
+array#436	Length op, index op, then transform op is not allowed
 array#44	array over multiple lines
 array#443	${mystr[@]} and ${mystr[*]} are no-ops
+array#452	${mystr[@]} and ${mystr[*]} disallowed with strict_array
 array#472	Create a "user" array out of the argv array
 array#479	Tilde expansion within array
 array#485	Brace Expansion within Array
 array#490	array default
+array#495	Singleton Array Copy and Assign.  OSH can't index strings with ints
 array#520	declare -a / local -a is empty array
 array#53	array with invalid token
 array#540	Create sparse array
@@ -202,8 +224,10 @@ array#84	Negative index and sparse array
 array#846	Regression: Negative index in [[ -v a[index] ]]
 array#930	Regression: Out-of-bound negative offset for ${a[@]:offset}
 array#954	Regression: Array length after unset
+array#975	Regression: ${a[@]@Q} crash with `a[0]=x a[2]=y`
 array-assign#161	file named a[ is  not executed
 array-assign#189	More fragments like a[  a[5  a[5 +  a[5 + 3]
+array-assign#267	Are quotes allowed?
 array-assign#299	Tricky parsing - a[ a[0]=1 ]=X  a[ a[0]+=1 ]+=X
 array-assign#31	Indexed LHS with spaces
 array-assign#328	argv.py a[1 + 2]=
@@ -221,6 +245,8 @@ array-assoc#19	Literal syntax ([x]=y)
 array-assoc#195	lookup with double quoted strings "mykey"
 array-assoc#205	lookup with single quoted string
 array-assoc#213	lookup with unquoted $key and quoted "$i$i"
+array-assoc#227	lookup by unquoted string doesn't work in OSH because it's a variable
+array-assoc#238	bash bug: "i+1" and i+1 are the same key
 array-assoc#274	Array stored in associative array gets converted to string (without strict_array)
 array-assoc#282	Indexed array as key of associative array coerces to string (without shopt -s strict_array)
 array-assoc#300	Append to associative array value A['x']+='suffix'
@@ -273,6 +299,7 @@ array-literal#226	[k1]=v1 (BashAssoc)
 array-literal#236	[k1]=v1 looking like brace expansions (BashAssoc)
 array-literal#244	[k1]=v1 looking like brace expansions (BashArray)
 array-literal#254	BashArray cannot be changed to BashAssoc and vice versa
+array-literal#271	(strict_array) s+=()
 array-literal#3	Tilde expansions in RHS of [k]=v (BashArray)
 array-literal#30	index increments without [k]= (BashArray)
 array-literal#44	[k]=$v and [k]="$@" (BashArray)
@@ -286,15 +313,19 @@ array-sparse#158	a[i]=v
 array-sparse#187	Negative index with a[i]=v
 array-sparse#208	a[i]=v with BigInt
 array-sparse#293	xtrace a+=()
+array-sparse#309	unset -v a[i]
+array-sparse#403	unset -v a[i] for max index
 array-sparse#428	[[ -v a[i] ]]
 array-sparse#520	((sp[i])) and ((sp[i]++))
 array-sparse#593	${sp[i]}
 array-sparse#67	test length
 array-sparse#673	${a[@]:offset:length}
 array-sparse#791	${a[@]:BigInt}
+array-sparse#84	test "declare -p sp"
 array-sparse#846	${a[@]}
 array-sparse#859	${a[@]#...}
 array-sparse#883	${a[@]/pat/rep}
+array-sparse#915	${a[@]@P}, ${a[@]@Q}, and ${a[@]@a}
 array-sparse#950	${a[@]-unset}, ${a[@]:-empty}, etc.
 array-sparse#972	${a-}
 array-sparse#988	${!a[0]}
@@ -328,23 +359,28 @@ assign#42	FOO=foo fun
 assign#427	static assignment doesn't split
 assign#442	aliased assignment doesn't split
 assign#458	assignment using dynamic keyword (splits in most shells, not in zsh/osh)
+assign#476	assignment using dynamic var names doesn't split
 assign#49	Multiple temporary envs on the stack
 assign#505	assign and glob
 assign#525	declare and glob
+assign#538	readonly $x where x='b c'
 assign#563	readonly a=(1 2) no_value c=(3 4) makes 'no_value' readonly
 assign#570	export a=1 no_value c=2
 assign#578	local a=loc $var c=loc
 assign#596	redirect after assignment builtin (eval redirects after evaluating arguments)
 assign#611	redirect after command sub (like case above but without assignment builtin)
 assign#620	redirect after bare assignment
+assign#631	redirect after declare -p
 assign#651	declare -a arr does not remove existing arrays (OSH regression)
 assign#664	declare -A dict does not remove existing arrays (OSH regression)
 assign#679	"readonly -a arr" and "readonly -A dict" should not not remove existing arrays
+assign#702	"declare -a arr" and "readonly -a a" creates an empty array (OSH)
 assign#738	"var d = {}; declare -p d" does not print anything (OSH)
 assign#751	readonly array should not be modified by a+=(1)
 assign-deferred#106	is 'command' prefix and array allowed?  OSH is smarter
 assign-deferred#16	typeset -a a[1]=a a[3]=c
 assign-deferred#23	local a[3]=4
+assign-deferred#35	readonly a[7]=8
 assign-deferred#50	export a[7]=8
 assign-deferred#7	typeset a[3]=4
 assign-deferred#71	'builtin' prefix is allowed on assignments
@@ -357,20 +393,31 @@ assign-dialects#89	test -v with assoc arrays
 assign-extended#110	declare -p var (exit status)
 assign-extended#20	declare -a
 assign-extended#28	declare -f exit code indicates function existence
+assign-extended#351	declare -p arr
 assign-extended#382	declare -p foo=bar doesn't make sense
+assign-extended#399	declare -pnrx
 assign-extended#438	declare -paA
+assign-extended#465	declare -pnrx var
 assign-extended#51	declare -F prints function names
+assign-extended#518	declare -pg
+assign-extended#536	declare -pg var
 assign-extended#554	ble.sh: eval -- "$(declare -p var arr)"
 assign-extended#580	declare -p and value.Undef
 assign-extended#601	eval -- "$(declare -p arr)" (restore arrays w/ unset elements)
 assign-extended#672	typeset -f
 assign-extended#691	typeset -p
+assign-extended#714	typeset -r makes a string readonly
+assign-extended#746	typeset -ar makes it readonly
 assign-extended#779	typeset -x makes it exported
 assign-extended#786	Multiple assignments / array assignments on a line
+assign-extended#791	Env bindings shouldn't contain array assignments
+assign-extended#808	syntax error in array assignment
 assign-extended#818	declare -g (bash-specific; bash-completion uses it)
+assign-extended#859	dynamic array parsing is not allowed
 assign-extended#878	dynamic flag in array in assign builtin
 assign-extended#9	local -a
 assign-extended#902	typeset +x
+assign-extended#912	typeset +r removes read-only attribute (TODO: documented in bash to do nothing)
 assign-extended#946	function name with /
 assign-extended#95	declare -F with shopt -s extdebug and main file
 assign-extended#960	invalid var name
@@ -409,6 +456,7 @@ blog1#27	${##2}
 blog1#34	${###2}
 blog1#42	${1####}
 blog1#47	${1#'###'}
+blog1#52	${#1#'###'}
 blog1#8	${##}
 blog2#12	-a -a
 blog2#17	-a -a -a
@@ -441,12 +489,17 @@ brace-expansion#18	partial leading expansion 2
 brace-expansion#22	} in expansion
 brace-expansion#236	Tilde expansion come before var expansion
 brace-expansion#249	Number range expansion
+brace-expansion#260	Ascending number range expansion with negative step is invalid
+brace-expansion#270	regression: -1 step disallowed
+brace-expansion#280	regression: 0 step disallowed
+brace-expansion#290	Descending number range expansion with positive step is invalid
 brace-expansion#299	Descending number range expansion with negative step
 brace-expansion#306	Singleton ranges
 brace-expansion#32	single expansion
 brace-expansion#327	Singleton char ranges with steps
 brace-expansion#344	Char range expansion
 brace-expansion#349	Char range expansion with step
+brace-expansion#354	Char ranges with steps of the wrong sign
 brace-expansion#36	double expansion
 brace-expansion#387	Descending char range expansion
 brace-expansion#392	Fixed width number range expansion
@@ -474,6 +527,7 @@ brace-expansion#81	expansion with arith sub
 brace-expansion#86	double expansion with escaped literals
 brace-expansion#91	{ in expansion
 brace-expansion#99	quoted { in expansion
+bugs#105	file with NUL byte
 bugs#142	'echo' and printf fail on writing to full disk
 bugs#157	other builtins fail on writing to full disk
 bugs#16	Turn an array into an integer.
@@ -482,6 +536,8 @@ bugs#190	for loop (issue #1446)
 bugs#204	for loop 2 (issue #1446)
 bugs#217	autoconf word split (#1449)
 bugs#263	autoconf arithmetic - relaxed eval_unsafe_arith (#1450)
+bugs#298	process sub <(echo 42 | tee PWNED) not allowed
+bugs#32	assign readonly -- multiple lines
 bugs#363	printf integer size bug
 bugs#374	(( status bug
 bugs#392	autotools as_fn_arith bug in configure
@@ -545,6 +601,7 @@ builtin-bracket#47	two args: -z with = ! ( ]
 builtin-bracket#506	test -o for options
 builtin-bracket#529	-nt -ot
 builtin-bracket#534	-ef
+builtin-bracket#554	Overflow error
 builtin-bracket#564	Bug regression
 builtin-bracket#572	test -c
 builtin-bracket#579	test -S
@@ -553,6 +610,7 @@ builtin-bracket#623	negative octal numbers, etc.
 builtin-bracket#63	three args
 builtin-bracket#648	More negative numbers
 builtin-bracket#665	No octal, hex, base N conversion - leading 0 is a regular decimal
+builtin-bracket#709	Looks like octal, but digit is too big
 builtin-bracket#753	no recursive arith [ 1+2 -eq 3 ]
 builtin-bracket#8	one arg: [ x ] where x is one of '=' '!' '(' ']'
 builtin-bracket#82	four args
@@ -577,8 +635,10 @@ builtin-cd#284	cd to symlink with -L and -P
 builtin-cd#305	cd to relative path with -L and -P
 builtin-cd#334	unset PWD; cd /tmp is allowed (regression)
 builtin-cd#343	CDPATH is respected
+builtin-cd#488	chdir is a synonym for cd - busybox ash
 builtin-cd#5	cd and $PWD
 builtin-cd#511	arguments to pwd
+builtin-cd#516	pwd errors out on args with strict_arg_parse
 builtin-cd#63	cd - without OLDPWD
 builtin-cd#81	$OLDPWD
 builtin-dirs#107	dirs builtin
@@ -647,6 +707,7 @@ builtin-getopts#155	OPTIND
 builtin-getopts#159	OPTIND after multiple getopts with same spec
 builtin-getopts#18	getopts three invocations
 builtin-getopts#192	OPTIND after multiple getopts with different spec
+builtin-getopts#240	OPTIND narrowed down
 builtin-getopts#276	Getopts parses the function's arguments
 builtin-getopts#292	Local OPTIND
 builtin-getopts#304	two flags: -ab
@@ -660,11 +721,13 @@ builtin-getopts#398	More regression for #1523
 builtin-getopts#4	getopts empty
 builtin-getopts#412	getopts silent error reporting - invalid option
 builtin-getopts#422	getopts silent error reporting - missing required argument
+builtin-getopts#43	OPTARG is empty (not unset) after parsing a flag doesn't take an arg
 builtin-getopts#432	getopts normal mode - invalid option (compare with silent)
 builtin-getopts#440	getopts normal mode - missing required argument (compare with silent)
 builtin-getopts#448	getopts handles '--' #2579
 builtin-getopts#468	getopts leaves all args after '--' as operands #2579
 builtin-getopts#60	Basic getopts invocation
+builtin-getopts#74	getopts with invalid variable name
 builtin-getopts#82	getopts with invalid flag
 builtin-getopts#95	getopts with with -
 builtin-kill#102	kill HUP pid gives the correct error
@@ -685,6 +748,7 @@ builtin-kill#37	kill -n 9 specifies the signal number
 builtin-kill#60	kill -s TERM specifies the signal name
 builtin-kill#7	kill -15 kills the process with SIGTERM
 builtin-kill#77	kill -terM -SigterM isn't case sensitive
+builtin-meta#146	command -V
 builtin-meta#236	command -V nonexistent
 builtin-meta#257	command skips function lookup
 builtin-meta#277	command command seq 3
@@ -713,6 +777,7 @@ builtin-misc#142	shift
 builtin-misc#154	Shifting too far
 builtin-misc#160	Invalid shift argument
 builtin-misc#4	history builtin usage
+builtin-misc#93	Print shell strings with normal chars: set and printf %q and ${x@Q}
 builtin-printf#1007	%(strftime format)T TZ in environ but not in shell's memory
 builtin-printf#1028	%10.5(strftime format)T
 builtin-printf#1047	Regression for 'printf x y'
@@ -724,6 +789,7 @@ builtin-printf#1407	printf %d %X support hex 0x5 and octal 055
 builtin-printf#1465	printf %d with + prefix (positive sign)
 builtin-printf#1501	leading spaces are accepted in value given to %d %X, but not trailing spaces
 builtin-printf#156	printf with too few arguments
+builtin-printf#1576	Arbitrary base 64#a is rejected (unlike in shell arithmetic)
 builtin-printf#162	printf with too many arguments
 builtin-printf#170	printf width strings
 builtin-printf#178	printf integer
@@ -774,6 +840,7 @@ builtin-process#166	ulimit too many args
 builtin-process#17	exec builtin with here doc
 builtin-process#186	ulimit negative flag
 builtin-process#203	ulimit negative arg
+builtin-process#241	ulimit doesn't accept multiple flags - reduce confusion between shells
 builtin-process#27	exec builtin accepts --
 builtin-process#306	ulimit accepts 'unlimited'
 builtin-process#331	ulimit of 2**32, 2**31 (int overflow)
@@ -781,7 +848,9 @@ builtin-process#35	exec -- 2>&1
 builtin-process#386	arg that would overflow 64 bits is detected
 builtin-process#46	Exit out of function
 builtin-process#503	ulimit -S for soft limit (default), -H for hard limit
+builtin-process#52	Exit builtin with invalid arg
 builtin-process#561	Changing resource limit is denied
+builtin-process#59	Exit builtin with too many args
 builtin-process#603	ulimit -n limits file descriptors
 builtin-process#7	exec builtin
 builtin-read#100	read -n doesn't strip whitespace (bug fix)
@@ -793,6 +862,7 @@ builtin-read#1104	read and "\ "
 builtin-read#1168	read bash bug
 builtin-read#15	read from empty file
 builtin-read#154	read -d -n - respects delimiter and splits
+builtin-read#213	read -n with invalid arg
 builtin-read#220	read -n from pipe
 builtin-read#231	read without args uses $REPLY, no splitting occurs (without -n)
 builtin-read#274	read -n vs. -N
@@ -820,13 +890,16 @@ builtin-read#551	read -rd
 builtin-read#565	read -d when there's no delimiter
 builtin-read#582	read -t 0 tests if input is available
 builtin-read#605	read -t 0.5
+builtin-read#619	read -t -0.5 is invalid
 builtin-read#634	read -u
+builtin-read#647	read -u syntax error
 builtin-read#65	read builtin splits value across multiple vars
 builtin-read#657	read -u -s
 builtin-read#670	read -u 3 -d 5
 builtin-read#683	read -u 3 -d b -N 6
 builtin-read#705	read -N doesn't respect delimiter, while read -n does
 builtin-read#720	read -p (not fully tested)
+builtin-read#736	read usage
 builtin-read#748	read with smooshed args
 builtin-read#75	read builtin with too few variables
 builtin-read#757	read -r -d '' for NUL strings, e.g. find -print0
@@ -868,16 +941,21 @@ builtin-set#417	set -a exports declare variables
 builtin-set#44	set -u with undefined variable exits the interpreter
 builtin-set#65	set -u with undefined var in interactive shell does NOT exit the interpreter
 builtin-set#99	set -u error can break out of nested evals
+builtin-special#106	Which shells allow special builtins to be redefined?
 builtin-special#160	Non-special builtins CAN be redefined as functions
+builtin-special#172	Shift is special and fails whole script
+builtin-special#203	set is special and fails whole script, even if using || true
 builtin-special#286	command, builtin - both can be redefined, not special (regression)
 builtin-special#30	Prefix assignments persist after special builtins, like : (set -o posix)
 builtin-special#4	true is not special; prefix assignments don't persist, it can be redefined
+builtin-special#52	Prefix assignments persist after readonly, but NOT exported (set -o posix)
 builtin-trap#100	trap without args prints traps
 builtin-trap#168	Remove multiple handlers with trap -
 builtin-trap#242	trap 1 is equivalent to SIGHUP; HUP is equivalent to SIGHUP
 builtin-trap#265	trap 0 2 resets EXIT AND SIGINT
 builtin-trap#286	trap '' EXIT - printing state
 builtin-trap#314	trap 'echo hi' KILL (regression test, caught by smoosh suite)
+builtin-trap#340	exit 1 when trap code string is invalid
 builtin-trap#364	trap EXIT calling exit
 builtin-trap#373	trap EXIT return status ignored
 builtin-trap#382	trap EXIT with PARSE error
@@ -901,6 +979,7 @@ builtin-trap-bash#166	trap DEBUG with non-compound commands
 builtin-trap-bash#20	trap -p
 builtin-trap-bash#231	trap DEBUG and command sub / subshell
 builtin-trap-bash#362	trap DEBUG function call
+builtin-trap-bash#38	trap -p in child is BUGGY in bash
 builtin-trap-bash#396	trap DEBUG case
 builtin-trap-bash#462	trap DEBUG for expr
 builtin-trap-bash#497	trap DEBUG if while
@@ -919,6 +998,7 @@ builtin-trap-err#523	trap ERR
 builtin-trap-err#566	trap ERR and pipelines - PIPESTATUS difference
 builtin-trap-err#617	error in trap ERR (recursive)
 builtin-trap-err#72	trap ERR and if statement
+builtin-type#109	special builtins are called out
 builtin-type#4	type -> keyword builtin
 builtin-type#52	type of relative path
 builtin-type#79	type -> not found
@@ -931,6 +1011,7 @@ builtin-type-bash#160	type -f builtin -> not found
 builtin-type-bash#164	type -f builtin -> function and file exists
 builtin-type-bash#179	type prints function source code
 builtin-type-bash#207	type -ap -> function
+builtin-type-bash#213	type -a -> alias; prints alias definition
 builtin-type-bash#220	type -ap -> alias
 builtin-type-bash#236	type -a -> keyword
 builtin-type-bash#27	type -t -> keyword
@@ -951,6 +1032,7 @@ builtin-vars#186	Exporting a variable doesn't change it
 builtin-vars#19	Export sets a global variable that persists after export -n
 builtin-vars#193	can't export array (strict_array)
 builtin-vars#212	can't export associative array (strict_array)
+builtin-vars#228	assign to readonly variable
 builtin-vars#238	Make an existing local variable readonly
 builtin-vars#265	assign to readonly variable - errexit
 builtin-vars#273	Unset a variable
@@ -960,6 +1042,7 @@ builtin-vars#294	Unset readonly variable
 builtin-vars#321	Unset has dynamic scope
 builtin-vars#334	Unset and scope (bug #653)
 builtin-vars#378	unset of local reveals variable in higher scope
+builtin-vars#400	Unset invalid variable name
 builtin-vars#416	Unset nonexistent variable
 builtin-vars#423	Unset -v
 builtin-vars#436	Unset -f
@@ -972,6 +1055,7 @@ builtin-vars#565	unset assoc errors
 builtin-vars#579	Unset array member with dynamic parsing
 builtin-vars#595	Use local twice
 builtin-vars#608	Local without variable is still unset!
+builtin-vars#622	local after readonly
 builtin-vars#647	unset a[-1] (bf.bash regression)
 builtin-vars#676	unset a[-1] in sparse array (bf.bash regression)
 builtin-vars#78	Export a global variable and unset it
@@ -991,6 +1075,7 @@ case_#82	Match a literal with a glob character
 case_#89	Match a literal with a glob character with a dynamic pattern
 case_#98	Quoted literal in glob pattern
 command-parsing#31	Prefix env on control flow
+command-parsing#9	Prefix env on assignment
 command-sub#103	Double Quotes in Command Sub in Double Quotes
 command-sub#123	Escaped quote in [[ ]]
 command-sub#133	Quoting " within ``
@@ -1022,8 +1107,10 @@ command-sub#88	Command Sub in local sets exit code
 command-sub-ksh#86	for loop / case
 command_#11	Permission denied
 command_#133	Non-executable on $PATH
+command_#154	hash without args prints the cache
 command_#16	Not a dir
 command_#171	hash with args
+command_#190	hash -r doesn't allow additional args
 command_#197	Executing command with same name as directory in PATH (#2429)
 command_#20	Name too long
 command_#26	External programs don't have _OVM in environment
@@ -1051,6 +1138,7 @@ dbracket#20	equality
 dbracket#207	Argument that looks like a real operator
 dbracket#212	User array compared to "$@" (broken unless shopt -s strict_array)
 dbracket#225	Array coerces to string (shopt -s strict_array to disallow)
+dbracket#234	(( array1 == array2 )) doesn't work
 dbracket#259	Quotes don't matter in comparison
 dbracket#267	-eq does dynamic arithmetic parsing (not supported in OSH)
 dbracket#276	-eq coercion produces weird results
@@ -1097,6 +1185,7 @@ dparen#3	(( )) result
 dparen#35	(( )) with error
 dparen#48	bash and mksh: V in (( a[K] = V )) gets coerced to integer
 dparen#68	bash: K in (( A[K] = V )) is a constant string
+dparen#89	BUG: (( V = A[K] )) doesn't retrieve the right value
 empty-bodies#11	Empty case/esac
 empty-bodies#17	Empty then/fi
 empty-bodies#3	Empty do/done
@@ -1135,6 +1224,7 @@ errexit#60	errexit test && -- from gen-module-init
 errexit#66	errexit test && and fail
 errexit#97	errexit and loop
 exit-status#10	Truncating 'exit' status
+exit-status#189	func subshell OverflowError https://github.com/oilshell/oil/issues/996
 exit-status#257	If empty command
 exit-status#262	If subshell true
 exit-status#267	If subshell true WITH OUTPUT is different
@@ -1143,8 +1233,10 @@ exit-status#277	If subshell false -- exit code is propagated in a weird way (str
 exit-status#282	Exit code when command sub evaluates to empty str, e.g. `false` (#2416)
 exit-status#308	More test cases with empty argv
 exit-status#46	Truncating 'return' status
+exit-status#83	subshell OverflowError https://github.com/oilshell/oil/issues/996
 explore-parsing#10	Length of length of ARGS!  2 digit
 explore-parsing#15	Is \r considered whitespace?
+explore-parsing#23	readonly +
 explore-parsing#38	set +
 explore-parsing#5	Length of length of ARGS!
 extglob-files#100	Extended glob patterns with spaces
@@ -1158,6 +1250,7 @@ extglob-files#255	Extended glob with word splitting
 extglob-files#273	In Array Literal and for loop
 extglob-files#293	No extended glob with simple_word_eval (YSH evaluation)
 extglob-files#305	no match
+extglob-files#324	no_dash_glob
 extglob-files#345	noglob
 extglob-files#359	failglob
 extglob-files#37	@() matches exactly one of the patterns
@@ -1195,6 +1288,11 @@ extglob-match#53	Matching literal '@(cc)'
 extglob-match#75	nested @()
 extglob-match#8	@ matches exactly one
 extglob-match#92	nested @() with quotes and vars
+fatal-errors#132	Unrecoverable: ${undef?message}
+fatal-errors#161	${undef} with nounset
+fatal-errors#31	Unrecoverable: divide by zero in conditional word
+fatal-errors#8	Unrecoverable: divide by zero in redirect word
+fatal-errors#83	Unrecoverable: divide by zero in case
 for-expr#120	Integers near 31, 32, 62 bits
 for-expr#155	Condition that's greater than 32 bits
 for-expr#26	For loop with and without semicolon
@@ -1286,6 +1384,7 @@ here-doc#4	Here string
 here-doc#412	Here doc and backslash double quote
 here-doc#421	Here doc escapes
 here-doc#48	Here doc with bad var delimiter
+here-doc#57	Here doc with bad comsub delimiter
 here-doc#68	Here doc and < redirect -- last one wins
 here-doc#77	< redirect and here doc -- last one wins
 here-doc#86	Here doc with var sub, command sub, arith sub
@@ -1303,13 +1402,17 @@ loop#135	while in pipe
 loop#145	while in pipe with subshell
 loop#154	until loop
 loop#162	continue at top level
+loop#179	continue in subshell
 loop#20	empty for loop (has "in")
+loop#214	continue in subshell aborts with errexit
+loop#263	too many args to continue
 loop#28	for loop with invalid identifier
 loop#286	break in condition of loop
 loop#296	break in condition of nested loop
 loop#311	return within eval
 loop#322	break/continue within eval
 loop#352	break/continue within source
+loop#387	top-level break/continue/return (without strict_control_flow)
 loop#4	implicit for loop
 loop#404	multi-level break with argument
 loop#433	multi-level continue
@@ -1323,18 +1426,23 @@ loop#93	continue
 nameref#107	flag -n combined ${!ref} -- bash INVERTS
 nameref#137	named ref with $# doesn't work
 nameref#14	mutate array by reference
+nameref#157	named ref with $# and shopt -s strict_nameref
 nameref#179	named ref with 1 $1 etc.
 nameref#218	assign to invalid ref
 nameref#258	name ref on Undef cell
 nameref#27	pass assoc array by reference
 nameref#275	assign to empty nameref and invalid nameref
 nameref#299	-n attribute before it has a value
+nameref#316	-n attribute on array is hard error, not a warning
 nameref#337	exported nameref
 nameref#362	readonly nameref doesn't prevent assigning through it
+nameref#384	readonly var can't be assigned through nameref
 nameref#39	pass local array by reference, relying on DYNAMIC SCOPING
 nameref#4	pass array by reference
 nameref#417	unset nameref
 nameref#433	Chain of namerefs
+nameref#444	Mutually recursive namerefs detected on READ
+nameref#462	Mutually recursive namerefs detected on WRITE
 nameref#479	Dynamic scope with namerefs
 nameref#504	change reference itself
 nameref#537	a[2] in nameref
@@ -1343,6 +1451,7 @@ nameref#556	a[@] in nameref
 nameref#56	flag -n and +n
 nameref#577	mutate through nameref: ref[0]=
 nameref#589	bad mutation through nameref: ref[0]= where ref is array[0]
+nameref#604	@ in nameref isn't supported, unlike in ${!ref}
 nameref#621	Unquoted assoc reference on RHS
 nameref#80	mutating through nameref: ref=
 nix-idioms#103	${!ref} to undefined string var is fatal, INCONSISTENT with array
@@ -1382,6 +1491,8 @@ parse-errors#154	interactive parse error (regression)
 parse-errors#200	%foo=() is parse error (regression)
 parse-errors#211	echo =word is allowed
 parse-errors#26	$% is not a parse error
+parse-errors#30	Bad braced var sub -- not allowed
+parse-errors#35	Bad var sub caught at parse time
 parse-errors#44	Incomplete while
 parse-errors#51	Incomplete for
 parse-errors#58	Incomplete if
@@ -1401,6 +1512,7 @@ pipeline#157	! with { }
 pipeline#166	! with ( )
 pipeline#175	! is not a command
 pipeline#18	For loop starts pipeline
+pipeline#192	bash/dash/mksh run the last command is run in its own process
 pipeline#216	SIGPIPE causes pipeline to die (regression for issue #295)
 pipeline#27	While Loop ends pipeline
 pipeline#43	Pipeline comments
@@ -1430,6 +1542,7 @@ process-sub#32	Non-linear pipeline with >()
 process-sub#5	Process sub input
 process-sub#58	$(<file) idiom with process sub
 quote#101	Line continuation inside double quotes
+quote#106	$? split over multiple lines
 quote#12	Two single-quoted parts
 quote#134	Semicolon
 quote#145	No tab escapes within single quotes
@@ -1443,6 +1556,7 @@ quote#214	YSH allows unquoted foo\ bar too
 quote#222	$"" is a synonym for ""
 quote#235	printf supports tabs
 quote#28	Double-quoted
+quote#283	\c' is an escape, unlike bash
 quote#32	Mix of quotes in one word
 quote#36	Var substitution
 quote#4	Unquoted words
@@ -1486,6 +1600,7 @@ redirect#38	2&>1 (is it a redirect or is it like a&>1)
 redirect#389	&>> appends stdout and stderr
 redirect#4	>& and <& are the same
 redirect#412	exec redirect then various builtins
+redirect#421	can't mention big file descriptor
 redirect#443	: >/dev/null 2> / (OSH regression: fail to pop fd frame)
 redirect#457	echo foo >&100 (OSH regression: does not fail with invalid fd 100)
 redirect#465	echo foo >&N where N is first unused fd
@@ -1498,6 +1613,7 @@ redirect#55	Descriptor redirect with spaces
 redirect#597	xtrace not affected by redirects
 redirect#69	Filename redirect with spaces
 redirect#76	Quoted filename redirect with spaces
+redirect#82	Descriptor redirect with filename
 redirect#98	Named file descriptor
 redirect-command#103	< file in pipeline and subshell doesn't work
 redirect-command#119	Leading redirect in a simple command
@@ -1528,6 +1644,7 @@ redirect-multi#230	Non-file redirects don't respect glob args (we differe from b
 redirect-multi#258	Redirect with brace expansion isn't allowed
 redirect-multi#289	File redirects have word splitting too!
 redirect-multi#3	File redirects with glob args (bash and zsh only)
+redirect-multi#39	ysh behavior when glob doesn't match
 redirect-multi#58	File redirect without matching any file, with failglob
 redirect-multi#82	Redirect to $empty (in function body)
 redirect-multi#94	Redirect to ''
@@ -1539,6 +1656,7 @@ regex#126	Malformed regex
 regex#134	Regex with |
 regex#140	Regex to match literal brackets []
 regex#157	Regex to match literals . ^ $ etc.
+regex#201	Fatal error inside [[ =~ ]]
 regex#212	Quoted { and +
 regex#273	Escaped {
 regex#282	Escaped { stored in variable first
@@ -1576,6 +1694,7 @@ sh-func#41	Dynamic Scope Mutation (wow this is bad)
 sh-func#59	Assign local separately
 sh-func#69	Assign a local and global on same line
 sh-func#84	Return without args gives previous
+sh-func#95	return "" (a lot of disagreement)
 sh-options#109	interactive shell starts with emacs mode on
 sh-options#139	nounset
 sh-options#148	-u is nounset
@@ -1593,13 +1712,18 @@ sh-options#336	noclobber on &> >
 sh-options#366	noclobber on &>> >>
 sh-options#399	set without args lists variables
 sh-options#41	$- with interactive shell
+sh-options#432	set without args and array variables
 sh-options#453	set without args and assoc array variables (not in OSH)
 sh-options#468	shopt -q
 sh-options#48	pass short options like sh -e
+sh-options#499	shopt -q invalid
+sh-options#512	shopt -s strict:all
 sh-options#53	pass long options like sh -o errexit
 sh-options#544	shopt allows for backward compatibility like bash
 sh-options#58	pass shopt options like sh -O nullglob
+sh-options#592	shopt -p -o validates option names
 sh-options#69	set -o vi/emacs
+sh-options#7	$- with -c
 sh-options#735	shopt -p exit code (regression)
 sh-options#748	no-ops not shown by shopt -p
 sh-options#79	vi and emacs are mutually exclusive
@@ -1664,6 +1788,7 @@ temp-binding#7	More eval 'local v='
 tilde#105	a[x]=foo:~ has tilde expansion
 tilde#123	tilde expansion an assignment keyword
 tilde#137	x=${undef-~:~}
+tilde#153	strict tilde
 tilde#18	No ~ expansion in dynamic assignment
 tilde#25	No tilde expansion in word that looks like assignment but isn't
 tilde#3	~ expansion in assignment
@@ -1678,6 +1803,7 @@ toysh#59	char class / extglob
 toysh#6	@Q
 toysh#84	patsub of $* - http://landley.net/notes.html#23-04-2020
 toysh-posix#107	no shebang
+toysh-posix#12	setting readonly var (bash is only one where it's non-fatal)
 toysh-posix#123	IFS
 toysh-posix#140	shift is fatal at top level?
 toysh-posix#154	var and func - http://landley.net/notes.html#19-03-2020
@@ -1688,6 +1814,7 @@ toysh-posix#252	Parsing $(( ))
 toysh-posix#258	IFS - http://landley.net/notes.html#15-02-2020 (TODO: osh)
 toysh-posix#282	IFS 2 - copied into spec/word-split
 toysh-posix#295	IFS 3
+toysh-posix#304	IFS 4
 toysh-posix#349	IFS 5
 toysh-posix#366	Can't parse extra }
 toysh-posix#374	Command Sub Syntax Error
@@ -1697,6 +1824,7 @@ toysh-posix#46	Failed redirect in assignment, vs. export
 toysh-posix#69	Evaluation order of redirect and ${undef?error}
 toysh-posix#85	Function def in pipeline
 type-compat#107	declare array vs. string: mixing -a +a and () ''
+type-compat#12	declare -i -l -u errors can be silenced - ignore_flags_not_impl
 type-compat#122	declare array vs. associative array
 type-compat#139	declare -l -u
 type-compat#42	declare -i with +=
@@ -1727,6 +1855,7 @@ var-op-bash#30	Case folding - Unicode characters
 var-op-bash#303	assoc array and @P @Q @a
 var-op-bash#324	${!var[@]@X}
 var-op-bash#341	${#var@X} is a parse error
+var-op-bash#358	${!A@a} and ${!A[@]@a}
 var-op-bash#381	undef vs. empty string in var ops
 var-op-bash#4	Lower Case with , and ,,
 var-op-bash#410	-o nounset with var ops
@@ -1738,8 +1867,11 @@ var-op-len#12	Unicode string length (UTF-8)
 var-op-len#188	Length of undefined variable
 var-op-len#19	Unicode string length (spec/testdata/utf8-chars.txt)
 var-op-len#192	Length of undefined variable with nounset
+var-op-len#198	Length operator can't be followed by test operator
 var-op-len#223	${#s} respects LC_ALL - length in bytes or code points
+var-op-len#26	String length with incomplete utf-8
 var-op-len#7	String length
+var-op-len#93	String length with invalid utf-8 continuation bytes
 var-op-patsub#104	Confusing unquoted slash matches bash (and ash)
 var-op-patsub#12	Pattern replacement on unset variable
 var-op-patsub#127	Synthesized ${x///} bug (similar to above)
@@ -1756,6 +1888,7 @@ var-op-patsub#301	\(\) in pattern (regression)
 var-op-patsub#317	patsub with single quotes and hyphen in character class (regression)
 var-op-patsub#331	patsub with [^]]
 var-op-patsub#34	Left Anchored Pattern replacement with #
+var-op-patsub#343	[a-z] Invalid range end is syntax error
 var-op-patsub#358	Pattern is empty $foo$bar -- regression for infinite loop
 var-op-patsub#373	Chromium from http://www.oilshell.org/blog/2016/11/07.html
 var-op-patsub#39	Right Anchored Pattern replacement with %
@@ -1768,6 +1901,8 @@ var-op-patsub#71	Replace hard glob
 var-op-patsub#76	${v/} is empty search and replacement
 var-op-patsub#90	${v//} is empty search and replacement
 var-op-slice#100	Slice UTF-8 String
+var-op-slice#107	Slice string with invalid UTF-8 results in empty string and warning
+var-op-slice#124	Slice string with invalid UTF-8 with strict_word_eval
 var-op-slice#139	Slice with an index that's an array -- silent a[0] decay
 var-op-slice#14	Cannot take length of substring slice
 var-op-slice#155	Slice with an assoc array
@@ -1819,6 +1954,7 @@ var-op-test#100	${v:+foo} Alternative value when empty
 var-op-test#106	${v+foo} Alternative value when unset
 var-op-test#111	"${x+foo}" quoted (regression)
 var-op-test#118	${s+foo} and ${s:+foo} when set -u
+var-op-test#133	"${array[@]} with set -u (bash is outlier)
 var-op-test#165	"${undefined[@]+foo}" and "${undefined[@]:+foo}", with set -u
 var-op-test#181	"${a[@]+foo}" and "${a[@]:+foo}" - operators are equivalent on arrays?
 var-op-test#24	Default value when empty
@@ -1863,6 +1999,7 @@ var-ref#191	Var ref, then error with ${ ? }
 var-ref#200	Indirect expansion, THEN suffix operators
 var-ref#262	var ref OF array var -- silent a[0] decay
 var-ref#275	array ref
+var-ref#285	array ref with strict_array
 var-ref#298	var ref TO array var
 var-ref#314	var ref TO array var, with subscripts
 var-ref#33	${!undef:-}
@@ -1872,14 +2009,18 @@ var-ref#423	Indirect expansion TO fancy expansion features bash disallows
 var-ref#458	Bad var ref
 var-ref#467	Bad var ref 2
 var-ref#475	${!OPTIND} (used by bash completion
+var-ref#491	var ref doesn't need cycle detection
 var-ref#536	${!array_ref:-set} and ${!array_ref:=assign}
+var-ref#57	comparison to ${!array[@]} keys (similar SYNTAX)
 var-ref#637	Array indirect expansion with replacements
+var-ref#692	Array indirect expansion with @? conversion
 var-ref#98	${!a[@]-'default'} is legal but fails with more than one element
 var-sub#14	Braced block inside ${}
 var-sub#19	Nested ${}
 var-sub#24	Filename redirect with "$@"
 var-sub#37	Descriptor redirect to bad "$@"
 var-sub#47	Here doc with bad "$@" delimiter
+var-sub#8	Bad var sub
 var-sub-quote#103	Mixed inner quotes with outer quotes
 var-sub-quote#107	part_value tree with multiple words
 var-sub-quote#111	part_value tree on RHS
@@ -1904,6 +2045,7 @@ var-sub-quote#251	/ operator with single quoted arg (causes syntax error in rege
 var-sub-quote#268	single quotes work inside character classes
 var-sub-quote#27	array with empty values
 var-sub-quote#280	comparison: :- operator with single quoted arg
+var-sub-quote#289	Right Brace as argument (similar to #702)
 var-sub-quote#314	Var substitution with newlines (#2492)
 var-sub-quote#344	Var substitution with \n in value
 var-sub-quote#36	substitution of IFS character, quoted and unquoted
@@ -2004,9 +2146,12 @@ word-split#540	4 x 3 table: (default IFS, IFS='', IFS=zx) x ( $* "$*" $@ "$@" )
 word-split#58	$@
 word-split#621	4 x 3 table - with for loop
 word-split#64	"$@"
+word-split#668	IFS=x and '' and $@ - same bug as spec/toysh-posix case #12
 word-split#69	empty argv
 word-split#7	IFS is scoped
+word-split#712	IFS=x and '' and $@ (#2)
 word-split#73	$* with empty IFS
+word-split#765	IFS=x and '' and $@ (#3)
 word-split#813	""$A"" - empty string on both sides - derived from spec/toysh-posix #15
 word-split#85	Word elision with space
 word-split#866	Regression: "${!v*}"x should not be split
@@ -2015,6 +2160,7 @@ word-split#892	Regression: "${v:-AxBxC}"x should not be split
 word-split#90	Word elision with non-whitespace IFS
 xtrace#115	xtrace with paths
 xtrace#125	xtrace with tabs
+xtrace#139	xtrace with whitespace, quotes, and backslash
 xtrace#159	xtrace with newlines
 xtrace#183	xtrace written before command executes
 xtrace#203	Assignments and assign builtins
