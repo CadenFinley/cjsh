@@ -282,15 +282,20 @@ Cases `sigterm5-p.tst:7001` and `sigterm7-p.tst:8001` require the interactive sh
 Both still count toward each dialect's conformance score. The POSIX pass list retains both cases.
 The native shutdown test checks that SIGTERM closes the native prompt.
 
-Native cjsh and GNU Bash 5.3 keep an unset name local until its declaring function returns.
-Both dialects use the annotated dash output for `assign#281`, `assign#373`, `assign#397`, and `builtin-vars#378`.
-GNU Bash 5.3.20 matches that output in all four cases. The default Oils expectations differ.
+Each Oils case has a default result. Some cases also have annotations for single shells.
+`OK`, `BUG`, and `N-I` (not implemented) mark the result of a shell that differs from the default.
+A case passes when cjsh gives the default result, or the default result with the values of one
+annotation for the reference shell. An annotation can give the output, the status, or both.
 
-Native and Bash modes use the annotated Bash output for `builtin-vars#56`.
-`export -n foo=new` assigns the value and removes the export attribute.
-POSIX mode uses the annotated dash output and status for `empty-bodies#3` and `empty-bodies#17`.
-It rejects empty `do` and `then` bodies with status 2.
-For `sh-options#15`, POSIX mode expects `hu` because cjsh enables `hashall` by default and the case enables `nounset`.
+| Dialect | Reference shell |
+| --- | --- |
+| `cjsh` (native) and `bash` | Bash |
+| `posix` | dash |
+
+`EXCEPTIONS` in `conformance/oils-spec/run_spec.py` holds the cases that follow a different result.
+An exception replaces each other accepted result. A comment gives the evidence for each one.
+Add an exception only when the live reference shell differs from the annotation, or when a cjsh
+document describes the difference.
 
 Run `tests/conformance/update_baseline.sh <build-dir> <oils-dir>` to update only the Bash pass list.
 The `bash.differential` suite returns 77 if `CJSH_BASH_REFERENCE` does not name a GNU Bash 5.3 executable.

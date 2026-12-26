@@ -41,76 +41,75 @@ END = re.compile(r'##\s+END')
 # shell. A case that lists the variables then prints one more line.
 PROFILE_RUNTIME_LINE = re.compile(r'^__LLVM_PROFILE_RT_INIT_ONCE=.*\n?', re.M)
 
+# A case passes when the result equals the default expectation of the suite, or the default
+# expectation with the values that an OK, BUG, or N-I annotation gives for the reference shell.
+REFERENCE_SHELL = {'cjsh': 'bash', 'cjsh_bash': 'bash', 'cjsh_posix': 'dash'}
 
-LOCAL_UNSET_CASES = {
-    ('assign', 281),
-    ('assign', 373),
-    ('assign', 397),
-    ('builtin-vars', 378),
+# Each entry replaces the accepted results of one case. The comment gives the evidence.
+NATIVE_AND_BASH_RESULTS = {
+    # Bash 5.3.20 keeps an unset name local until its declaring function returns. The suite
+    # records that result only for dash, and it records an older result for Bash.
+    ('assign', 281): {'stdout': 'x=temp-binding\nx=mutated-temp\nx=local\nx=\nx=global\n'},
+    ('assign', 397): {'stdout': 'x=temp-binding\nx=local\n- operator = default\n:- operator = default\n'},
+    # The case turns POSIX mode on. An assignment to a readonly variable then ends the shell with
+    # status 2, as in dash and yash.
+    ('bugs', 45): {'status': 2},
 }
-
-# The Bash dialect gives the Bash 5.3 result in these cases. The suite records that result
-# in the named blocks, and the blocks replace the default expectation.
-BASH_VARIANT_CASES = {
-    # An array literal in an operand is a syntax error.
-    ('array', 394): ('bash_status',),
-    ('assign-deferred', 95): ('bash_status', 'bash_stdout'),
-    ('assign-deferred', 106): ('bash_status', 'bash_stdout'),
-    # A declaration name from an expansion, or after builtin or command, splits its operands.
-    # The suite records one result for dash and bash in assign 458.
-    ('assign', 458): ('dash_stdout',),
-    ('builtin-meta-assign', 88): ('bash_bug_stdout',),
-    ('builtin-meta-assign', 118): ('bash_bug_stdout',),
-    ('builtin-meta-assign', 159): ('bash_bug_stdout',),
-    ('builtin-meta-assign', 207): ('bash_bug_stdout',),
-    # ulimit ignores a second operand.
-    ('builtin-process', 166): ('bash_bug_stdout',),
-    # shopt -p prints xpg_echo.
-    ('sh-options', 748): ('bash_stdout',),
-    # unset with a temporary binding removes that binding and keeps the local variable.
-    ('temp-binding', 40): ('bash_bug_stdout',),
-    # The values of an associative array come in the Bash table order.
-    ('var-op-bash', 488): ('bash_stdout',),
-}
-
-# The Bash dialect gives the Bash 5.3 result in these cases, and the suite has no block for
-# that result. Each entry holds the result of Bash 5.3.
-BASH_RESULT_CASES = {
-    # The suite has the line "BUG bash stdout: x=/home/bob". Bash expands a tilde after = .
-    ('tilde', 25): {'stdout': 'x=/home/bob\n'},
-    # The suite has the line "N-I bash/zsh status: 1". A quoted operand is an error.
-    ('arith', 53): {'status': 1},
+BASH_RESULTS = {
     # Bash 5.3 rejects a single-quoted operand in arithmetic. Older releases removed the quotes.
     ('dparen', 130): {'stdout': '42\n'},
     ('for-expr', 96): {'stdout': '3\n4\n3\n4\n'},
     ('type-compat', 92): {'stdout': '||\n'},
 }
-
-# POSIX mode ends the shell with status 2 after an assignment to a readonly variable, as dash
-# and yash do. The suite records that status in the lines "OK dash/mksh status: 2".
-READONLY_ASSIGNMENT_CASES = {
-    ('assign', 538),
-    ('bugs', 25),
-    ('bugs', 32),
-    ('bugs', 45),
-    ('builtin-vars', 228),
-    ('builtin-vars', 265),
+POSIX_RESULTS = {
+    # cjsh enables hashall by default, including in POSIX mode.
+    ('sh-options', 15): {'stdout': 'hu\n'},
+    # POSIX mode fails with status 1 for pwd in a deleted directory, as bash --posix does.
+    ('builtin-cd', 194): {'stdout': '/tmp/oil-spec-test/pwd\nstatus=0\nstatus=1\n'},
+}
+EXCEPTIONS = {
+    'cjsh': NATIVE_AND_BASH_RESULTS,
+    'cjsh_bash': {**NATIVE_AND_BASH_RESULTS, **BASH_RESULTS},
+    'cjsh_posix': POSIX_RESULTS,
 }
 
 
+def accepted_results(case, spec, label):
+    """Return each stdout, stderr, and status combination that passes `case`."""
+    exception = EXCEPTIONS[label].get((spec, case['line']))
+    if exception is not None:
+        return [{**case['expect'], **exception}]
+    variants = case['variants'].get(REFERENCE_SHELL[label], {}).values()
+    return [case['expect'], *({**case['expect'], **variant} for variant in variants)]
+
+
+def matches(expected, status, out, err):
+    return (status == expected.get('status', 0) and out == expected.get('stdout', out)
+            and err == expected.get('stderr', err))
+
+
 def parse(path):
-    cases, cur, mode = [], None, None
-    lines = open(path, encoding='utf-8', errors='surrogateescape').read().split('\n')
+    cases, cur = [], None
+    with open(path, encoding='utf-8', errors='surrogateescape') as f:
+        lines = f.read().split('\n')
     lines = [l + '\n' for l in lines[:-1]] + ([lines[-1]] if lines[-1] else [])
     i = 0
     state = 'outer'  # outer -> code -> meta
     buf = None
+
+    def store(qual, shells, key, value):
+        if qual is None:
+            cur['expect'][key] = value
+            return
+        for shell in shells.split('/'):
+            # One shell can have more than one annotation, such as OK and OK-2.
+            cur['variants'].setdefault(shell, {}).setdefault(qual, {})[key] = value
+
     while i < len(lines):
         line = lines[i]
         if buf is not None:  # inside multiline STDOUT/STDERR
             if line.startswith('##'):
-                if cur is not None and buf_key is not None:
-                    cur[buf_key] = ''.join(buf)
+                store(*target, ''.join(buf))
                 buf = None
                 if END.match(line):
                     i += 1
@@ -119,7 +118,7 @@ def parse(path):
             i += 1
             continue
         if line.startswith('####'):
-            cur = {'desc': line[4:].strip(), 'code': [], 'line': i + 1}
+            cur = {'desc': line[4:].strip(), 'code': [], 'line': i + 1, 'expect': {}, 'variants': {}}
             cases.append(cur)
             state = 'code'
             i += 1
@@ -129,35 +128,13 @@ def parse(path):
             qual, shells, key, val = m.groups()
             state = 'meta'
             if key in ('STDOUT', 'STDERR'):
-                buf, buf_key = [], key.lower() if qual is None else None
-                if key == 'STDOUT' and qual == 'OK':
-                    for shell in ('dash', 'bash'):
-                        if shell in shells.split('/'):
-                            buf_key = shell + '_stdout'
-                            break
-                elif key == 'STDOUT' and qual == 'BUG' and 'bash' in shells.split('/'):
-                    buf_key = 'bash_bug_stdout'
-            elif qual == 'OK':
-                shell_list = shells.split('/')
-                if 'dash' in shell_list:
-                    if key == 'stdout-json':
-                        cur['dash_stdout'] = json.loads(val)
-                    elif key == 'status':
-                        cur['dash_status'] = int(val)
-                if 'bash' in shell_list:
-                    if key == 'stdout-json':
-                        cur['bash_stdout'] = json.loads(val)
-                    elif key == 'status':
-                        cur['bash_status'] = int(val)
-            elif qual == 'BUG' and 'bash' in shells.split('/') and key == 'stdout':
-                cur['bash_bug_stdout'] = val + '\n'
-            elif qual is None:
-                if key in ('stdout', 'stderr'):
-                    cur[key] = val + '\n'
-                elif key in ('stdout-json', 'stderr-json'):
-                    cur[key[:-5]] = json.loads(val)
-                elif key == 'status':
-                    cur['status'] = int(val)
+                buf, target = [], (qual, shells, key.lower())
+            elif key in ('stdout', 'stderr'):
+                store(qual, shells, key, val + '\n')
+            elif key in ('stdout-json', 'stderr-json'):
+                store(qual, shells, key[:-5], json.loads(val))
+            elif key == 'status':
+                store(qual, shells, key, int(val))
             i += 1
             continue
         if cur is not None and state == 'code':
@@ -186,69 +163,12 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         code = code.replace('sleep 0.0$i', 'sleep $i')
     if spec == 'background' and case['line'] == 261:
         code = code.replace('sleep 0.0', 'sleep 0.')
-    expected_stdout = case.get('stdout')
-    expected_status = case.get('status', 0)
-    if sh_label in ('cjsh', 'cjsh_bash'):
-        if (spec, case['line']) in LOCAL_UNSET_CASES:
-            expected_stdout = case['dash_stdout']
-        elif (spec, case['line']) == ('builtin-vars', 56):
-            expected_stdout = case['bash_stdout']
-        elif (spec, case['line']) == ('arith', 333):
-            # A number with a fraction is an arithmetic error with status 1, as in Bash.
-            expected_status = case['bash_status']
-        elif (spec, case['line']) == ('bugs', 45):
-            # The case turns POSIX mode on. See READONLY_ASSIGNMENT_CASES.
-            expected_status = case['dash_status']
-        elif (spec, case['line']) == ('brace-expansion', 91):
-            # Native and Bash modes expand inner braces inside an unmatched outer {, as Bash 5.3 does.
-            expected_stdout = case['bash_bug_stdout']
-    if sh_label == 'cjsh_bash':
-        for field in BASH_VARIANT_CASES.get((spec, case['line']), ()):
-            if field.endswith('_status'):
-                expected_status = case[field]
-            else:
-                expected_stdout = case[field]
-        result = BASH_RESULT_CASES.get((spec, case['line']), {})
-        expected_stdout = result.get('stdout', expected_stdout)
-        expected_status = result.get('status', expected_status)
-        if spec == 'empty-bodies' and case['line'] in (3, 17):
-            expected_stdout = case['bash_stdout']
-            expected_status = case['bash_status']
-        elif spec == 'builtin-printf' and case['line'] in (792, 805):
-            # The dialect prints %q in the Bash backslash format.
-            expected_stdout = case['bash_stdout']
-        elif (spec, case['line']) in (('assign', 147), ('builtin-meta', 60), ('redirect-multi', 230)):
-            # builtin-meta: Bash 5.3 returns 0 when command -v finds one of its names.
-            # redirect-multi: Bash 5.3 expands a glob in the operand of >&.
-            expected_stdout = case['bash_bug_stdout']
-    elif sh_label == 'cjsh_posix':
-        if spec == 'empty-bodies' and case['line'] in (3, 17):
-            expected_stdout = case['dash_stdout']
-            expected_status = case['dash_status']
-        elif (spec, case['line']) == ('alias', 112):
-            expected_stdout = case['dash_stdout']
-        elif spec == 'func-parsing' and case['line'] in (76, 82):
-            expected_status = case['dash_status']
-        elif spec == 'builtin-eval-source' and case['line'] in (210, 224):
-            # A syntax error in eval or dot ends a POSIX shell, as in dash and bash --posix.
-            expected_stdout = case['dash_stdout']
-            expected_status = case['dash_status']
-        elif (spec, case['line']) == ('sh-options', 15):
-            # cjsh enables hashall by default, including in POSIX mode.
-            expected_stdout = 'h' + expected_stdout
-        elif (spec, case['line']) == ('arith', 53):
-            # The suite has the line "N-I dash status: 2". A quoted operand is an error.
-            expected_status = 2
-        elif (spec, case['line']) in READONLY_ASSIGNMENT_CASES:
-            expected_status = case['dash_status']
-        elif (spec, case['line']) == ('builtin-cd', 194):
-            # POSIX mode fails with status 1 for pwd in a deleted directory, as bash --posix does.
-            expected_stdout = '/tmp/oil-spec-test/pwd\nstatus=0\nstatus=1\n'
+    accepted = accepted_results(case, spec, sh_label)
     if spec == 'builtin-type-bash' and 'touch /tmp/{mv,tar,grep}\n' in code:
         # Both type cases need three executables. POSIX shells keep the fixture braces literal.
         code = code.replace('/tmp/{mv,tar,grep}', '"$TMP/mv" "$TMP/tar" "$TMP/grep"')
         code = code.replace('PATH=/tmp:$PATH', 'PATH="$TMP:$PATH"')
-        expected_stdout = expected_stdout.replace('/tmp/', d + '/')
+        accepted = [{**expected, 'stdout': expected['stdout'].replace('/tmp/', d + '/')} for expected in accepted]
     run_argv, stdin_data = argv, code.encode('utf-8', 'surrogateescape')
     if os.environ.get('MODE') == 'file':
         script = os.path.join(d, '_case.sh')
@@ -262,13 +182,7 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         status = p.returncode
     except subprocess.TimeoutExpired:
         return 'TIMEOUT', None
-    ok = True
-    if expected_stdout is not None and out != expected_stdout:
-        ok = False
-    if 'stderr' in case and err != case['stderr']:
-        ok = False
-    if status != expected_status:
-        ok = False
+    ok = any(matches(expected, status, out, err) for expected in accepted)
     # A case can expect that a signal ends the shell, as for "ulimit -f 1".
     if status < 0 and not ok:
         return 'CRASH', {'status': status, 'stdout': out[-300:], 'stderr': err[-300:]}
@@ -298,7 +212,7 @@ def main():
             key = '%s#%d' % (spec, idx)
             r = results.setdefault(key, {'spec': spec, 'desc': case['desc'], 'line': case['line'],
                                          'code': case['code'][:600],
-                                         'expect': {k: case[k] for k in ('stdout', 'stderr', 'status') if k in case},
+                                         'expect': case['expect'],
                                          'shells': {}})
             r['shells'][label] = {'verdict': verdict, 'detail': detail}
     json.dump(results, open(os.environ['OUT'], 'w'), indent=1)
