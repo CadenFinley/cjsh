@@ -1172,6 +1172,13 @@ else
     printf 'FAIL: case with ;& and ;;&: <%s>\n' "$actual"
     FAILED=$((FAILED + 1))
 fi
+# The case subject is expanded one time. Later changes to the variable do not change it.
+check_tree "unset in a ;;& body keeps the case subject" "2" \
+    'x=abc; case $x in abc) unset x;;& abc) echo 2;; esac' native
+check_tree "an assignment in a ;;& body keeps the case subject" "2" \
+    'x=abc; case $x in abc) x=zzz;;& abc) echo 2;; esac' native
+check_tree "an assignment in a pattern keeps the case subject" "yes" \
+    'x=abc; case $x in $((x=99))) ;; abc) echo yes;; esac'
 
 # C3b: function definitions and calls run from the tree.
 check_tree "a function gets its arguments" "2:a

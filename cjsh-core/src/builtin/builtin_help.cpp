@@ -40,6 +40,8 @@
 
 namespace {
 
+bool help_builtin_request_active = false;
+
 bool is_help_requested(const std::vector<std::string>& args, BuiltinHelpScanMode scan_mode) {
     if (args.size() <= 1) {
         return false;
@@ -72,7 +74,8 @@ void print_help_lines(const Lines& help_lines) {
 template <typename Lines>
 bool handle_help(const std::vector<std::string>& args, const Lines& help_lines,
                  BuiltinHelpScanMode scan_mode, bool startup_guard) {
-    if (!startup_guard && (config::is_posix_mode() || config::is_bash_mode())) {
+    if (!startup_guard && !help_builtin_request_active &&
+        (config::is_posix_mode() || config::is_bash_mode())) {
         return false;
     }
     if (!is_help_requested(args, scan_mode)) {
@@ -109,4 +112,12 @@ bool builtin_handle_help_with_startup_guard(const std::vector<std::string>& args
                                             std::initializer_list<std::string_view> help_lines,
                                             BuiltinHelpScanMode scan_mode) {
     return handle_help(args, help_lines, scan_mode, true);
+}
+
+ScopedBuiltinHelpRequest::ScopedBuiltinHelpRequest() : previous(help_builtin_request_active) {
+    help_builtin_request_active = true;
+}
+
+ScopedBuiltinHelpRequest::~ScopedBuiltinHelpRequest() {
+    help_builtin_request_active = previous;
 }

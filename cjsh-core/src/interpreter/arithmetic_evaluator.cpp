@@ -120,7 +120,7 @@ struct CompiledArithExpr {
     std::string expr;
     std::array<BytecodeOp, kArithBytecodeMaxOps> ops{};
     std::uint8_t op_count = 0;
-    std::uint8_t active = 0;
+    std::uint32_t active = 0;
 };
 
 inline size_t hash_arith_expr(std::string_view expr) {
@@ -1106,7 +1106,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
     CompiledArithExpr& slot = cache[hash_arith_expr(expr) & (kArithCacheSize - 1)];
     if (slot.op_count > 0 && slot.expr == expr) {
         struct ActiveGuard {
-            std::uint8_t& count;
+            std::uint32_t& count;
             ~ActiveGuard() {
                 --count;
             }
@@ -1562,7 +1562,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
     if (slot.active == 0) {
         slot = std::move(compiler.out);
         struct ActiveGuard {
-            std::uint8_t& count;
+            std::uint32_t& count;
             ~ActiveGuard() {
                 --count;
             }

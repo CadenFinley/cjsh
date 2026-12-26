@@ -186,20 +186,21 @@ static bool command_palette_score_action(const command_palette_action_entry_t* e
     int keywords_score = ic_fuzzy_match_score(entry->keywords, query, &keywords_match_pos,
                                               &keywords_match_len, case_sensitive);
 
-    if (name_score < 0 && description_score < 0 && keywords_score < 0) {
+    if (name_score == IC_FUZZY_NO_MATCH && description_score == IC_FUZZY_NO_MATCH &&
+        keywords_score == IC_FUZZY_NO_MATCH) {
         return false;
     }
 
-    int best_score = -1;
+    int best_score = IC_FUZZY_NO_MATCH;
     ssize_t best_match_pos = -1;
     ssize_t best_match_len = 0;
 
-    if (name_score >= 0) {
+    if (name_score != IC_FUZZY_NO_MATCH) {
         best_score = name_score + 90;
         best_match_pos = name_match_pos;
         best_match_len = name_match_len;
     }
-    if (keywords_score >= 0) {
+    if (keywords_score != IC_FUZZY_NO_MATCH) {
         int weighted = keywords_score + 55;
         if (weighted > best_score) {
             best_score = weighted;
@@ -207,7 +208,7 @@ static bool command_palette_score_action(const command_palette_action_entry_t* e
             best_match_len = 0;
         }
     }
-    if (description_score >= 0) {
+    if (description_score != IC_FUZZY_NO_MATCH) {
         int weighted = description_score + 35;
         if (weighted > best_score) {
             best_score = weighted;

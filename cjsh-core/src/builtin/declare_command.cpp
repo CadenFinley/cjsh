@@ -531,7 +531,7 @@ void apply_export_attribute(const std::string& name, AttributeAction action, boo
 
     auto& variables = interpreter->get_variable_manager();
     if (action == AttributeAction::Clear) {
-        variables.clear_export(name);
+        variables.clear_export(name, !local_scope);
         return;
     }
     if (local_scope) {

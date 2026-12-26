@@ -505,8 +505,9 @@ void highlight_command_range(ic_highlight_env_t* henv, const syntax::QuoteMap& q
             } else if (is_sudo_command && token_index == 1) {
                 if (!command_analysis::token_is_history_expansion(arg, absolute_arg_start)) {
                     if (arg.rfind("./", 0) == 0) {
-                        if (!std::filesystem::exists(arg) ||
-                            !std::filesystem::is_regular_file(arg)) {
+                        // This runs in a C callback, so filesystem errors must not throw.
+                        std::error_code status_error;
+                        if (!std::filesystem::is_regular_file(arg, status_error)) {
                             ic_highlight(henv, static_cast<long>(absolute_arg_start),
                                          static_cast<long>(arg_length), "cjsh-unknown-command");
                         } else {

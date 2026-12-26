@@ -583,6 +583,70 @@ class InteractiveTests(unittest.TestCase):
         self.assertIn("echo second-committed", text)
         self.assertIn("echo first-committed", text)
 
+    def test_highlighter_survives_paths_it_cannot_inspect(self):
+        locked = self.home / "locked"
+        locked.mkdir()
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        session = self.session(syntax_highlighting=True)
+        session.run_command(f"cd {shlex.quote(str(self.home))}".encode())
+        for word in (b"./locked/x", b"./" + b"a" * 300):
+            with self.subTest(word=word[:12]):
+                session.write(b"sudo " + word)
+                session.pump(0.3)
+                session.write(b"\x03")
+                start = session.run_command(b"echo alive")
+                session.wait_for_normalized(b"\nalive\n", start)
+
+    def test_ignoreeof_counts_only_consecutive_eofs(self):
+        session = self.session()
+        session.run_command(b"set -o ignoreeof; IGNOREEOF=1")
+        for _ in range(2):
+            start = len(session.output)
+            session.write(b"\x04")
+            session.wait_for(b"Use 'exit'", start)
+            session.run_command(b"true")
+        # Blank and comment lines run no command, so the count continues.
+        start = len(session.output)
+        session.write(b"\x04")
+        session.wait_for(b"Use 'exit'", start)
+        session.run_command(b"# comment")
+        session.write(b"\x04")
+        self.assertEqual(session.wait_for_exit(), 0)
+
+    def test_file_completion_follows_the_effective_command(self):
+        (self.home / "file.txt").write_text("")
+        (self.home / "fidir").mkdir()
+        session = self.session(terminal_size=(24, 160), completions=True)
+        session.run_command(
+            f"cd {shlex.quote(str(self.home))}; ".encode() +
+            b"cjshopt completion-learning off; cjshopt completion-auto-menu off; "
+            b"cjshopt completion-spell off; cjshopt auto-tab off; "
+            b"ls() { printf '<%s>\\n' \"$@\"; }"
+        )
+        start = len(session.output)
+        session.write(b"ls file\t\r")
+        session.wait_for_prompt(start, command_completed=True)
+        self.assertIn(b"<file.txt>", normalize_terminal_output(bytes(session.output[start:])))
+
+        # cd completes only directories after a subshell "(" and prefix assignments.
+        for typed in (b"(cd fi", b"FOO+=x cd fi", b"arr[0]=x cd fi"):
+            with self.subTest(typed=typed):
+                start = len(session.output)
+                session.write(typed + b"\t")
+                session.wait_for_normalized(typed[:-2] + b"fidir/", start)
+                session.write(b"\x03")
+                session.run_command(b":")
+
+        start = len(session.output)
+        session.write(b"(cd fi\t")
+        session.wait_for_normalized(b"(cd fidir/", start)
+        session.write(b" && pwd)\r")
+        session.wait_for_prompt(start, command_completed=True)
+        output = normalize_terminal_output(bytes(session.output[start:]))
+        self.assertIn(f"{self.home}/fidir\n".encode(), output)
+        self.assertNotIn(b"Unknown command", output)
+
     def test_no_config_keeps_history_enabled(self):
         session = self.session(history=True)
         session.run_command(b"echo persisted-without-config")

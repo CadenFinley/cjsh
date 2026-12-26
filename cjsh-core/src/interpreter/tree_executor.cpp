@@ -93,6 +93,7 @@
 #include "test_expression_utils.h"
 #include "trap_command.h"
 #include "variable_manager.h"
+#include "word_scanner.h"
 
 namespace {
 
@@ -2585,6 +2586,226 @@ ShellScriptInterpreter::BashCommandScope::~BashCommandScope() {
     interpreter_.variable_manager.set_bash_command(std::move(saved_));
 }
 
+namespace {
+
+bool is_expansion_region(const syntax::Region& region, std::string_view text) {
+    switch (region.kind) {
+        case syntax::RegionKind::Parameter:
+        case syntax::RegionKind::CommandSubstitution:
+        case syntax::RegionKind::Backquote:
+        case syntax::RegionKind::ProcessSubstitution:
+            return true;
+        case syntax::RegionKind::Arithmetic:
+            // The (( )) command is literal text. Only $(( )) expands.
+            return text[region.span.begin] == '$';
+        default:
+            return false;
+    }
+}
+
+[[noreturn]] void throw_unclosed_expansion(const syntax::Region& region) {
+    switch (region.kind) {
+        case syntax::RegionKind::Parameter:
+            throw syntax::SyntaxError("unterminated parameter expansion: missing '}'",
+                                      region.span.begin);
+        case syntax::RegionKind::Backquote:
+            throw syntax::SyntaxError("unterminated backquote", region.span.begin);
+        default:
+            throw syntax::SyntaxError("unexpected end of file (expected ')')", region.span.begin);
+    }
+}
+
+// Return TEXT with the unclosed quote or escape at BEGIN closed as bash closes it in
+// shell-expand-line. Bash drops the last character of an unclosed '...' or "...".
+// After a literal $, it keeps the text, and the $ stays literal. A backslash at the
+// end escapes nothing and goes away.
+std::string close_unclosed_region(const std::string& text, const syntax::Region& region,
+                                  bool literal_dollar) {
+    const size_t begin = region.span.begin;
+    switch (region.kind) {
+        case syntax::RegionKind::Escape:
+            return text.substr(0, begin);
+        case syntax::RegionKind::SingleQuoted: {
+            std::string content = text.substr(begin + 1);
+            if (!content.empty()) {
+                content.pop_back();
+            }
+            return text.substr(0, begin + 1) + content + "'";
+        }
+        case syntax::RegionKind::DollarSingleQuoted:
+            // The $ becomes literal, and the next ' starts a plain single quote.
+            if (text.find('\'', begin + 2) == std::string::npos) {
+                return text.substr(0, begin) + "\\" + text.substr(begin) + "'";
+            }
+            return text.substr(0, begin) + "\\" + text.substr(begin);
+        default: {
+            std::string content = text.substr(begin + 1);
+            if (!literal_dollar && !content.empty()) {
+                content.pop_back();
+            }
+            const size_t last = content.find_last_not_of('\\');
+            const size_t backslashes = content.size() - (last == std::string::npos ? 0 : last + 1);
+            if (backslashes % 2 != 0) {
+                content.pop_back();
+            }
+            std::string closed =
+                literal_dollar ? text.substr(0, begin - 1) + "\\$" : text.substr(0, begin);
+            closed += '"' + content + '"';
+            // A construct that the quote cuts or leaves open is an error, as in bash.
+            for (const auto& inner : syntax::scan_words(closed).regions) {
+                if (inner.span.begin > closed.size() - content.size() - 2 && !inner.closed &&
+                    is_expansion_region(inner, closed)) {
+                    throw_unclosed_expansion(inner);
+                }
+            }
+            return closed;
+        }
+    }
+}
+
+// Return the line as the source of one word, as bash reads it in shell-expand-line.
+// Each character outside quotes and expansions becomes literal. With TILDE_PREFIX, a ~
+// at the start stays a tilde prefix. Throw syntax::SyntaxError for an unclosed expansion.
+std::string literal_word_source(std::string text, bool tilde_prefix) {
+    for (;;) {
+        std::string word;
+        size_t pos = 0;
+        const auto append_literal = [&](size_t end) {
+            for (; pos < end; ++pos) {
+                const auto ch = static_cast<unsigned char>(text[pos]);
+                if (ch == '\n') {
+                    word += "'\n'";
+                } else if (std::isalnum(ch) != 0 || ch >= 0x80 ||
+                           (ch == '~' && pos == 0 && tilde_prefix)) {
+                    word += static_cast<char>(ch);
+                } else {
+                    word += '\\';
+                    word += static_cast<char>(ch);
+                }
+            }
+        };
+        std::optional<std::string> rewritten;
+        for (const auto& region : syntax::scan_words(text).regions) {
+            const size_t begin = region.span.begin;
+            if (begin < pos) {
+                continue;
+            }
+            const bool expansion = is_expansion_region(region, text);
+            const bool quote = region.kind == syntax::RegionKind::Escape ||
+                               region.kind == syntax::RegionKind::SingleQuoted ||
+                               region.kind == syntax::RegionKind::DollarSingleQuoted ||
+                               region.kind == syntax::RegionKind::DoubleQuoted;
+            const bool literal_dollar = region.kind == syntax::RegionKind::DoubleQuoted &&
+                                        begin > pos && text[begin - 1] == '$';
+            if (!region.closed && expansion) {
+                throw_unclosed_expansion(region);
+            }
+            if (!region.closed && quote) {
+                rewritten = close_unclosed_region(text, region, literal_dollar);
+                break;
+            }
+            if (region.kind == syntax::RegionKind::Comment) {
+                // In one word, # is literal and the rest of the line expands.
+                append_literal(begin + 1);
+                return word + literal_word_source(text.substr(pos), false);
+            }
+            if (!expansion && !quote) {
+                // The inner regions of the other constructs still expand.
+                continue;
+            }
+            // As in bash, $"..." expands as "...".
+            append_literal(literal_dollar ? begin - 1 : begin);
+            word.append(text, begin, region.span.end - begin);
+            pos = region.span.end;
+        }
+        if (rewritten) {
+            text = std::move(*rewritten);
+            continue;
+        }
+        append_literal(text.size());
+        return word;
+    }
+}
+
+}  // namespace
+
+std::optional<std::string> ShellScriptInterpreter::expand_line_as_word(std::string_view line) {
+    std::string source;
+    syntax::List list;
+    try {
+        source = ": " + literal_word_source(std::string(line), true);
+        list = syntax::parse_program(source, syntax::current_grammar_rules());
+    } catch (const syntax::SyntaxError& error) {
+        print_error({ErrorType::SYNTAX_ERROR, "", error.what(), {}});
+        set_last_status(1);
+        return std::nullopt;
+    }
+    if (list.items.size() != 1 || list.items.front().and_or.pipelines.size() != 1 ||
+        list.items.front().and_or.pipelines.front().commands.size() != 1) {
+        return std::nullopt;
+    }
+    const syntax::Command& command = list.items.front().and_or.pipelines.front().commands.front();
+    if (command.kind != syntax::CommandKind::Simple || command.words.size() != 2 ||
+        !command.assignments.empty() || !command.redirections.empty()) {
+        return std::nullopt;
+    }
+
+    // The printf arguments give each process substitution the path of its pipe.
+    Command printf_command;
+    printf_command.args = {"builtin", "printf", "%s\\0"};
+    const size_t first_field = printf_command.args.size();
+    {
+        struct NoglobScope {
+            bool previous;
+            ~NoglobScope() {
+                shell->set_shell_option(ShellOption::Noglob, previous);
+            }
+        } noglob{shell->get_shell_option(ShellOption::Noglob)};
+        shell->set_shell_option(ShellOption::Noglob, true);
+        pending_assignment_exit_status.reset();
+        try {
+            expand_word_fields(command.words[1], source, printf_command.args,
+                               &printf_command.process_substitutions);
+        } catch (const std::runtime_error& error) {
+            // Report the error as a command with this word reports it.
+            set_last_status(handle_runtime_exception(error));
+            return std::nullopt;
+        }
+    }
+    // As in bash, $? is the status of the last command substitution.
+    if (pending_assignment_exit_status) {
+        set_last_status(*std::exchange(pending_assignment_exit_status, std::nullopt));
+    }
+
+    std::vector<std::string> fields(printf_command.args.begin() + first_field,
+                                    printf_command.args.end());
+    if (!printf_command.process_substitutions.empty()) {
+        // As in bash, each process substitution runs, and its path replaces it.
+        const auto captured = exec_utils::execute_with_stdout_capture(
+            [&] { return shell->executor->execute_pipeline({printf_command}); }, false);
+        if (captured.exit_code != 0) {
+            return std::nullopt;
+        }
+        fields.clear();
+        for (size_t begin = 0; begin < captured.output.size();) {
+            const size_t end = captured.output.find('\0', begin);
+            if (end == std::string::npos) {
+                break;
+            }
+            fields.push_back(captured.output.substr(begin, end - begin));
+            begin = end + 1;
+        }
+    }
+    std::string expanded;
+    for (const auto& field : fields) {
+        if (&field != &fields.front()) {
+            expanded += ' ';
+        }
+        expanded += field;
+    }
+    return expanded;
+}
+
 int ShellScriptInterpreter::execute_eval(const std::string& source) {
     if (cjsh_env::stack_nearly_exhausted()) {
         throw std::runtime_error("eval: maximum nesting depth exceeded");
@@ -2800,15 +3021,13 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                                       ? cjsh_env::get_shell_variable_value("PS3")
                                       : std::string("#? "))
                               << std::flush;
-                    read_command_flush_buffer();
-                    std::string reply;
-                    if (!std::getline(std::cin, reply)) {
+                    // Read the line as bash does, with the read builtin. Later readers of
+                    // standard input then get the bytes after this line.
+                    if (read_command({"read"}, shell.get()) != 0) {
                         std::cerr << '\n';
                         return 1;
                     }
-                    if (!assign_loop_variable("REPLY", reply)) {
-                        return set_last_status(1);
-                    }
+                    const std::string reply = variable_manager.get_variable_value("REPLY");
                     if (reply.empty()) {
                         show_menu = true;
                         continue;
@@ -2860,6 +3079,14 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             const bool nocasematch = !config::is_posix_mode() && shell != nullptr &&
                                      shell->get_shell_option(ShellOption::Nocasematch);
+            // Copy the subject before code runs that can change or free the variable.
+            const auto own_subject = [&] {
+                if (fast_subject) {
+                    value_storage.assign(value_view.data(), value_view.size());
+                    value_view = value_storage;
+                    fast_subject = false;
+                }
+            };
             int status = 0;
             bool fall_through = false;  // the last body ended with ;&
             for (const auto& item : command.items) {
@@ -2876,9 +3103,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                                 return matched;
                             }
                         }
-                        if (fast_subject && value_storage.empty() && !value_view.empty()) {
-                            value_storage.assign(value_view.data(), value_view.size());
-                        }
+                        own_subject();
                         const std::string pat = expand_match_word(word, source, true, true);
                         if (nocasematch) {
                             return pattern_matcher.matches_pattern(
@@ -2890,6 +3115,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     if (!std::any_of(item.patterns.begin(), item.patterns.end(), matches)) {
                         continue;
                     }
+                }
+                if (item.terminator == ";;&") {
+                    own_subject();
                 }
                 status = item.body ? run(*item.body) : 0;
                 if (stopped(status) || item.terminator != ";&" && item.terminator != ";;&") {
@@ -7350,7 +7578,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 break;
             }
             case syntax::WordPartKind::ProcessSubstitution:
-                // The pipeline replaces this text with the path of its FIFO.
+                // The pipeline replaces this text with the path of its pipe.
                 fields.process_substitution(prepare_process_substitution(part, source));
                 break;
             case syntax::WordPartKind::Arithmetic:
@@ -7488,12 +7716,26 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             std::string& expanded = prepared.args.back();
             const size_t eq = expanded.find('=');
             if (!config::is_posix_mode() && !command.words.empty() && eq != std::string::npos) {
-                if (word.parts.back().kind == syntax::WordPartKind::ArrayLiteral) {
-                    // The command gets the text of an array literal, as in Bash.
-                    const auto literal = word.parts.back().span;
-                    expanded += source.substr(literal.begin, literal.end - literal.begin);
-                } else if (eq > 1 && expanded[eq - 1] == '+' &&
-                           is_valid_identifier(std::string_view(expanded).substr(0, eq - 1))) {
+                if (const auto* array = array_operand(word, prefix)) {
+                    // The command gets the words of an array literal as text, as in Bash.
+                    expanded += '(';
+                    const char* separator = "";
+                    for (const auto& element :
+                         std::get<syntax::WordPart::Elements>(array->payload)) {
+                        expanded += std::exchange(separator, " ");
+                        for (const auto& part : element.parts) {
+                            if (part.kind == syntax::WordPartKind::Literal) {
+                                expanded +=
+                                    source.substr(part.span.begin, part.span.end - part.span.begin);
+                            } else {
+                                (void)expand_value_part(part, source, false, expanded);
+                            }
+                        }
+                    }
+                    expanded += ')';
+                }
+                if (eq > 1 && expanded[eq - 1] == '+' &&
+                    is_valid_identifier(std::string_view(expanded).substr(0, eq - 1))) {
                     const std::string name = expanded.substr(0, eq - 1);
                     std::string assignment = name + "=";
                     assignment += variable_manager.appended_value(name, expanded.substr(eq + 1));

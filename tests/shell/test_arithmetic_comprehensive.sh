@@ -253,6 +253,11 @@ expect_output "Array elements in arithmetic" \
     'a=(5 6); ((a[1]+=10)); echo $((a[0]*a[1])) ${a[1]}' \
     "80 16"
 
+# x and y use the same cache slot. The inner y compiles at a nesting depth of 256 x runs.
+expect_output "Arithmetic cache keeps an expression that runs 256 levels deep" \
+    'ww=5; n=256; x="((n-=1) > 0 ? x : (y)) + ww"; y="((m-=1) > 0 ? q : (r)) + vw"; echo $((x))' \
+    "1280"
+
 expect_exit "Invalid octal digit is an error" 'echo $((08))' 1
 expect_exit "Unknown operator is an error" 'echo $((1 @ 2))' 1
 expect_exit "Missing operand is an error" 'echo $((1 +))' 1

@@ -482,8 +482,21 @@ bool visit_command_ranges(
             command_end = patterns[pattern_index].span.begin;
         }
         size_t command_start = position;
-        while (command_start < command_end &&
-               std::isspace(static_cast<unsigned char>(analysis[command_start])) != 0) {
+        // A "(" that opens a subshell is an operator, and the command starts after it.
+        // "((" opens an arithmetic command instead.
+        for (;;) {
+            while (command_start < command_end &&
+                   std::isspace(static_cast<unsigned char>(analysis[command_start])) != 0) {
+                ++command_start;
+            }
+            if (command_start >= command_end || analysis[command_start] != '(' ||
+                quotes.quoted(command_start) ||
+                (command_start + 1 < length && analysis[command_start + 1] == '(')) {
+                break;
+            }
+            if (visit_separator) {
+                visit_separator(command_start, {1, true});
+            }
             ++command_start;
         }
 

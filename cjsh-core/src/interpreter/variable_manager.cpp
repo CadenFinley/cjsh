@@ -228,6 +228,7 @@ void VariableManager::set_local_variable(const std::string& name, const std::str
     const bool created = !is_current_local_variable(parsed.name);
     if (created) {
         local_variable_stack.back().try_emplace(parsed.name);
+        inherit_export(parsed.name);
     }
     if (!local_nameref_stack.back().empty() && local_nameref_stack.back().count(parsed.name) != 0) {
         (void)assign_variable(name, value);
@@ -253,10 +254,47 @@ void VariableManager::declare_local_unset(const std::string& name) {
     inherit_export(name);
 }
 
+// A new local has the export attribute of the variable that it hides, as in Bash. The
+// environment has no entry for a hidden array.
 void VariableManager::inherit_export(const std::string& name) {
-    if (cjsh_env::process_env_may_have(name) && getenv(name.c_str()) != nullptr) {
-        mark_local_as_exported(name);
+    const size_t frame = local_variable_stack.size() - 1;
+    const size_t outer = find_local_frame(name, frame);
+    if (outer < local_variable_stack.size()
+            ? is_exported_local(name, outer)
+            : cjsh_env::process_env_may_have(name) && getenv(name.c_str()) != nullptr) {
+        mark_local_as_exported(name, frame);
     }
+}
+
+bool VariableManager::is_exported_local(const std::string& name, size_t frame) const {
+    const auto& exported = exported_locals_stack[frame];
+    return std::find(exported.begin(), exported.end(), name) != exported.end();
+}
+
+// Child processes get no value for a local array, also when it hides an exported variable.
+// Until the first assignment, they get the value of the hidden variable, as in Bash.
+void VariableManager::hide_exported_array(const std::string& name, size_t frame) const {
+    if (frame < local_variable_stack.size() && is_exported_local(name, frame)) {
+        (void)unsetenv(name.c_str());
+    }
+}
+
+// Remove the export attribute of a local and restore the environment that it hides.
+void VariableManager::unexport_local(const std::string& name, size_t frame) {
+    auto& saved = saved_env_stack[frame];
+    const auto binding = std::find_if(saved.begin(), saved.end(),
+                                      [&](const auto& entry) { return entry.first == name; });
+    if (binding == saved.end()) {
+        return;
+    }
+    if (binding->second) {
+        (void)cjsh_env::set_process_env(name.c_str(), binding->second->c_str(), 1);
+    } else {
+        (void)unsetenv(name.c_str());
+    }
+    saved.erase(binding);
+    auto& exported = exported_locals_stack[frame];
+    exported.erase(std::remove(exported.begin(), exported.end(), name), exported.end());
 }
 
 void VariableManager::declare_global_unset(const std::string& name) {
@@ -978,10 +1016,12 @@ bool VariableManager::assign_array_literal(const std::string& name,
             array->clear();
         }
         assign_associative_elements(name, frame, *array, elements);
+        hide_exported_array(name, frame);
         return true;
     }
     assign_indexed_elements(name, frame, prepare_indexed_array(name, local_scope, append),
                             elements);
+    hide_exported_array(name, frame);
     return true;
 }
 
@@ -1078,6 +1118,11 @@ bool VariableManager::declare_array_attribute(const std::string& name, bool asso
                     target["0"] = *scalar->second;
                 }
                 scalars.erase(scalar);
+            } else {
+                inherit_export(name);
+            }
+            if (!target.empty()) {
+                hide_exported_array(name, frame);
             }
             (void)local_nameref_stack[frame].erase(name);
             set_unassigned_attribute(name, frame, target.empty());
@@ -1096,6 +1141,11 @@ bool VariableManager::declare_array_attribute(const std::string& name, bool asso
                 target[0] = *scalar->second;
             }
             scalars.erase(scalar);
+        } else {
+            inherit_export(name);
+        }
+        if (!target.empty()) {
+            hide_exported_array(name, frame);
         }
         (void)local_nameref_stack[frame].erase(name);
         set_unassigned_attribute(name, frame, target.empty());
@@ -1152,10 +1202,18 @@ bool VariableManager::set_nameref(const std::string& name, const std::string& ta
 
     const bool local_scope = !force_global && !local_nameref_stack.empty();
     if (local_scope) {
+        if (!is_current_local_variable(name)) {
+            inherit_export(name);
+        }
         local_nameref_stack.back()[name] = normalized_target;
         (void)local_variable_stack.back().erase(name);
         (void)local_array_stack.back().erase(name);
         (void)local_associative_array_stack.back().erase(name);
+        // The environment gets the name that a reference holds, as in Bash.
+        if (!normalized_target.empty() &&
+            is_exported_local(name, local_variable_stack.size() - 1)) {
+            (void)cjsh_env::set_process_env(name.c_str(), normalized_target.c_str(), 1);
+        }
     } else {
         global_nameref_variables[name] = normalized_target;
         remove_global_scalar_binding(name);
@@ -1225,6 +1283,7 @@ std::string VariableManager::get_nameref_target(const std::string& name) const {
 bool VariableManager::unset_nameref(const std::string& name) {
     const size_t frame = find_local_frame(name);
     if (frame < local_variable_stack.size()) {
+        unexport_local(name, frame);
         return local_nameref_stack[frame].erase(name) > 0;
     }
     return global_nameref_variables.erase(name) > 0;
@@ -1393,9 +1452,13 @@ void VariableManager::declare_local(const std::string& name, bool inherit) {
     if (associative != nullptr) {
         AssociativeArray copy = *associative;
         local_associative_array_stack.back().insert_or_assign(name, std::move(copy));
+        inherit_export(name);
+        hide_exported_array(name, local_variable_stack.size() - 1);
     } else if (indexed != nullptr) {
         IndexedArray copy = *indexed;
         local_array_stack.back().insert_or_assign(name, std::move(copy));
+        inherit_export(name);
+        hide_exported_array(name, local_variable_stack.size() - 1);
     } else {
         declare_local_unset(name);
         if (value) {
@@ -1418,19 +1481,7 @@ bool VariableManager::unset_local_variable(const std::string& name) {
     } else {
         (void)local_variable_stack[frame].erase(name);
     }
-    auto& saved = saved_env_stack[frame];
-    const auto binding = std::find_if(saved.begin(), saved.end(),
-                                      [&](const auto& entry) { return entry.first == name; });
-    if (binding != saved.end()) {
-        if (binding->second) {
-            (void)cjsh_env::set_process_env(name.c_str(), binding->second->c_str(), 1);
-        } else {
-            (void)unsetenv(name.c_str());
-        }
-        saved.erase(binding);
-        auto& exported = exported_locals_stack[frame];
-        exported.erase(std::remove(exported.begin(), exported.end(), name), exported.end());
-    }
+    unexport_local(name, frame);
     (void)local_array_stack[frame].erase(name);
     (void)local_associative_array_stack[frame].erase(name);
     (void)local_nameref_stack[frame].erase(name);
@@ -1534,18 +1585,20 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
 
 void VariableManager::mark_local_as_exported(const std::string& name) {
     const size_t frame = find_local_frame(name);
-    if (frame == local_variable_stack.size()) {
-        return;
+    if (frame < local_variable_stack.size()) {
+        mark_local_as_exported(name, frame);
     }
-    auto& exported = exported_locals_stack[frame];
-    if (std::find(exported.begin(), exported.end(), name) != exported.end()) {
+}
+
+void VariableManager::mark_local_as_exported(const std::string& name, size_t frame) {
+    if (is_exported_local(name, frame)) {
         return;
     }
     // Raw getenv here: variable manager mirrors process env.
     const char* old_value = getenv(name.c_str());
     (void)saved_env_stack[frame].emplace_back(
         name, old_value == nullptr ? std::nullopt : std::optional<std::string>{old_value});
-    exported.push_back(name);
+    exported_locals_stack[frame].push_back(name);
 }
 
 size_t VariableManager::saved_export_count() const {
@@ -1567,22 +1620,29 @@ void VariableManager::correct_saved_export(const std::string& name, size_t first
 
 bool VariableManager::is_exported(const std::string& name) const {
     const size_t frame = find_local_frame(name);
-    if (frame < exported_locals_stack.size()) {
-        const auto& exported = exported_locals_stack[frame];
-        if (std::find(exported.begin(), exported.end(), name) != exported.end()) {
-            return true;
-        }
+    if (frame < local_variable_stack.size()) {
+        return is_exported_local(name, frame);
     }
     // Raw getenv here: variable manager mirrors process env.
     return cjsh_env::is_marked_exported(name) ||
            (cjsh_env::process_env_may_have(name) && getenv(name.c_str()) != nullptr);
 }
 
-void VariableManager::clear_export(const std::string& name) {
-    const size_t frame = find_local_frame(name);
-    if (frame < exported_locals_stack.size()) {
-        auto& exported = exported_locals_stack[frame];
-        exported.erase(std::remove(exported.begin(), exported.end(), name), exported.end());
+void VariableManager::clear_export(const std::string& name, bool force_global) {
+    const size_t frame = force_global ? local_variable_stack.size() : find_local_frame(name);
+    if (frame < local_variable_stack.size()) {
+        unexport_local(name, frame);
+        return;
+    }
+    // The first exported local that hides the global saved the environment value of the global.
+    for (auto& saved : saved_env_stack) {
+        const auto binding = std::find_if(saved.begin(), saved.end(),
+                                          [&](const auto& entry) { return entry.first == name; });
+        if (binding != saved.end()) {
+            binding->second = std::nullopt;
+            cjsh_env::forget_exported(name);
+            return;
+        }
     }
     cjsh_env::unmark_exported(name);
 }
@@ -2182,10 +2242,8 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
     if (is_valid_identifier(trimmed)) {
         const std::string var_name(trimmed);
         const auto lookup = find_plain_scalar_ptr(var_name);
-        if (lookup.resolved) {
-            if (lookup.value == nullptr || lookup.value->empty()) {
-                return 0;
-            }
+        // The evaluator reports an unset name when set -u is on.
+        if (lookup.resolved && lookup.value != nullptr) {
             const std::string_view raw = trim_ascii_view(*lookup.value);
             if (raw.empty()) {
                 return 0;
@@ -2290,7 +2348,12 @@ std::string VariableManager::join_associative_keys(const AssociativeArray& array
 }
 
 size_t VariableManager::find_local_frame(const std::string& name) const {
-    for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {
+    return find_local_frame(name, local_variable_stack.size());
+}
+
+// Search the frames below LIMIT.
+size_t VariableManager::find_local_frame(const std::string& name, size_t limit) const {
+    for (size_t depth = limit; depth > 0; --depth) {
         const size_t frame = depth - 1;
         if ((!local_variable_stack[frame].empty() &&
              local_variable_stack[frame].count(name) != 0) ||
@@ -2405,6 +2468,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         if (local_associative != nullptr) {
             auto& elem = (*local_associative)["0"];
             elem = transform_assigned_value(name, frame, elem, value, append);
+            hide_exported_array(name, frame);
             return true;
         }
 
@@ -2412,6 +2476,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         if (local_array != nullptr) {
             auto& elem = (*local_array)[0];
             elem = transform_assigned_value(name, frame, elem, value, append);
+            hide_exported_array(name, frame);
             return true;
         }
 
@@ -2491,6 +2556,7 @@ VariableManager::IndexedArray& VariableManager::prepare_indexed_array(const std:
             }
             scalars.erase(scalar);
         }
+        hide_exported_array(name, frame);
     } else if (!keep_existing_values || has_global_scalar_binding(name)) {
         if (keep_existing_values) {
             target.emplace(0, get_global_scalar_value(name));
@@ -2534,6 +2600,7 @@ bool VariableManager::assign_array_element_value(const std::string& name,
         }
         auto& elem = (*associative)[key];
         elem = transform_assigned_value(name, frame, elem, value, append);
+        hide_exported_array(name, frame);
         return true;
     }
 
@@ -2547,6 +2614,7 @@ bool VariableManager::assign_array_element_value(const std::string& name,
         array != nullptr ? *array : prepare_indexed_array(name, local_scope, true);
     auto& elem = target[*index];
     elem = transform_assigned_value(name, frame, elem, value, append);
+    hide_exported_array(name, frame);
     return true;
 }
 

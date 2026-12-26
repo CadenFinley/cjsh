@@ -226,6 +226,14 @@ else
     fail_test "empty in list should be rejected, exit=$exit_code got: '$output'"
 fi
 
+echo "Test select reads only its own line"
+output=$(printf '1\\\n\nhello\nworld\n' | "$CJSH_PATH" -c 'select v in a b; do break; done 2>/dev/null; read y; z=$(head -n 1); printf "%s:%s:%s:%s\n" "$v" "$REPLY" "$y" "$z"' 2>&1)
+if [ "$output" = "a:1:hello:world" ]; then
+    pass_test "select reads only its own line"
+else
+    fail_test "select reads only its own line, got: '$output'"
+fi
+
 if [ $TESTS_FAILED -eq 0 ]; then
     echo "All select command tests passed!"
     exit 0

@@ -62,6 +62,10 @@ struct SessionHistoryState {
     std::vector<std::string> entries;
     size_t appended_count = 0;
     size_t read_file_lines = 0;
+    // The editor saves native entries itself. Native history -a FILE uses this list.
+    std::vector<std::string> native_added;
+    size_t native_appended_count = 0;
+    size_t native_read_file_lines = 0;
 };
 
 SessionHistoryState& session_history() {
@@ -94,17 +98,60 @@ bool write_history_file(const std::string& path, std::string_view content, bool 
     return write_result.is_ok();
 }
 
-std::vector<std::string> load_entries_from_path(const std::string& path) {
-    if (path.empty()) {
-        return {};
+// Write ENTRIES from BEGIN to TARGET, one per line. APPEND_MODE adds to the file.
+int write_history_entries(const std::string& target, const std::vector<std::string>& entries,
+                          size_t begin, bool append_mode) {
+    std::string payload;
+    for (size_t i = begin; i < entries.size(); ++i) {
+        payload += entries[i];
+        payload.push_back('\n');
     }
-    auto read_result = cjsh_filesystem::read_file_content(path, true);
-    if (read_result.is_error()) {
-        return {};
+    if (append_mode && payload.empty()) {
+        return 0;
     }
-    // These files have the format of bash: plain lines, with an optional #TIME line before each.
+    if (!write_history_file(target, payload, append_mode)) {
+        print_error(
+            {ErrorType::RUNTIME_ERROR, "history", "cannot write history file: " + target, {}});
+        return 1;
+    }
+    return 0;
+}
+
+// Native history -a and -w. Without FILE, or with the history file itself, they write nothing.
+// The editor saves each entry when it adds the entry, and its list can be shorter than the file.
+int write_native_history(const std::vector<std::string>& args) {
+    if (args.size() > 3) {
+        print_error({ErrorType::INVALID_ARGUMENT, "history", "too many arguments", {}});
+        return 2;
+    }
+    auto& state = session_history();
+    if (config::history_enabled && !cjsh_filesystem::g_user_home_path().empty()) {
+        cjsh_filesystem::initialize_history_storage();
+    }
+    const auto& path = cjsh_filesystem::g_cjsh_history_path();
+    std::error_code error;
+    const bool to_other_file =
+        args.size() == 3 && !std::filesystem::equivalent(args[2], path, error);
+    if (args[1] == "-w") {
+        return to_other_file
+                   ? write_history_entries(
+                         args[2], history_file_utils::read_history_entries(path.string()), 0, false)
+                   : 0;
+    }
+    const int status = to_other_file ? write_history_entries(args[2], state.native_added,
+                                                             state.native_appended_count, true)
+                                     : 0;
+    if (status == 0) {
+        state.native_appended_count = state.native_added.size();
+    }
+    return status;
+}
+
+// Files that the user names have the format of bash: plain lines, with an optional #TIME line
+// before each.
+std::vector<std::string> parse_plain_entries(const std::string& content) {
     std::vector<std::string> entries;
-    std::istringstream stream(read_result.value());
+    std::istringstream stream(content);
     for (std::string line; std::getline(stream, line);) {
         const bool timestamp = line.size() > 1 && line[0] == '#' &&
                                std::isdigit(static_cast<unsigned char>(line[1])) != 0;
@@ -113,6 +160,38 @@ std::vector<std::string> load_entries_from_path(const std::string& path) {
         }
     }
     return entries;
+}
+
+// Native history -r FILE and -n FILE add the entries of FILE to the editor history.
+// -n skips the entries that an earlier -r or -n read. As in bash, an unreadable FILE
+// gives status 1.
+int read_native_history_file(const std::vector<std::string>& args) {
+    if (args.size() > 3) {
+        print_error({ErrorType::INVALID_ARGUMENT, "history", "too many arguments", {}});
+        return 2;
+    }
+    auto read_result = cjsh_filesystem::read_file_content(args[2], true);
+    if (read_result.is_error()) {
+        return 1;
+    }
+    const auto loaded = parse_plain_entries(read_result.value());
+    auto& state = session_history();
+    const size_t start =
+        args[1] == "-n" ? std::min(state.native_read_file_lines, loaded.size()) : 0;
+    for (size_t i = start; i < loaded.size(); ++i) {
+        ic_history_add(loaded[i].c_str());
+    }
+    state.native_read_file_lines = loaded.size();
+    return 0;
+}
+
+std::vector<std::string> load_entries_from_path(const std::string& path) {
+    if (path.empty()) {
+        return {};
+    }
+    auto read_result = cjsh_filesystem::read_file_content(path, true);
+    return read_result.is_error() ? std::vector<std::string>{}
+                                  : parse_plain_entries(read_result.value());
 }
 
 // Read the operand of history -d in Bash mode: N, -N, or a range of them. An operand below zero
@@ -140,6 +219,10 @@ std::optional<std::pair<size_t, size_t>> parse_delete_range(const std::string& t
 }
 
 }  // namespace
+
+void history_command_record_entry(const std::string& entry) {
+    session_history().native_added.push_back(entry);
+}
 
 std::vector<std::string> history_command_get_entries() {
     return session_history().entries;
@@ -197,53 +280,16 @@ int history_command(const std::vector<std::string>& args) {
                         entry += args[i];
                     }
                     if (!entry.empty()) {
+                        history_command_record_entry(entry);
                         ic_history_add(entry.c_str());
                     }
                     return 0;
                 }
-                const bool file_option = opt == "-a" || opt == "-w" || opt == "-r" || opt == "-n";
-                if (file_option && args.size() > 3) {
-                    print_error({ErrorType::INVALID_ARGUMENT, "history", "too many arguments", {}});
-                    return 2;
-                }
-                if (file_option && args.size() == 3) {
-                    if (opt == "-w") {
-                        const auto& path = cjsh_filesystem::g_cjsh_history_path();
-                        // The editor saves each line at once. A copy of its list would remove the
-                        // older records of the file.
-                        std::error_code error;
-                        if (std::filesystem::equivalent(args[2], path, error)) {
-                            return 0;
-                        }
-                        std::string payload;
-                        for (const auto& entry :
-                             history_file_utils::read_history_entries(path.string())) {
-                            payload += entry + '\n';
-                        }
-                        if (write_history_file(args[2], payload)) {
-                            return 0;
-                        }
-                        print_error({ErrorType::RUNTIME_ERROR,
-                                     "history",
-                                     "cannot write history file: " + args[2],
-                                     {}});
-                        return 1;
-                    }
-                    if (opt == "-r") {
-                        for (const auto& entry : load_entries_from_path(args[2])) {
-                            ic_history_add(entry.c_str());
-                        }
-                        return 0;
-                    }
-                    // The editor saves each line at once, so no line of this list is new.
-                    print_error({ErrorType::INVALID_ARGUMENT,
-                                 "history",
-                                 opt + ": an interactive shell does not accept a file here",
-                                 {}});
-                    return 1;
-                }
                 if (opt == "-a" || opt == "-w") {
-                    return 0;
+                    return write_native_history(args);
+                }
+                if ((opt == "-r" || opt == "-n") && args.size() > 2) {
+                    return read_native_history_file(args);
                 }
                 if (opt == "-r" || opt == "-n") {
                     if (config::history_enabled && !cjsh_filesystem::g_user_home_path().empty()) {
@@ -414,27 +460,16 @@ int history_command(const std::vector<std::string>& args) {
                     return 0;
                 }
                 const bool append_mode = (opt == "-a");
-                const size_t begin_idx = append_mode ? state.appended_count : 0;
-                std::string payload;
-                for (size_t i = begin_idx; i < state.entries.size(); ++i) {
-                    payload += state.entries[i];
-                    payload.push_back('\n');
+                const int status = write_history_entries(
+                    target, state.entries, append_mode ? state.appended_count : 0, append_mode);
+                if (status == 0) {
+                    // history -n does not read these lines again.
+                    state.read_file_lines = (append_mode ? state.read_file_lines : 0) +
+                                            state.entries.size() -
+                                            (append_mode ? state.appended_count : 0);
+                    state.appended_count = state.entries.size();
                 }
-                if (append_mode && payload.empty()) {
-                    return 0;
-                }
-                if (!write_history_file(target, payload, append_mode)) {
-                    print_error({ErrorType::RUNTIME_ERROR,
-                                 "history",
-                                 "cannot write history file: " + target,
-                                 {}});
-                    return 1;
-                }
-                // history -n does not read these lines again.
-                state.read_file_lines =
-                    (append_mode ? state.read_file_lines : 0) + state.entries.size() - begin_idx;
-                state.appended_count = state.entries.size();
-                return 0;
+                return status;
             }
             if (opt == "-r" || opt == "-n") {
                 if (args.size() > 3) {

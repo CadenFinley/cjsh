@@ -43,14 +43,42 @@
 namespace completion_context {
 namespace {
 
+// NAME=, NAME+=, NAME[subscript]= and NAME[subscript]+= are prefix assignments.
 bool is_assignment(const std::string& word) {
-    const std::size_t equals = word.find('=');
-    return equals != std::string::npos &&
-           is_valid_identifier(std::string_view(word).substr(0, equals));
+    std::size_t end = 0;
+    while (end < word.size() && is_valid_identifier_char(word[end])) {
+        ++end;
+    }
+    if (!is_valid_identifier(std::string_view(word).substr(0, end))) {
+        return false;
+    }
+    if (end < word.size() && word[end] == '[') {
+        std::size_t depth = 0;
+        for (; end < word.size(); ++end) {
+            depth += word[end] == '[' ? 1 : 0;
+            if (word[end] == ']' && --depth == 0) {
+                break;
+            }
+        }
+        if (end == word.size()) {
+            return false;
+        }
+        ++end;
+    }
+    if (end < word.size() && word[end] == '+') {
+        ++end;
+    }
+    return end < word.size() && word[end] == '=';
 }
 
 bool is_control_operator(char ch) {
     return ch == '|' || ch == '&' || ch == ';' || ch == '\n' || ch == '\r';
+}
+
+// A "(" at the start of a word opens a subshell, so a new command follows it.
+// "((" opens an arithmetic command, and "$(", "<(" or "a=(" are inside a word.
+bool opens_subshell(const std::string& input, std::size_t index, std::size_t cursor) {
+    return input[index] == '(' && (index + 1 >= cursor || input[index + 1] != '(');
 }
 
 void finish_word(CommandLineContext& context, Word& word, bool& word_active) {
@@ -82,7 +110,8 @@ void tokenize_active_segment(const std::string& input, std::size_t cursor,
         char ch = input[index];
         const bool unquoted = !quotes.quoted(index);
 
-        if (unquoted && is_control_operator(ch)) {
+        if (unquoted &&
+            (is_control_operator(ch) || (!word_active && opens_subshell(input, index, cursor)))) {
             finish_word(context, word, word_active);
 
             std::size_t operator_length = 1;

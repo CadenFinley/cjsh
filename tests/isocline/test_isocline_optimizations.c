@@ -1048,7 +1048,7 @@ static bool test_history_fuzzy_top_matches(void) {
         ssize_t pos = 0;
         ssize_t len = 0;
         int score = ic_fuzzy_match_score(entry->command, "gt", &pos, &len, true);
-        if (score >= 0) {
+        if (score != IC_FUZZY_NO_MATCH) {
             all[all_count++] = (history_match_t){offset, score + (int)(offset / 10), pos, len};
         }
     }

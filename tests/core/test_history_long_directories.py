@@ -128,6 +128,35 @@ class HistoryLongDirectoryTests(unittest.TestCase):
         self.assertEqual(len(self.headers_for("echo old-marker")), 1)
         self.assertIn(f"cwd={cwd}", self.headers_for("echo old-marker")[0])
 
+    def test_history_append_file_gets_session_entries(self) -> None:
+        # history -a FILE appends the entries of this session that no earlier -a wrote.
+        self.history_file.parent.mkdir(parents=True)
+        self.history_file.write_text("echo old-marker\n", encoding="utf-8")
+        target = self.root / "appended"
+        append = f"history -a {shlex.quote(str(target))}"
+        self.run_session(["echo first-new", append, "echo second-new", append])
+        self.assertEqual(
+            target.read_text(encoding="utf-8").splitlines(),
+            ["echo first-new", append, "echo second-new"],
+        )
+
+    def test_history_read_file_adds_entries(self) -> None:
+        # history -r FILE adds every entry of FILE, and -n FILE adds only the new ones.
+        source = self.root / "source"
+        source.write_text("#1700000000\necho read-one\necho read-two\\n\n", encoding="utf-8")
+        name = shlex.quote(str(source))
+        copy = self.root / "copy"
+        self.run_session(
+            [f"history -r {name}", f"printf 'echo read-three\\n' >> {name}", f"history -n {name}",
+             f"history -w {shlex.quote(str(copy))}"]
+        )
+        # The files keep a backslash as it is, so -r reads what -w wrote.
+        self.assertIn("echo read-two\\n", copy.read_text(encoding="utf-8").splitlines())
+        commands = self.history_commands()
+        self.assertEqual(commands.count("echo read-one"), 1, commands)
+        self.assertEqual(commands.count("echo read-three"), 1, commands)
+        self.assertLess(commands.index("echo read-one"), commands.index("echo read-three"))
+
     def test_oversized_histsize_does_not_rewrite_ignored_commands(self) -> None:
         session = IdleHookSession(self.binary, str(self.home), editor_args=EDITOR_ARGS)
         try:

@@ -568,8 +568,12 @@ ic_private bool term_is_interactive(const term_t* term) {
 
     const char* eterm = getenv("TERM");
     debug_msg("term: TERM=%s\n", eterm);
-    if (eterm != NULL && (strstr("dumb|DUMB|cons25|CONS25|emacs|EMACS", eterm) != NULL)) {
-        return false;
+    // These terminals do not support line editing. Compare the whole name.
+    static const char* const unsupported[] = {"dumb", "cons25", "emacs"};
+    for (size_t i = 0; eterm != NULL && i < sizeof(unsupported) / sizeof(unsupported[0]); i++) {
+        if (ic_stricmp(eterm, unsupported[i]) == 0) {
+            return false;
+        }
     }
 
     return true;

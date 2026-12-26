@@ -324,6 +324,23 @@ if [ "$FC_STATUS" -eq 7 ] && [ -n "$FC_TEMP_FILE" ] && [ ! -e "$FC_TEMP_FILE" ];
 else
     fail_test "fc editor failure cleanup (status=$FC_STATUS)"
 fi
+if [ "$(id -u)" -ne 0 ]; then
+    cat > "$FC_EDITOR" <<'EOF'
+#!/bin/sh
+dirname "$1" > "$FC_PATH_RECORD"
+chmod 500 "$(dirname "$1")"
+exit 7
+EOF
+    OUT=$(FCEDIT="$FC_EDITOR" FC_PATH_RECORD="$FC_PATH_RECORD" HOME="$FC_TEST_DIR/home" \
+        "$CJSH_PATH" --no-source --no-history -c "fc -c 'printf unused'" 2>&1)
+    FC_STATUS=$?
+    chmod 700 "$(cat "$FC_PATH_RECORD")"
+    if [ "$FC_STATUS" -eq 7 ] && [ -z "$OUT" ]; then
+        pass_test "fc keeps the editor status when it cannot remove its temporary file"
+    else
+        fail_test "fc with an unremovable temporary file (status=$FC_STATUS, out='$OUT')"
+    fi
+fi
 cat > "$FC_EDITOR" <<'EOF'
 #!/bin/sh
 cp "$1" "$FC_PATH_RECORD" && : > "$1"
@@ -337,6 +354,30 @@ else
 fi
 rm -rf "$FC_TEST_DIR"
 
+# Native history -w FILE writes the listed history, and history -a FILE appends only
+# the entries that this session added since the last -a. The saved history stays.
+HIST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-history-file.XXXXXX")
+mkdir "$HIST_DIR/home"
+printf 'old one\nold two\n' >"$HIST_DIR/saved"
+if OUT=$(HOME="$HIST_DIR/home" CJSH_HISTORY_FILE="$HIST_DIR/saved" "$CJSH_PATH" --no-config -c \
+    'history -w "$1/w" && history -s new entry && history -a "$1/a" && history -a "$1/a" &&
+     history -s second && history -a "$1/a" && history -a && history -w' cjsh "$HIST_DIR" 2>&1) &&
+    [ -z "$OUT" ] && [ "$(cat "$HIST_DIR/w")" = "$(printf 'old one\nold two')" ] &&
+    [ "$(cat "$HIST_DIR/a")" = "$(printf 'new entry\nsecond')" ] &&
+    [ "$(cat "$HIST_DIR/saved")" = "$(printf 'old one\nold two')" ]; then
+    pass_test "history -w FILE and history -a FILE write the history"
+else
+    fail_test "history -w/-a FILE (out='$OUT', w='$(cat "$HIST_DIR/w" 2>&1)', a='$(cat "$HIST_DIR/a" 2>&1)')"
+fi
+OUT=$(HOME="$HIST_DIR/home" CJSH_HISTORY_FILE="$HIST_DIR/saved" "$CJSH_PATH" --no-config -c \
+    'history -w "$1/missing/w"' cjsh "$HIST_DIR" 2>&1)
+if [ "$?" -eq 1 ] && printf '%s' "$OUT" | grep -q "cannot write history file"; then
+    pass_test "history -w reports a file that it cannot write"
+else
+    fail_test "history -w to a missing directory (got '$OUT')"
+fi
+rm -rf "$HIST_DIR"
+
 OUT=$("$CJSH_PATH" -c "help" 2>/dev/null)
 if [ -z "$OUT" ]; then
     fail_test "help command should return help text"
@@ -344,6 +385,22 @@ if [ -z "$OUT" ]; then
 else
     pass_test "help command"
 fi
+
+# help NAME prints the usage of each builtin and does not run it, in every dialect
+# that has help. help exit must not exit, and help cd must not change directory.
+HELP_DIR=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cjsh-help.XXXXXX")" && pwd)
+for dialect in cjsh bash; do
+    for name in $("$CJSH_PATH" --no-config -c 'compgen -b'); do
+        OUT=$(cd "$HELP_DIR" && "$CJSH_PATH" --no-config --dialect "$dialect" \
+            -c 'help "$1" </dev/null; echo "alive=$? $PWD"' cjsh "$name" 2>&1)
+        case $OUT in
+            Usage:*"alive=0 $HELP_DIR") ;;
+            *) fail_test "$dialect help $name printed '$(printf '%s' "$OUT" | tail -n 3)'" ;;
+        esac
+    done
+done
+pass_test "help NAME prints usage without running the builtin"
+rm -rf "$HELP_DIR"
 
 OUT=$("$CJSH_PATH" -c "CMD='echo hello'; eval \$CMD")
 if [ "$OUT" != "hello" ]; then
@@ -982,6 +1039,23 @@ if OUT=$(HOME="$GEN_TMP" CJSH_CONFIG_HOME="$GEN_TMP/cfg" "$CJSH_PATH" --no-confi
     pass_test "cjshopt generate-rc --alt --force overwrites the existing file"
 else
     fail_test "cjshopt generate-rc --alt --force reported '$OUT'"
+fi
+
+if [ "$(id -u)" -ne 0 ]; then
+    mkdir "$GEN_TMP/locked"
+    chmod 000 "$GEN_TMP/locked"
+    OUT=$(HOME="$GEN_TMP" CJSH_CONFIG_HOME="$GEN_TMP/locked/cfg" "$CJSH_PATH" --no-config -c '
+    cjshopt generate-rc --alt
+    echo "status=$?"
+' 2>&1)
+    chmod 700 "$GEN_TMP/locked"
+    if printf '%s\n' "$OUT" | grep -Fq 'locked/cfg/.cjshrc: Permission denied' &&
+        printf '%s\n' "$OUT" | grep -Fxq 'status=1' &&
+        ! printf '%s\n' "$OUT" | grep -Fq 'filesystem error'; then
+        pass_test "cjshopt generate-rc reports a target it cannot inspect"
+    else
+        fail_test "cjshopt generate-rc with a locked target reported '$OUT'"
+    fi
 fi
 rm -rf "$GEN_TMP"
 

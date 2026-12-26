@@ -840,8 +840,9 @@ std::string AliasExpander::run(const std::string& source) {
 
 }  // namespace
 
-std::string Parser::expand_aliases(const std::string& source) const {
-    if (aliases.empty() || (shell && !shell->get_shell_option(ShellOption::ExpandAliases))) {
+std::string Parser::expand_aliases(const std::string& source, bool require_option) const {
+    if (aliases.empty() ||
+        (require_option && shell && !shell->get_shell_option(ShellOption::ExpandAliases))) {
         return source;
     }
     // Bash reads the body of a command substitution again when the body runs, so the bash

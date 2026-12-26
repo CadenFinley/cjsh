@@ -74,6 +74,7 @@
 #include "exit_command.h"
 #include "external_sub_completions.h"
 #include "grammar_rules.h"
+#include "history_command.h"
 #include "interpreter.h"
 #include "interpreter_utils.h"
 #include "job_control.h"
@@ -105,6 +106,22 @@ std::chrono::steady_clock::time_point& startup_begin_time() {
 namespace {
 
 bool last_prompt_started_with_newline = false;
+
+// ignoreeof counts consecutive EOFs. As in bash, a line that parses to a command
+// resets the count, and a blank line, a comment, or an unfinished command does not.
+int consecutive_eof_count = 0;
+
+bool line_has_command(const std::string& line) {
+    // the parser keeps a view of its source, so the source must outlive it.
+    const std::string source = line + "\n";
+    try {
+        syntax::Parser parser(source,
+                              syntax::with_runtime_extensions(syntax::current_grammar_rules()));
+        return parser.next_complete_command().has_value();
+    } catch (const syntax::SyntaxError&) {
+        return false;
+    }
+}
 
 void refresh_command_palette_entries();
 
@@ -251,6 +268,7 @@ CommandProcessResult process_command_line(const std::string& command) {
                         {"ms", "0"},
                         {"cwd", command_directory.c_str()},
                     };
+                    history_command_record_entry(expanded_command);
                     ic_history_add_with_metadata(expanded_command.c_str(), metadata,
                                                  sizeof(metadata) / sizeof(metadata[0]));
                 }
@@ -258,6 +276,10 @@ CommandProcessResult process_command_line(const std::string& command) {
                 return {cjsh_env::exit_requested(), 0};
             }
         }
+    }
+
+    if (line_has_command(expanded_command)) {
+        consecutive_eof_count = 0;
     }
 
     if (config::is_bash_mode() && config::prompt_vars_enabled && !config::secure_mode) {
@@ -310,6 +332,7 @@ CommandProcessResult process_command_line(const std::string& command) {
             {"ms", elapsed_ms_str.c_str()},
             {"cwd", command_directory.c_str()},
         };
+        history_command_record_entry(expanded_command);
         ic_history_add_with_metadata(expanded_command.c_str(), metadata,
                                      sizeof(metadata) / sizeof(metadata[0]));
     }
@@ -494,7 +517,6 @@ std::optional<std::string> get_next_command() {
                 ic_free(input);
             }
             if (shell->get_shell_option(ShellOption::Ignoreeof)) {
-                static int consecutive_eof_count = 0;
                 long max_eof = 10;
                 if (cjsh_env::shell_variable_is_set("IGNOREEOF")) {
                     const std::string val = cjsh_env::get_shell_variable_value("IGNOREEOF");

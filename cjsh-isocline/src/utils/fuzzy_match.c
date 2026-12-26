@@ -85,7 +85,7 @@ ic_private bool ic_fuzzy_find_substring(const char* haystack, const char* needle
 ic_private int ic_fuzzy_match_score(const char* entry, const char* query, ssize_t* match_pos,
                                     ssize_t* match_len, bool case_sensitive) {
     if (entry == NULL || query == NULL || query[0] == '\0') {
-        return -1;
+        return IC_FUZZY_NO_MATCH;
     }
 
     const char* e = entry;
@@ -93,7 +93,7 @@ ic_private int ic_fuzzy_match_score(const char* entry, const char* query, ssize_
     if (case_sensitive) {
         e = strchr(entry, *q);
         if (e == NULL) {
-            return -1;
+            return IC_FUZZY_NO_MATCH;
         }
     }
     ssize_t first_match = -1;
@@ -126,12 +126,8 @@ ic_private int ic_fuzzy_match_score(const char* entry, const char* query, ssize_
                 score += 10;
             }
 
-            if (case_sensitive) {
-                if (*e == *q) {
-                    score += 2;
-                }
-            } else {
-                score += 2;
+            if (*e == *q) {
+                score += 2;  // the same case ranks first in a case-insensitive search
             }
 
             q++;
@@ -151,7 +147,7 @@ ic_private int ic_fuzzy_match_score(const char* entry, const char* query, ssize_
     }
 
     if (*q != '\0') {
-        return -1;
+        return IC_FUZZY_NO_MATCH;
     }
 
     score += max_consecutive * 3;

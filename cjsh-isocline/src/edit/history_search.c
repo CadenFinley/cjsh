@@ -392,7 +392,7 @@ ic_private bool history_snapshot_fuzzy_search(const history_t* h, const history_
             int score =
                 ic_fuzzy_match_score(entry->command, effective_query, &mpos, &mlen, case_sensitive);
 
-            if (score >= 0) {
+            if (score != IC_FUZZY_NO_MATCH) {
                 score += (int)(offset / 10);
 
                 const history_match_t match = {

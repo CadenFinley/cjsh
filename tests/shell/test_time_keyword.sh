@@ -80,6 +80,17 @@ check "time without a command" "T
 0
 T
 1" 'TIMEFORMAT=T; time; echo $?; ! time; echo $?'
+check "time -- selects the POSIX format" "a
+real N.NN
+user N.NN
+sys N.NN
+real N.NN
+user N.NN
+sys N.NN" '{ TIMEFORMAT=T; time -- echo a; time --; } 2>&1 | sed "s/[0-9]/N/g"'
+check "a repeated time reports once" "a
+T
+T
+0" 'TIMEFORMAT=T; time time echo a; time ! time false; echo $?'
 check "time measures builtins in the shell" "T
 5
 T

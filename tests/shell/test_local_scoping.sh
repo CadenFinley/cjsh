@@ -377,6 +377,67 @@ else
     fail_test "local invalid array element assignment (got '$ERR')"
 fi
 
+# A local that shadows an exported variable is exported, as in bash and dash.
+OUT=$("$CJSH_PATH" --no-config -c 'export Y=1; f() { local Y=2; printenv Y; }; f; printenv Y
+g() { local Y; printenv Y; Y=3; printenv Y; }; g; printenv Y' 2>&1)
+if [ "$OUT" = "$(printf '2\n1\n1\n3\n1')" ]; then
+    pass_test "a local that shadows an exported variable goes to child processes"
+else
+    fail_test "local shadowing an exported variable (got '$OUT')"
+fi
+
+# As in bash, a local array hides the exported variable, also from a called function.
+OUT=$("$CJSH_PATH" --no-config -c 'export P=1; child() { sh -c "echo \${P-unset}"; }
+a() { local -a P=(q); child; }; a; child
+b() { local -A P=([k]=q); child; }; b; child
+c() { local -a P; child; P[2]=q; child; }; c; child
+d() { local P=x; child; P=(q); child; }; d; child
+e() { local P=(q); g; child; }; g() { local P=z; child; }; e; child' 2>&1 | tr '\n' ' ')
+if [ "$OUT" = "unset 1 unset 1 1 unset 1 x unset 1 z unset 1 " ]; then
+    pass_test "a local array hides an exported variable from child processes"
+else
+    fail_test "local array shadowing an exported variable (got '$OUT')"
+fi
+
+# As in bash, a local that loses the export attribute does not get it back.
+OUT=$("$CJSH_PATH" --no-config -c 'export P=1; child() { sh -c "echo \${P-unset}"; }
+a() { local P=2; unset P; P=3; child; }; a
+b() { local P=2; export -n P; child; P=3; child; }; b
+c() { local P=2; declare +x P; P=3; child; export P; child; }; c; child' 2>&1 | tr '\n' ' ')
+if [ "$OUT" = "1 1 1 1 3 1 " ]; then
+    pass_test "unset, export -n, and declare +x stop the export of a local"
+else
+    fail_test "unexported local (got '$OUT')"
+fi
+
+# As in bash, declare -g +x changes the hidden global, and a reference exports its target name.
+OUT=$("$CJSH_PATH" --dialect=bash --no-config -c 'export P=1 Q=1; child() { sh -c "echo \${P-unset}\${Q-unset}"; }
+a() { local P=2; declare -g +x P; child; }; a; child
+b() { local -n Q=R; child; unset -n Q; child; }; b; child
+c() { local Q=2; export -n Q; declare -p Q; }; c' 2>&1 | tr '\n' ' ')
+if [ "$OUT" = '21 unset1 unsetR unset1 unset1 declare -- Q="2" ' ]; then
+    pass_test "declare -g +x, a reference, and declare -p use the export of each scope"
+else
+    fail_test "export attribute of each scope (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" --no-config -c 'f() { local -a P+=(x); echo "${#P[@]}:${P[0]}"; }; f' 2>&1)
+if [ "$OUT" = "1:x" ]; then
+    pass_test "an append creates a local array without an empty element"
+else
+    fail_test "append to a new local array (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" --no-config -c 'uname >/dev/null
+f() { local PATH=/nonexistent; uname >/dev/null 2>&1 && echo found || echo notfound; }; f
+g() { local PATH; PATH=/nonexistent; uname >/dev/null 2>&1 && echo found || echo notfound; }; g
+uname >/dev/null && echo restored' 2>&1)
+if [ "$OUT" = "$(printf 'notfound\nnotfound\nrestored')" ]; then
+    pass_test "a local PATH changes command lookup"
+else
+    fail_test "local PATH command lookup (got '$OUT')"
+fi
+
 echo ""
 echo "Local Variable Scoping Tests Summary:"
 echo "Passed: $TESTS_PASSED"

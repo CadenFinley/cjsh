@@ -40,6 +40,7 @@
 #endif
 #include <paths.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/select.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -106,6 +107,27 @@ using exec_internal::flush_standard_streams_before_fork;
 using exec_internal::signal_substitutions;
 
 namespace {
+
+// Copy FD with close-on-exec to the highest free descriptor below 256, as bash does.
+// A command can then open any lower descriptor, such as with exec 4<file, without
+// replacing the copy.
+int save_fd_high(int fd) {
+    int top = 256;
+    struct rlimit limit{};
+    if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur < static_cast<rlim_t>(top)) {
+        top = static_cast<int>(limit.rlim_cur);
+    }
+    for (int candidate = top - 1; candidate >= 10; --candidate) {
+        if (fcntl(candidate, F_GETFD) == -1 && errno == EBADF) {
+            const int copy = fcntl(fd, F_DUPFD_CLOEXEC, candidate);
+            if (copy != -1) {
+                return copy;
+            }
+            break;
+        }
+    }
+    return fcntl(fd, F_DUPFD_CLOEXEC, 10);
+}
 
 // Flush the C++ and C standard streams. When a write failed, as to a closed stdout,
 // drop the unwritten bytes and clear the error state, so later output still works.
@@ -2931,8 +2953,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             jobs.emplace(foreground_job_id, fg_job);
         }
         if (lastpipe_command.has_value()) {
-            // The last command runs in this shell, so keep this descriptor away from its own.
-            const int saved_stdin = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 10);
+            const int saved_stdin = save_fd_high(STDIN_FILENO);
             const auto restore_stdin = [&] {
                 if (saved_stdin >= 0) {
                     (void)dup2(saved_stdin, STDIN_FILENO);

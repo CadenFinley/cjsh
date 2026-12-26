@@ -68,6 +68,7 @@
 #include "job_state.h"
 #include "keybindings.h"
 #include "keycodes.h"
+#include "parser.h"
 #include "parser_utils.h"
 #include "pattern_matcher.h"
 #include "shell.h"
@@ -1102,30 +1103,57 @@ bool execute_readline_shell_command(const std::string& command, Shell* shell) {
     return true;
 }
 
+// As in bash, expand history and aliases, and then expand the line as one word.
 bool execute_shell_expand_line(Shell* shell) {
-    if (shell == nullptr) {
+    if (shell == nullptr || shell->get_interpreter() == nullptr) {
         return false;
     }
     const char* buffer = ic_get_buffer();
     if (buffer == nullptr || buffer[0] == '\0') {
         return true;
     }
-    const std::string original(buffer);
-    // Expand the words only. The line stays in the editor, so its commands must not run.
-    std::string expanded;
+    std::string line(buffer);
+    size_t old_point = line.size();
+    (void)ic_get_cursor_pos(&old_point);
+    const bool at_end = old_point >= line.size();
+
     const bool terminal_suspended = ic_suspend_readline_terminal();
-    try {
-        for (const auto& word : shell->get_interpreter()->expand_word_list(original)) {
-            expanded += (expanded.empty() ? "" : " ") + word;
+    if (const Parser* parser = shell->get_parser()) {
+        // After a history expansion error, bash keeps the line and prints no error.
+        const auto history = parser->perform_history_expansion(line);
+        if (!history.has_error) {
+            line = history.expanded_command;
         }
-    } catch (const std::runtime_error& error) {
-        print_error({ErrorType::RUNTIME_ERROR, "shell-expand-line", error.what(), {}});
-        expanded = original;
+        // Bash expands aliases here even when expand_aliases is off.
+        line = parser->expand_aliases(line, false);
     }
+    // After an expansion error, bash discards the line.
+    auto expanded = shell->get_interpreter()->expand_line_as_word(line);
+    line = expanded ? std::move(*expanded) : std::string{};
     if (terminal_suspended) {
         (void)ic_resume_readline_terminal();
     }
-    (void)ic_set_buffer(expanded.c_str());
+    (void)ic_set_buffer(line.c_str());
+
+    // Readline keeps the cursor at the end, or at the same offset. Inside a word, the
+    // cursor moves to the end of that word.
+    size_t point = line.size();
+    if (!at_end && old_point < line.size()) {
+        point = old_point;
+        if (std::isspace(static_cast<unsigned char>(line[point])) == 0) {
+            const auto is_word_byte = [&](size_t index) {
+                const auto ch = static_cast<unsigned char>(line[index]);
+                return std::isalnum(ch) != 0 || ch >= 0x80;
+            };
+            while (point < line.size() && !is_word_byte(point)) {
+                ++point;
+            }
+            while (point < line.size() && is_word_byte(point)) {
+                ++point;
+            }
+        }
+    }
+    (void)ic_set_cursor_pos(point);
     return true;
 }
 

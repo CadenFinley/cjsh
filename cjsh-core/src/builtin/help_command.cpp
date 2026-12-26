@@ -294,6 +294,7 @@ int help_command(const std::vector<std::string>& args, Built_ins* builtins) {
             continue;
         }
         if (builtins != nullptr && builtins->is_builtin_command(topic) != 0) {
+            const ScopedBuiltinHelpRequest help_request;
             (void)builtins->builtin_command({topic, "--help"});
             continue;
         }

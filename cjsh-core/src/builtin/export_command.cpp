@@ -207,7 +207,11 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                     env_vars[name] = inherited;
                 }
             }
-            cjsh_env::unmark_exported(name);
+            if (interpreter != nullptr) {
+                interpreter->get_variable_manager().clear_export(name);
+            } else {
+                cjsh_env::unmark_exported(name);
+            }
             continue;
         }
         if (cjsh_env::TemporaryEnvAssignmentScope::keep(

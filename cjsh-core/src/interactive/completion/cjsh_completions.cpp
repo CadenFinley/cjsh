@@ -1940,23 +1940,16 @@ void cjsh_history_completer(ic_completion_env_t* cenv, const char* prefix) {
 namespace {
 
 bool should_complete_directories_only(const std::string& prefix) {
-    std::string command;
-    size_t first_space = prefix.find(' ');
-
-    if (first_space != std::string::npos) {
-        command = prefix.substr(0, first_space);
-    } else {
+    // Leading assignments, wrappers and a subshell "(" do not name the command.
+    const completion_context::CommandLineContext context = completion_context::parse(prefix);
+    if (context.cursor_in_command_position || context.effective_tokens.empty()) {
         return false;
     }
 
-    static const std::unordered_set<std::string> directory_only_commands = {"cd", "ls", "dir",
-                                                                            "rmdir"};
-    if (g_completion_case_sensitive) {
-        return directory_only_commands.find(command) != directory_only_commands.end();
-    }
-
-    std::string lowered_command = string_utils::to_lower_copy(command);
-    return directory_only_commands.find(lowered_command) != directory_only_commands.end();
+    static const std::unordered_set<std::string> directory_only_commands = {"cd", "rmdir"};
+    const std::string& command = context.effective_tokens.front();
+    return directory_only_commands.count(
+               g_completion_case_sensitive ? command : string_utils::to_lower_copy(command)) != 0;
 }
 
 bool history_match_file_completion(const HistoryMatch& match, const std::string& completion_prefix,

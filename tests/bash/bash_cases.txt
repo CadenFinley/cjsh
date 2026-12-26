@@ -2947,14 +2947,15 @@ i=1; a[i]=5; declare a[i+1]=6; declare "a[3]=7"; declare -a "a[4]=8"; readonly "
 declare -a a=([1]="5" [2]="6" [3]="7" [4]="8")
 1
 === local export l1
-export X=1; f() { local X; env | grep ^X=; X=3; env | grep ^X=; g; }; g() { env | grep ^X=; local X=9; env | grep ^X=; }; f; env | grep ^X=; h() { local X=(1 2); env | grep ^X=; declare -p X; }; h; env | grep ^X=
+# export Y=1 makes Bash rebuild its environment. Without it, a child can get the old X=1.
+export X=1; f() { local X; env | grep ^X=; X=3; env | grep ^X=; g; }; g() { env | grep ^X=; local X=9; env | grep ^X=; }; f; env | grep ^X=; h() { local X=(1 2); export Y=1; env | grep -c ^X=; declare -p X; }; h; env | grep ^X=
 --- 0
 X=1
 X=3
 X=3
 X=9
 X=1
-X=1
+0
 declare -ax X=([0]="1" [1]="2")
 X=1
 === local export l2

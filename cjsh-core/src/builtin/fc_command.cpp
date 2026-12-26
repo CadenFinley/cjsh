@@ -272,11 +272,16 @@ int edit_and_execute_content(const std::string& initial_content, const std::stri
         return 1;
     }
     std::filesystem::path temp_file(temp_template_buffer.data());
+    // the editor can replace the file, so a failed removal must not throw.
+    const auto remove_temp_file = [&temp_file] {
+        std::error_code remove_error;
+        (void)std::filesystem::remove(temp_file, remove_error);
+    };
 
     auto write_result = cjsh_filesystem::write_all(temp_fd, initial_content);
     cjsh_filesystem::safe_close(temp_fd);
     if (write_result.is_error()) {
-        (void)std::filesystem::remove(temp_file);
+        remove_temp_file();
         print_error({ErrorType::RUNTIME_ERROR, "fc", "Failed to write temporary file", {}});
         return 1;
     }
@@ -285,12 +290,12 @@ int edit_and_execute_content(const std::string& initial_content, const std::stri
     int editor_exit_code = shell->execute_command(editor_args);
 
     if (editor_exit_code != 0) {
-        (void)std::filesystem::remove(temp_file);
+        remove_temp_file();
         return editor_exit_code;
     }
 
     auto read_result = cjsh_filesystem::read_file_content(temp_file.string());
-    (void)std::filesystem::remove(temp_file);
+    remove_temp_file();
 
     if (read_result.is_error()) {
         print_error({ErrorType::RUNTIME_ERROR, "fc", "Failed to read edited commands", {}});

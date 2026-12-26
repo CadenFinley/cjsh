@@ -404,6 +404,32 @@ else
     fail_test "function benchmark argument/redirection regression"
 fi
 
+# Builtins such as type and umask buffer their output. Each fork, spawn, or exec
+# must write that output first, and only once.
+check_buffered_output() {
+    OUT=$("$CJSH_PATH" -c "type cd; $2" 2>&1 | cat)
+    EXPECTED=$(printf '%s\n' "cd is a shell builtin" "$3")
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "buffered builtin output before $1"
+    else
+        fail_test "buffered builtin output before $1 (got '$OUT')"
+    fi
+}
+check_buffered_output "a subshell" '( : ); echo end' "end"
+check_buffered_output "a pipeline" 'echo x | cat' "x"
+check_buffered_output "an external command" '/bin/echo ext' "ext"
+check_buffered_output "a background job" ': & wait; echo end' "end"
+check_buffered_output "exec" 'exec /bin/echo ext' "ext"
+check_buffered_output "a process substitution" 'cat <(echo p)' "p"
+check_buffered_output "a command substitution" 'x=$(/bin/echo s); echo "$x"' "s"
+"$CJSH_PATH" -c 'umask 022; umask; ( : ); type cd; ( : ); echo done' >"$FD_SCOPE_DIR/buffered" 2>&1
+OUT=$(cat "$FD_SCOPE_DIR/buffered")
+if [ "$OUT" = "$(printf '0022\ncd is a shell builtin\ndone')" ]; then
+    pass_test "buffered builtin output reaches a file once"
+else
+    fail_test "buffered builtin output in a file (got '$OUT')"
+fi
+
 rm -rf "$FD_SCOPE_DIR"
 
 echo ""

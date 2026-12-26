@@ -32,7 +32,11 @@
 #ifndef _DARWIN_C_SOURCE
 #define _DARWIN_C_SOURCE
 #endif
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700  // posix_openpt, grantpt, unlockpt and ptsname
+#endif
 
+#include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -1711,7 +1715,7 @@ static bool test_fuzzy_search_tokens(void) {
     EXPECT_FALSE(ic_fuzzy_find_substring("aA ABA", "", true, &position, &count),
                  "an empty query has no match");
     EXPECT_TRUE(position == -1 && count == 0, "an empty query clears the match range");
-    EXPECT_TRUE(ic_fuzzy_match_score("entry", "", NULL, NULL, false) == -1,
+    EXPECT_TRUE(ic_fuzzy_match_score("entry", "", NULL, NULL, false) == IC_FUZZY_NO_MATCH,
                 "an empty query has no score");
     cursor = NULL;
     EXPECT_FALSE(ic_fuzzy_next_token(&cursor, &token, &length), "a missing query has no tokens");
@@ -2449,6 +2453,102 @@ static bool test_tty_capture_pending_raw_preconditions(void) {
     EXPECT_TRUE(sbuf_len(out) == 0, "failed capture should clear stale output");
 
     sbuf_free(out);
+    return true;
+}
+
+static bool open_test_pty(int* primary, int* secondary) {
+    *primary = posix_openpt(O_RDWR | O_NOCTTY);
+    if (*primary < 0 || grantpt(*primary) != 0 || unlockpt(*primary) != 0) {
+        return false;
+    }
+    const char* name = ptsname(*primary);
+    *secondary = (name == NULL ? -1 : open(name, O_RDWR | O_NOCTTY));
+    return *secondary >= 0;
+}
+
+static bool test_tty_capture_pending_raw_keeps_zero_bytes(void) {
+    int primary = -1;
+    int secondary = -1;
+    EXPECT_TRUE(open_test_pty(&primary, &secondary), "open a test terminal");
+    // Ctrl+Space sends a zero byte. The bytes after it are part of the same read.
+    const char typed[] = {'a', 0, 'b', 'c'};
+    EXPECT_TRUE(write(primary, typed, sizeof(typed)) == (ssize_t)sizeof(typed),
+                "queue input on the test terminal");
+    struct tty_s tty_probe;
+    memset(&tty_probe, 0, sizeof(tty_probe));
+    tty_probe.fd_in = secondary;
+    stringbuf_t* out = new_stringbuf();
+    EXPECT_TRUE(out != NULL, "test string buffer allocation should succeed");
+    bool captured = false;
+    for (int attempt = 0; attempt < 200 && sbuf_len(out) < (ssize_t)sizeof(typed); attempt++) {
+        stringbuf_t* chunk = new_stringbuf();
+        captured = chunk != NULL && tty_capture_pending_raw((tty_t*)&tty_probe, chunk);
+        if (captured) {
+            (void)sbuf_append_bytes(out, (const uint8_t*)sbuf_string(chunk),
+                                    (size_t)sbuf_len(chunk));
+        }
+        sbuf_free(chunk);
+        if (sbuf_len(out) < (ssize_t)sizeof(typed)) {
+            (void)usleep(5000);
+        }
+    }
+    const bool all_bytes = sbuf_len(out) == (ssize_t)sizeof(typed) &&
+                           memcmp(sbuf_string(out), typed, sizeof(typed)) == 0;
+    sbuf_free(out);
+    (void)close(secondary);
+    (void)close(primary);
+    EXPECT_TRUE(all_bytes, "pending raw capture should keep the bytes after a zero byte");
+
+    ic_env_t* env = ensure_env();
+    if (env == NULL) {
+        return false;
+    }
+    reset_typeahead_test_state(true);
+    EXPECT_TRUE(ic_typeahead_ingest_raw_input((const uint8_t*)typed, sizeof(typed)),
+                "enabled typeahead should ingest raw bytes");
+    const bool raw_kept = ic_typeahead_pending_raw_byte_count(env) == (ssize_t)sizeof(typed);
+    reset_typeahead_test_state(false);
+    EXPECT_TRUE(raw_kept, "typeahead should keep the raw bytes after a zero byte");
+    return true;
+}
+
+static bool test_term_interactive_matches_whole_term_names(void) {
+    int primary = -1;
+    int secondary = -1;
+    EXPECT_TRUE(open_test_pty(&primary, &secondary), "open a test terminal");
+    term_t* term = term_new(test_allocator(), NULL, true, true, secondary);
+    EXPECT_TRUE(term != NULL, "create a terminal for the test descriptor");
+    const char* saved = getenv("TERM");
+    const size_t saved_size = (saved == NULL ? 0 : strlen(saved) + 1);
+    char* saved_copy = (saved == NULL ? NULL : malloc(saved_size));
+    bool all_match = (saved == NULL || saved_copy != NULL);
+    if (saved_copy != NULL) {
+        memcpy(saved_copy, saved, saved_size);
+    }
+    const struct {
+        const char* value;
+        bool interactive;
+    } cases[] = {
+        {"dumb", false}, {"DUMB", false}, {"emacs", false},   {"cons25", false}, {"", true},
+        {"e", true},     {"um", true},    {"cons25-w", true}, {"xterm", true},
+    };
+    for (size_t i = 0; all_match && i < sizeof(cases) / sizeof(cases[0]); i++) {
+        (void)setenv("TERM", cases[i].value, 1);
+        if (term_is_interactive(term) != cases[i].interactive) {
+            expect_safe_log("TERM=%s gave the wrong interactive result\n", cases[i].value);
+            all_match = false;
+        }
+    }
+    if (saved_copy != NULL) {
+        (void)setenv("TERM", saved_copy, 1);
+        free(saved_copy);
+    } else if (saved == NULL) {
+        (void)unsetenv("TERM");
+    }
+    term_free(term);
+    (void)close(secondary);
+    (void)close(primary);
+    EXPECT_TRUE(all_match, "only whole terminal names should disable editing");
     return true;
 }
 
@@ -3644,6 +3744,47 @@ static bool test_bbcode_escaped_and_unclosed_tags(void) {
                 "an unclosed style should retain its text and wide character width");
     EXPECT_TRUE(bbcode_column_width(env->bbcode, "[b color=red]x[/b]y") == 2,
                 "closing a nested style should preserve following text");
+    return true;
+}
+
+static bool test_bbcode_close_and_value_parsing(void) {
+    ic_env_t* env = ensure_env();
+    if (env == NULL || env->bbcode == NULL) {
+        return false;
+    }
+    stringbuf_t* output = sbuf_new(env->mem);
+    attrbuf_t* attrs = attrbuf_new(env->mem);
+    EXPECT_TRUE(output != NULL && attrs != NULL, "BBCode output fixtures should be allocated");
+
+    bbcode_append(env->bbcode, "[b][i]x[/b]y", output, attrs);
+    EXPECT_STREQ(sbuf_string(output), "xy", "nested tags should keep their text");
+    const attr_t after_close = attrbuf_attr_at(attrs, 1);
+    EXPECT_TRUE(after_close.x.bold != IC_ON && after_close.x.italic != IC_ON,
+                "closing the outer tag should also close the inner tag");
+
+    sbuf_clear(output);
+    attrbuf_clear(attrs);
+    bbcode_append(env->bbcode, "[bold=OFF]x", output, attrs);
+    EXPECT_TRUE(attrbuf_attr_at(attrs, 0).x.bold != IC_ON,
+                "an uppercase value should not turn bold on");
+
+    sbuf_clear(output);
+    attrbuf_clear(attrs);
+    bbcode_append(env->bbcode, "[bgcolor=Navy]x[/][bgcolor=navy]y", output, attrs);
+    EXPECT_TRUE(attrbuf_attr_at(attrs, 0).x.color == IC_COLOR_NONE,
+                "a background color value should not set the foreground color");
+    EXPECT_TRUE(attrbuf_attr_at(attrs, 1).x.bgcolor == IC_RGB(0x000080) &&
+                    attrbuf_attr_at(attrs, 1).x.color == IC_COLOR_NONE,
+                "a known background color should set only the background color");
+
+    sbuf_clear(output);
+    attrbuf_clear(attrs);
+    bbcode_append(env->bbcode, "[color=#Ab12eF]x", output, attrs);
+    EXPECT_TRUE(attrbuf_attr_at(attrs, 0).x.color == IC_RGB(0xAB12EF),
+                "a mixed-case hex color should parse");
+
+    sbuf_free(output);
+    attrbuf_free(attrs);
     return true;
 }
 
@@ -5930,6 +6071,41 @@ static bool test_history_fuzzy_ranking_replaces_weak_recent_match(void) {
     return true;
 }
 
+static bool test_history_fuzzy_search_keeps_long_matches(void) {
+    alloc_t* mem = test_allocator();
+    history_t* history = (mem == NULL ? NULL : history_new(mem));
+    if (history == NULL) {
+        return false;
+    }
+
+    // The query letters are far apart in this entry, so its fuzzy score is below zero.
+    const char* history_path = "./isocline_history_fuzzy_long.log";
+    const char* long_command =
+        "docker run --rm -it -v \"$PWD\":/work -w /work "
+        "ghcr.io/example/build-image:latest make test";
+    (void)remove(history_path);
+    history_load_from(history, history_path, 32);
+    history_clear(history);
+    EXPECT_TRUE(history_push(history, long_command), "the long entry should be stored");
+
+    history_match_t matches[4];
+    ssize_t match_count = 0;
+    EXPECT_TRUE(history_fuzzy_search(history, "make", matches, 4, &match_count, NULL),
+                "fuzzy search should find a long entry that contains the query");
+    EXPECT_TRUE(match_count == 1, "fuzzy search should return the long entry");
+    EXPECT_FALSE(history_fuzzy_search(history, "zzz", matches, 4, &match_count, NULL),
+                 "fuzzy search should not find an entry without the query letters");
+
+    history_clear(history);
+    history_free(history);
+    (void)remove(history_path);
+
+    EXPECT_TRUE(ic_fuzzy_match_score("Make", "Make", NULL, NULL, false) >
+                    ic_fuzzy_match_score("make", "Make", NULL, NULL, false),
+                "a case-insensitive match with the same case should rank first");
+    return true;
+}
+
 static bool test_key_spec_alias_and_f24_roundtrip(void) {
     ic_keycode_t key = IC_KEY_NONE;
 
@@ -6399,6 +6575,8 @@ static const test_case_t kTests[] = {
     {"tty_discards_both_pushback_queues", test_tty_discards_both_pushback_queues},
     {"push_raw_input_null_pointer_rejected", test_push_raw_input_null_pointer_rejected},
     {"tty_capture_pending_raw_preconditions", test_tty_capture_pending_raw_preconditions},
+    {"tty_capture_pending_raw_keeps_zero_bytes", test_tty_capture_pending_raw_keeps_zero_bytes},
+    {"term_interactive_matches_whole_term_names", test_term_interactive_matches_whole_term_names},
     {"escape_skip_charset_sequence_length", test_escape_skip_charset_sequence_length},
     {"typeahead_toggle_lifecycle", test_typeahead_toggle_lifecycle},
     {"typeahead_clear_pending_state", test_typeahead_clear_pending_state},
@@ -6528,6 +6706,7 @@ static const test_case_t kTests[] = {
     {"sbuf_appendf_fills_buffer_exactly", test_sbuf_appendf_fills_buffer_exactly},
     {"stringbuf_navigation_boundaries", test_stringbuf_navigation_boundaries},
     {"bbcode_escaped_and_unclosed_tags", test_bbcode_escaped_and_unclosed_tags},
+    {"bbcode_close_and_value_parsing", test_bbcode_close_and_value_parsing},
     {"bbcode_clipping_padding_and_tag_recovery", test_bbcode_clipping_padding_and_tag_recovery},
     {"stringbuf_empty_and_insert_boundaries", test_stringbuf_empty_and_insert_boundaries},
     {"scanners_stay_within_their_length", test_scanners_stay_within_their_length},
@@ -6551,6 +6730,7 @@ static const test_case_t kTests[] = {
     {"history_fuzzy_max_matches_cap", test_history_fuzzy_max_matches_cap},
     {"history_fuzzy_ranking_replaces_weak_recent_match",
      test_history_fuzzy_ranking_replaces_weak_recent_match},
+    {"history_fuzzy_search_keeps_long_matches", test_history_fuzzy_search_keeps_long_matches},
     {"key_spec_alias_and_f24_roundtrip", test_key_spec_alias_and_f24_roundtrip},
     {"key_queue_api_noop_inputs", test_key_queue_api_noop_inputs},
     {"command_palette_entry_registration_and_listing",
