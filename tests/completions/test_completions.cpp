@@ -4016,6 +4016,8 @@ static bool test_completion_limits() {
     const bool previous_interactive = config::interactive_mode;
     const long previous_limit = get_completion_max_results();
     const fs::path previous_directory = fs::current_path();
+    auto& manager = JobManager::instance();
+    std::vector<int> jobs;
     config::interactive_mode = false;
     shell = std::make_unique<Shell>();
     const bool ok = [&] {
@@ -4032,6 +4034,9 @@ static bool test_completion_limits() {
         EXPECT_TRUE(shell->execute(setup) == 0, test_name, "the fixture should run");
         shell->set_aliases({{"zzalias1", "a"}, {"zzalias2", "b"}, {"zzalias3", "c"}});
         shell->set_abbreviations({{"zzabbr1", "a"}, {"zzabbr2", "b"}, {"zzabbr3", "c"}});
+        for (const char* command : {"first", " ", "third"}) {
+            jobs.push_back(manager.add_job(0, {}, command, true, false, false));
+        }
         auto results = [&](const char* input, ssize_t editor_limit, long shell_limit) {
             (void)set_completion_max_results(shell_limit);
             (void)run_completion_generation(input, &cjsh_default_completer, editor_limit);
@@ -4040,9 +4045,10 @@ static bool test_completion_limits() {
             return replacements;
         };
         for (const char* input :
-             {"zz", "zzname", "type zz", "alias zz", "unalias zz", "abbr zz", "unabbr zz",
-              "echo $ZZ", "cd zz", "cat zz", "cat ./zz", "./zz", "builtin p", "hook add ", "kill -",
-              "cjshopt ", "set -", "trap : S"}) {
+             {"zz",        "zzname",    "type zz", "alias zz",        "unalias zz", "abbr zz",
+              "unabbr zz", "echo $ZZ",  "cd zz",   "cat zz",          "cat ./zz",   "./zz",
+              "builtin p", "hook add ", "kill -",  "cjshopt ",        "set -",      "trap : S",
+              "wait %",    "fg ",       "> zz",    "echo one\rcat zz"}) {
             const auto all = results(input, 100000, 100000);
             EXPECT_TRUE(all.size() > 2, test_name, input);
             for (const size_t limit : {1, 2, 3, 4, 6}) {
@@ -4058,8 +4064,22 @@ static bool test_completion_limits() {
                 }
             }
         }
+        const fs::path closed = root / "zzclosed";
+        (void)fs::create_directories(closed / "zzhidden");
+        fs::permissions(closed, fs::perms::none);
+        const auto alias_value = results("alias zzalias=", 100000, 100000);
+        const auto abbreviation_value = results("unabbr zz=", 100000, 100000);
+        const auto hidden = results("cat zzclosed/zz", 100000, 100000);
+        fs::permissions(closed, fs::perms::owner_all);
+        EXPECT_TRUE(alias_value.empty() && abbreviation_value.empty(), test_name,
+                    "a value should not get names");
+        EXPECT_TRUE(hidden.empty() || geteuid() == 0, test_name,
+                    "a directory without permissions should give no names");
         return true;
     }();
+    for (const int id : jobs) {
+        manager.remove_job(id);
+    }
     fs::current_path(previous_directory);
     (void)set_completion_max_results(previous_limit);
     shell = std::move(previous_shell);
