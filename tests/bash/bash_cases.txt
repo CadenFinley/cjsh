@@ -2907,9 +2907,11 @@ declare -ax x=([0]="(1 2)" [1]="8" [2]="7")
 === array literal prefix
 A=a B=(b b) printenv B; echo "[$B]"; A=1; A+=b printenv A; echo $A; B[0]=2 printenv B; echo $?; x=5 a=(1 2); declare -p a; echo $x; a=(1) b=(2) c=3; echo $a $b $c
 --- 0
+(b b)
 []
+1b
 1
-127
+1
 declare -a a=([0]="1" [1]="2")
 5
 1 2 3
@@ -3103,6 +3105,7 @@ a b,c
 f() { local V=1; V=5 command eval 'echo $V'; V=6 printenv V; V=7 :; echo $V; V=9 export V; echo $V; }; f; echo "[$V]"; V=3; V=4 :; echo $V; V=5 export V; echo $V; env | grep ^V=
 --- 0
 5
+6
 1
 9
 []
@@ -3111,12 +3114,13 @@ f() { local V=1; V=5 command eval 'echo $V'; V=6 printenv V; V=7 :; echo $V; V=9
 V=5
 === prefix scope e
 f() { local -a V=(1 2); V=5 eval 'echo ${V[@]}'; declare -p V; }; f; V=(3 4); V=6 eval 'echo ${V[@]}; declare -p V'; declare -p V; V=6 printenv V
---- 127
+--- 0
 5
 declare -a V=([0]="1" [1]="2")
 6
 declare -x V="6"
 declare -a V=([0]="3" [1]="4")
+6
 === prefix scope f
 f() { local V=1; V=5 . ./s; echo $V; }; echo 'echo $V; V=7; echo $V' > s; f; V=2 . ./s; echo "[$V]"
 --- 0
@@ -3156,21 +3160,26 @@ V=1; V=5 export -n V; echo "[$V]"; V=5 export -p >/dev/null; echo $V; f() { V=6 
 declare -i V=1; V=2+2 eval 'echo $V'; V=2+2 printenv V; f() { unset V; echo "[$V]"; V=9; }; echo $V; g() { local V; echo "[$V]"; }; V=5 g; h() { local V=3; k; }; k() { echo $V; unset V; echo "[$V]"; }
 --- 0
 2+2
+2+2
 1
 [5]
 === prefix append p1
 A=a B=(b b) printenv B; echo "[$B]"; A=1; A+=b printenv A; echo $A; B[0]=2 printenv A; echo $?; x=5 a=(1 2); declare -p a; echo $x; a=(1) b=(2) c=3; echo $a $b $c
 --- 0
+(b b)
 []
+1b
 1
-127
+1
 declare -a a=([0]="1" [1]="2")
 5
 1 2 3
 === prefix append p2
 declare -i n=4; n+=3 printenv n; echo $n; A=1 A+=2 A+=3 printenv A; echo "[$A]"; f() { echo "in $V"; V+=z; echo $V; }; V=q; V+=w f; echo $V; e=; V+=k $e; echo $V; b[2]=5 $e; declare -p b; V[0]=3 f; b[1 + 1]=x echo hi; echo $?
 --- 0
+7
 4
+123
 []
 in qw
 qwz
@@ -3184,6 +3193,7 @@ hi
 === prefix append p3
 f() { local V=1; V+=2 printenv V; V+=3 eval 'echo $V'; echo $V; }; f; IFS+=: read a b <<<'x:y'; echo "$a|$b"
 --- 0
+12
 13
 1
 x|y
@@ -4378,6 +4388,7 @@ f() { unset x; printenv x; echo "$x"; }; export x=g; x=t f; echo $x
 --- 0
 g
 g
+g
 === unset prefix 7
 f() { unset x; echo ${x-U}; }; unset x; x=t f; echo ${x-U}
 --- 0
@@ -4584,8 +4595,11 @@ TRUE
 FALSE
 0
 === state nr1
-x=foo; typeset -n -x ref=x; printenv ref; printenv x; export x; printenv ref x; echo $ref
+x=foo; typeset -n -x ref=x; printenv ref; printenv x; export x; printenv ref; printenv x; echo $ref
 --- 0
+x
+x
+foo
 foo
 === state nr2
 typeset -n ref='a[@]'; a=('A B' C); printf '<%s>' "${ref[@]}"; echo; printf '<%s>' "${ref[0]}" "${ref[*]}" "${#ref[@]}" "${#ref}" "${!ref}"; echo
@@ -6377,9 +6391,14 @@ a1=(); declare -A ref=([d]=a1); echo "[${!ref[@]@a}] [${!ref[d]@a}]"; ref[d]='b[
 [a a]
 [a]
 === subscript and attribute nr1
-x=foo; typeset -n -x ref=x; printenv x ref; echo -; export x; printenv x ref; y=bar; ref=y; printenv ref x; declare -p ref x
+x=foo; typeset -n -x ref=x; printenv x; printenv ref; echo -; export x; printenv x; printenv ref; y=bar; ref=y; printenv ref; printenv x; declare -p ref x
 --- 0
+x
 -
+foo
+x
+x
+y
 declare -nx ref="x"
 declare -x x="y"
 === time keyword t1
