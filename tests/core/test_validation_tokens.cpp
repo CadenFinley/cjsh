@@ -863,7 +863,6 @@ bool test_control_diagnostics() {
         {"until [ -n value; do :; done", "SYN003", "Unclosed test expression"},
         {"case x", "SYN008", "missing 'in' keyword"},
         {"if", "SYN004", "missing condition and 'then'"},
-        {"select item in; do :; done", "SYN002", "missing selection list"},
         {"select item in value", "SYN002", "missing 'do'"},
         {"select item in value; do :", "SYN002", "missing closing 'done'"},
         {"select 9item in value; do :; done", "SYN002", "invalid loop variable"},

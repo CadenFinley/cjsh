@@ -11342,3 +11342,143 @@ declare -a q=([2]="x")
 declare -a z=([0]="5" [1]="6")
 declare -a w=([0]="7")
 declare -a v=([0]="8")
+=== status of a substitution in the same command
+false; echo $(/bin/sh -c 'exit 8') $?; echo $(exit 5) $?; echo "$(exit 6)" "$?"; echo $(echo a; exit 4)$?; true $(exit 3); echo $?; x=$(exit 3)$?; echo $x $?; echo $((1$(exit 4)+$?)); : ${y:=$(exit 9)$?}; echo $y
+--- 0
+8
+5
+ 6
+a4
+0
+3 3
+5
+9
+=== status of a substitution with job control
+set -m; false; echo $(/bin/sh -c 'exit 8') $?; echo $(/usr/bin/false) $?; echo $(false) $?; echo $(printf '') $?; echo `exit 2` $?
+--- 0
+8
+1
+1
+0
+2
+=== status of a substitution in compound commands
+for i in $(exit 3); do :; done; echo $?; for i in a$(exit 3); do echo $?; done; case $(exit 3) in x) ;; esac; echo $?; case $(exit 3)$? in 3) echo $?;; esac; if [ -n "$(exit 4)" ]; then :; fi; echo $?; [[ $(exit 4) ]]; echo $?; [[ -z $(exit 4) && $? == 4 ]]; echo $?; (( $(echo 1; exit 5) )); echo $?; (( $(echo 0; exit 5) || $? )); echo $?; $(exit 6); echo $?; $(exit 6) > /dev/null; echo $?; > /dev/null$(exit 7); echo $?; a=($(exit 8)); echo $?; a=(1 $(exit 8)$?); echo $? ${a[@]}
+--- 0
+0
+3
+0
+3
+0
+1
+0
+0
+0
+6
+6
+7
+8
+8 1 8
+=== status of a substitution in functions and assignments
+f() { return $(exit 3)$?; }; f; echo $?; g() { local x=$(exit 4); echo $?; local y=$(exit 4)$?; echo $y; }; g; h() { return; }; : $(exit 5); h; echo $?; echo $(exit 5) > /dev/null; h; echo $?; while [ $(exit 5; ) ]; do :; done; echo $?; until echo $(exit 3)$?; do :; done; ! echo $(exit 3)$?; echo $?; echo $(exit 3)$? && echo $?; cat <<< $(exit 3)$?; cat <<A
+$(exit 4)$?
+A
+echo $? $(exit 2)$(echo $?)$?; x=$? y=$(exit 7) z=$?; echo $? $x $z; x=$(exit 7) printenv x; echo $?; x=$(exit 7) y=$? printenv y; echo ${n:-$(exit 5)$?}$?; trap 'echo $?' DEBUG; : $(exit 5); trap - DEBUG
+--- 0
+3
+0
+4
+0
+0
+0
+3
+3
+1
+3
+0
+3
+4
+0 20
+7 0 7
+
+0
+7
+55
+0
+0
+=== status of a substitution with errexit
+set -e; echo $(exit 3)$?; echo go; trap 'echo err $?' ERR; echo $(exit 3); : $(false); echo x$(false); y=$(exit 4); echo no
+--- 4
+3
+go
+
+x
+err 4
+=== status of substitutions in the current shell
+echo ${ exit 3; }$?; echo ${ (exit 3); }$?; echo ${| REPLY=$(exit 4)$?; }$?; echo `exit 3`$?; echo $(</nosuch)$? 2>/dev/null; echo $(nosuch 2>/dev/null) $?; echo $(kill -9 $BASHPID)$? 2>/dev/null; echo <(exit 5)$? | tr -d '/a-z' | cut -c3-
+--- 3
+=== PIPESTATUS after a substitution
+true | false | (exit 4); echo $(exit 3) ${PIPESTATUS[@]} $?; true | false; x=$(exit 3) y=${PIPESTATUS[@]}; echo "$x $y ${PIPESTATUS[@]}"; true | false; [[ $(exit 3) || ${PIPESTATUS[1]} == 1 ]]; echo $? ${PIPESTATUS[@]}; true | false; z=(${PIPESTATUS[@]} $(exit 3) ${PIPESTATUS[@]}); echo ${z[@]}; true | false; echo $(echo ${PIPESTATUS[@]}; true | true | false) ${PIPESTATUS[@]}
+--- 0
+0 1 4 3
+ 0 1 3
+0 0
+0 1 0 1
+0 1 0 1
+=== words of a substitution with job control
+set -m; v=x w='a  b' g='*' e=; : > f1; HOME=/h; printf '<%s>' "$(/bin/echo ~ z)" "$(/bin/echo f*)" "$(/bin/echo f? {a,b})" "$(/bin/echo \$x \* \~)" "$(/bin/echo 'q  r' '')" "$(/bin/echo "$u" "$v w" "${v}y")" "$(/bin/echo $v ${v}a a$v)" "$(/bin/echo $u $e 1)" "$(/bin/echo $w)" "$(/bin/echo $g)" "$(/bin/echo "$g" "$w")" "$(/bin/echo $_ "$RANDOM" | wc -l | tr -d ' ')" "$(/bin/echo "a${v:-1}b" "\$v \\ \"")" "$(/bin/echo $'a\tb' $"c")" "$(/bin/echo ${v:-1} ${#v} $((1+1)))" "$(/bin/echo "$(/bin/echo in)")" "$($v)" "$($e)" "$(""  2>/dev/null)"; echo
+--- 0
+</h z><f1><f1 a b><$x * ~><q  r >< x w xy><x xa ax><1><a b><f1><* a  b><1><axb $v \ "><a	b c><x 1 2><in><><><>
+=== unset names in a substitution with job control
+set -m; (set -u; echo "$(/bin/echo "$nou" 2>&1)" 2>/dev/null; echo $?); set -u; x=$(/bin/echo "$nou" 2>/dev/null) 2>/dev/null; echo no
+--- 0
+
+0
+no
+=== functions and aliases in a substitution with job control
+set -m; f() { echo func $1; }; alias al='echo alias'; shopt -s expand_aliases
+a=(1 2); declare -n r=q; q=ref; printf '<%s>' "$(f 1)" "$(al 2)" "$(/bin/echo $a ${a[1]} "$a")" "$(/bin/echo $r "$r")" "$(nosuch 2>/dev/null)" "$(/bin/echo "$1$#$?")" "$(/bin/echo a#b # c)"; echo; set -- p; x=$(/bin/echo "$1" "$@"); echo $x $?; x=$(/usr/bin/false); echo $?; x=$(exit 3); echo $?; x=$(nosuch 2>/dev/null); echo $?; x=$(./f1 2>/dev/null); echo $?
+--- 2
+=== redirections in a substitution with job control
+set -m; echo in > i; printf '<%s>' "$(/bin/cat < i)" "$(/bin/cat <> i)" "$(/bin/cat 0<&3 3<i)" "$(/bin/cat 3<i <&3 3<&-)" "$(/bin/cat 3<i 0<&3-)" "$(/bin/cat nosuch 2>&1 >/dev/null | wc -l | tr -d ' ')" "$(/bin/cat nosuch 2>/dev/null)" "$(/bin/cat i nosuch >& o)" "$(/bin/cat i nosuch &> o2)" "$(/bin/cat i nosuch &>> o2)" "$(/bin/cat i >> o3)" "$(/bin/cat i >| o4)" "$(/bin/cat <<< here)" "$(/bin/cat {fd}<i <&$fd 2>/dev/null)" "$(/bin/cat i 2>&-)" "$(/bin/cat < nosuch 2>/dev/null)" "$(/bin/cat i > no/x 2>/dev/null)" "$(/bin/cat <&9 2>/dev/null)" "$(/bin/cat i 1>&2 2>&1)"; echo; wc -l < o | tr -d ' '; wc -l < o2 | tr -d ' '; cat o3 o4
+--- 0
+<in><in><><in><in><1><><><><><><><here><in><in><><><><>
+2
+4
+in
+in
+=== redirection targets in a substitution with job control
+set -m; n=i; echo in > i; printf '<%s>' "$(/bin/cat < $n)" "$(/bin/cat < "$n")" "$(/bin/cat < $nou 2>/dev/null)" "$(/bin/cat < i* 2>/dev/null)" "$(/bin/cat < 'i')" "$(/bin/cat < \i)" "$(/bin/cat < ~/nosuch 2>/dev/null)" "$(cat < $n | cat)" "$(</dev/null)" "$(<i)" "$(< $n)" "$(< i cat)" "$(cat <<A
+$n here
+A
+)"; echo; set -C; : > q; x=$(/bin/echo a > q) 2>/dev/null; echo $?; x=$(/bin/echo a >| q); cat q; umask 077; x=$(/bin/echo a > r); ls -l r | cut -c1-10
+--- 0
+<in><in><><in><in><in><><in><><in><in><in><i here>
+1
+a
+-rw-------
+=== signals and statuses in a substitution with job control
+set -m; trap 'echo usr' USR1; x=$(kill -USR1 $$; /bin/echo a); echo $x; x=$(/bin/sleep 0.1; echo $BASHPID | wc -l | tr -d ' '); echo $x; y=$(trap); [ -n "$y" ]; echo $?; x=$(sh -c 'kill -9 $$') 2>/dev/null; echo $?; x=$(/bin/sh -c 'exit 7'); echo $?; echo $(/bin/sh -c 'exit 8') $?; z=`/bin/echo b`; echo $z; echo $(/bin/echo c &) $(/bin/echo d; ) $( (/bin/echo e) ) $({ /bin/echo f; }) $(! /bin/echo g) $(time -p /bin/echo h 2>/dev/null) 2>/dev/null; x=1 y=$(/bin/echo $x); echo $y
+--- 0
+usr
+a
+1
+0
+137
+7
+8
+b
+c d e f g h
+1
+=== programs in a substitution with job control
+set -m; PATH=$PWD:$PATH; printf 'echo script $#\n' > s1; chmod +x s1; printf '#!/bin/sh\necho sh $#\n' > s2; chmod +x s2; printf '#!/no/int\n' > s3; chmod +x s3; mkdir s4; printf '<%s>' "$(s1 a)" "$(./s1)" "$(s2 a b)" "$(s3 2>/dev/null)" "$(./s4 2>/dev/null)" "$(s4 2>/dev/null)"; echo; x=$(s3 2>/dev/null); echo $?; x=$(./s4 2>/dev/null); echo $?; hash -r; x=$(s2); hash | wc -l | tr -d ' '; IFS=2; v=1a2b; printf '<%s>' $(/bin/echo $v) "$(/bin/echo $v)"; unset IFS; printf '<%s>' $(/bin/echo $v); echo
+--- 0
+<script 1><script 0><sh 2><><><>
+126
+126
+1
+<1a b><1a b><1a2b>
+=== builtins in a substitution
+v=x w='a  b' g='*' e=; : > f1; printf '<%s>' "$(echo "$u")" "$(echo "${u}a")" "$(echo $v ${v} "$v")" "$(echo $w "$w")" "$(echo $g)" "$(echo ~root | wc -l | tr -d ' ')" "$(echo $_)" "$(echo a\ b)" "$(echo -n a)" "$(echo -e 'a\tb')" "$(echo -nx)" "$(echo -E a)" "$(printf '%s-%s' a b)" "$(printf %5d 3)" "$(printf '%*d' 4 2)" "$(printf -v z a)" "$(printf '%q' 'a b')" "$(pwd | wc -l | tr -d ' ')" "$(echo $RANDOM | wc -l | tr -d ' ')" "$(echo "$HOSTNAME" | wc -l | tr -d ' ')" "$(echo 1 2 3 4 5 6 7 8 9)"; a=(1 2); declare -n r=v; declare -i i=3; printf '<%s>' "$(echo $a)" "$(echo $r)" "$(echo $i)" "$(echo "${a[1]}")"; f() { local v=l; echo "$(echo $v)"; }; f; echo() { builtin echo mine; }; builtin echo "$(echo 1)"
+--- 0
+<><a><x x x><a b a  b><f1><1><:><a b><a><a	b><-nx><a><a-b><    3><   2><><a\ b><1><1><1><1 2 3 4 5 6 7 8 9><1><x><3><2>l
+mine

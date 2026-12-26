@@ -5697,6 +5697,13 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             if (!substitution) {
                 return false;
             }
+            const auto record_substitution_status = [this](int status) {
+                pending_assignment_exit_status = status;
+                // As in bash, $? in the rest of the command is the status of the substitution.
+                if (!config::is_posix_mode()) {
+                    (void)set_last_status(status);
+                }
+            };
             const bool backquote = part.kind == syntax::WordPartKind::Backquote;
             const std::string_view body_source = backquote ? substitution->text : source;
             const ExpandedAliasCopy copy(expanded_alias_source, source,
@@ -5714,7 +5721,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                 std::string value;
                 const int status = execute_nofork_substitution(*substitution, run_body, value);
                 check_expansion_signals();
-                pending_assignment_exit_status = status;
+                record_substitution_status(status);
                 out += value;
                 return true;
             }
@@ -5750,8 +5757,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                     false);
             }
             check_expansion_signals();
-            const int status = captured.exit_code < 0 ? 1 : captured.exit_code;
-            pending_assignment_exit_status = status;
+            record_substitution_status(captured.exit_code < 0 ? 1 : captured.exit_code);
             const auto nul = std::remove(captured.output.begin(), captured.output.end(), '\0');
             if (nul != captured.output.end()) {
                 captured.output.erase(nul, captured.output.end());
