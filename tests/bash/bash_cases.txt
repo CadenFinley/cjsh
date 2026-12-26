@@ -6888,3 +6888,423 @@ x=$(printf ' \t5\n'); echo $((x + 1))
 0
 0
 1
+=== trace prefix with indirect expansion
+r=v v=val; PS4='[${!r}] '; set -x; :
+PS4='[${!r:-d}${!r%l}${!r/a/b}${!r^^}] '; :
+r=nope; PS4='[${!r}|${!r-x}] '; :
+--- 0
+=== trace prefix with arrays
+a=(x "y z"); PS4='[${!a[@]}|${a[1]}|${#a[@]}|${#a[1]}|${a[@]}] '; set -x; :
+declare -A m=(["k]1"]=val [b]=c); PS4='[${#m["k]1"]}|${m["k]1"]}|${m[b]}] '; :
+--- 0
+=== trace prefix with positional parameters and name prefixes
+set -- p "q r"; PS4='[${!#}|$#|${1}|$*|${@:2}|${#1}] '; set -x; :
+xa=1 xb=2; PS4='[${!x*}|${!x@}] '; :
+--- 0
+=== trace prefix with nested expansions
+n=5; PS4='[$((n+1))|$(echo s)|`echo b`|${n:+set}|${u:-un}|${u:=as}|$u] '; set -x; :
+v="it's"; PS4='["$v"|'"'"'$v'"'"'|${v:-"q r"}|${u:-'"'"'q'"'"'}] '; :
+PS4='[\u\$\\ \x] '; :
+--- 0
+=== trace prefix with parameter operators
+v='a.b.c'; PS4='[${v%.*}|${v%%.*}|${v#*.}|${v##*.}|${v//./-}|${v:2}|${v:1:2}|${v: -1}|${v^}|${v^^[ab]}|${v,,}|${v~}|${v@Q}|${v@U}] '; set -x; :
+--- 0
+=== decode escapes with the E operator
+hex() { od -An -v -tx1 | tr -d ' \n'; echo; }
+x='a\tb\x41\101\e\cA\\q\zz\x\u\?\"'"\\'q'"; printf '%s' "${x@E}" | hex
+y='a\0b'; echo "${y@E}"; z='\c\\k\'; printf '%s' "${z@E}" | hex; q="a'b"; echo "${q@E}"
+for v in '\400' '\x' '\u' '\8' '\E[0m' '\' 'a\nb' '\cz\c?' '\v\f\r\a\b' '\c' '' "it's\\t'" 'ab\'; do printf '%s' "${v@E}" | hex; done
+a=('x\ty' 'p\nq'); printf '<%s>' "${a[@]@E}"; set -- 'm\tn' o; printf '<%s>' "${@@E}"
+--- 0
+61096241411b015c715c7a7a5c785c753f22277127
+a
+1c5c6b5c
+a'b
+
+5c78
+5c75
+5c38
+1b5b306d
+5c
+610a62
+1a7f
+0b0c0d0708
+5c63
+
+697427730927
+61625c
+<x	y><p
+q><m	n><o>=== decode escapes in dollar quotes
+hex() { od -An -v -tx1 | tr -d ' \n'; echo; }
+printf '%s' $'a\'b\0c' $'\x41\101\cA\\\"\?' $'\c\\k' $'\e\E' | hex; echo $'\q\8'
+printf '%s' $'\c' | hex; printf '%s' $'\c\'x' | hex; printf '%s' $'a\c\\' | hex; printf '%s' $'\c\a' | hex; printf '%s' $'\c\\\\k' | hex
+f() { echo $'a\'b\n\x41\c'; }; f; declare -f f > f.sh; unset -f f; . ./f.sh; f
+--- 0
+6127624141015c223f1c6b1b1b
+\q\8
+5c63
+1c2778
+611c
+1c61
+1c5c6b
+a'b
+A\c
+a'b
+A\c
+=== quotes in the pattern of a replacement
+v="q'r"; echo "${v/$'\''/X}" ${v/$'\''/X} "${v/\'/X}" "${v/"'"/X}" "${v/$'\'r'/X}" "${v//$'\''/$'\''$'\''}"
+v=a/b/c; echo "${v/$'/'/X}" "${v//'/'/X}" "${v//\//X}" "${v/'b/c'/X}" "${v/$'b/c'/X}"
+v=aXb; IFS=X; echo "${v/$'X'/ }" "${v#$'a'}" "${v%$'b'}"; x=$'\''; echo "${v/X/$x}"; unset IFS
+v=a/b; echo "${v/\$'/'/X}" "${v/$$'/'/X}" "${v/"$'"/X}"
+v='a$'; w="\$'x"; echo "${w/$'$\''/X}" "${v/$'$'/X}" "${v/'$'/X}" ${w/'$'$'\''/X}
+v=$'q\'r'; echo "${v/$'\''/X}" ${v%$'\x27r'}
+x='a(b){c}'; echo "${x/$(echo '(b)')/-}" "${x/(b)/-}" "${x/{c}/-}" "${x/${x#a(b)}/z}" "${x/`echo a`/q}"
+--- 0
+qXr qXr qXr qXr qX q''r
+aXb/c aXbXc aXbXc a/X a/X
+a b Xb aX
+a'b
+a/b a/b a/b
+Xx aX aX Xx
+qXr q
+a-{c} a-{c} a(b)}/-} a(b)z q(b){c}
+=== quotes in the pattern of a case change
+v=ab; echo "${v^$'a'}" ${v^$'a'} "${v^'a'}" "${v^[a]}" "${v^"a"}" "${v^^$'b'}" "${v^^\b}" "${v^^'b'}" ${v^^'b'}
+v=AB; echo "${v,$'A'}" "${v,,'B'}" "${v~'A'}" "${v~~$'B'}"
+v=a}b; echo "${v^'}'}" "${v/'}'/x}" "${v^^"b"}" "${v^^$'b'}"; u=x; echo "${v^^"$u"'b'}"
+v="it's"; echo "${v^^\'}" "${v^^[\'s]}" "${v^^'$u'}"; cat <<X
+${v^'i'} ${v^^$'s'} ${v/$'\''/-}
+X
+--- 0
+Ab Ab Ab Ab Ab aB aB aB aB
+aB Ab aB Ab
+a}b axb a}B a}B
+a}b
+it's it'S it's
+It's it'S it-s
+=== replace with a pattern that matches the empty string
+shopt -s extglob
+x=ab; echo ${x//*(z)/-} ${x//?(b)/-} ${x//*(b)/-} ${x/*(z)/-} ${x/%*(z)/-} ${x/#*(z)/-} ${x//*(a|b)/-}
+x=abc; echo ${x//*(c)/-} ${x//?(c)/-}; x=; echo "[${x//*(z)/-}]" "[${x/*(z)/-}]" "[${x/#*(z)/-}]" "[${x/%/-}]" "[${x/#/-}]"
+x=abbab; echo ${x//?(b)/-} ${x//*(b)/-} ${x//+(b)/-} ${x//@(|b)/-} ${x//*/-} ${x/*/-} ${x//?/-}
+x=ab; echo ${x/#?(z)/-} ${x/%?(z)/-} ${x/#?(a)/-} ${x/%?(b)/-} ${x/#z/-} ${x/%z/-} ${x/#*/-} ${x/%*/-} ${x//z/-} ${x//[z]/-} ${x/#[z]/-} ${x/%[z]/-}
+shopt -s nocasematch; echo ${x/B/-} ${x//[A]/-} ${x/#A/-} ${x/%B/-}
+--- 0
+-a-b -a- -a- -ab ab- -ab -
+-a-b- -a-b-
+[-] [-] [-] [-] [-]
+-a---a- -a--a- a-a- -a---a- - - -----
+-ab ab- -b a- ab ab - - ab ab ab ab
+a- -b -b a-
+=== global attributes from a function
+declare -n r=t; r=1; f() { local t=5; declare -gn g=t; declare -p g; declare -gp r t; declare -g r=9; }; f; echo $t $g
+declare -a a=(1 2); declare -A m=([k]=v); s=x; f() { local a=l m=l s=l; declare -gp a m s; declare -g s+=y; declare -g a+=(3); declare -g m+=([z]=w); }; f; declare -p a m s
+f() { local v=1; declare -g v=2; echo $v; declare -gi n=3+4; declare -gu u=abc; declare -gx e=1; }; f; echo $v $n $u; declare -p n u e
+--- 0
+declare -n g="t"
+declare -n r="t"
+declare -- t="5"
+9 9
+declare -- a="l"
+declare -- m="l"
+declare -- s="l"
+declare -a a=([0]="1" [1]="2" [2]="3")
+declare -A m=([z]="w" [k]="v" )
+declare -- s="xy"
+1
+2 7 ABC
+declare -i n="7"
+declare -u u="ABC"
+declare -x e="1"
+=== global option of declare without a name
+f() { declare -g; }; zz=1; f | grep '^zz='; h() { declare -gf nofn; echo $?; }; h 2>/dev/null
+f() { declare -g | grep '^zz'; echo "s:$?"; }; f; declare -g | grep '^zz'
+f() { :; }; g() { declare -gf f; declare -gF f; declare -gF nof; echo $?; }; g
+--- 0
+zz=1
+1
+zz=1
+s:0
+zz=1
+f () 
+{ 
+    :
+}
+f
+1
+=== inherit a local variable
+f() { local -A m=([a]=1 [b]=2); g; }; g() { local -I m; m[c]=3; echo ${#m[@]} ${m[a]}; }; f
+f() { local -a m=(1 2); g; }; g() { local -I m; m+=(3); echo ${m[*]}; }; f; h() { local s=q; k; }; k() { local -I s; s+=r; echo $s; }; h
+f() { local arr[1]=x; declare -p arr; local s; s[2]=y; declare -p s; }; f
+f() { local qq=2; local; }; f; f() { local -p; }; f; local 2>/dev/null; echo $?
+--- 0
+3 1
+1 2 3
+qr
+declare -a arr=([1]="x")
+declare -a s=([2]="y")
+declare -- qq="2"
+1
+=== export each assignment with allexport
+set -a; f() { local v=1; env | grep '^v='; }; f; w=2; env | grep '^w='; a=(1); env | grep -c '^a='
+--- 1
+v=1
+w=2
+0
+=== assign through references to arrays
+declare -n r=arr[1]; arr=(x y z); echo $r; r=q; echo ${arr[1]}; unset r; declare -p arr; unset -n r; echo "[$r]"
+unset arr; declare -n r=arr; r=(1 2 3); r+=(4); echo ${arr[@]} ${#r[@]} ${!r[@]}; unset 'r[1]'; declare -p arr; r[7]=x; declare -p arr
+--- 0
+y
+q
+declare -a arr=([0]="x" [2]="z")
+[]
+1 2 3 4 4 0 1 2 3
+declare -a arr=([0]="1" [2]="3" [3]="4")
+declare -a arr=([0]="1" [2]="3" [3]="4" [7]="x")
+=== reject a circular reference
+declare -n a=b; declare -n b=a; a=1; echo $?; echo "$a"
+--- 1
+=== empty and negative subscripts
+declare -A m; m[]=1; echo $?; m['']=2; echo $?; echo ${#m[@]}
+a=(1 2 3); a[-1]=z; echo ${a[@]}; a[-9]=q; echo $?; echo "${a[-9]}"; unset 'a[-1]'; echo ${a[@]}; echo ${a[-2]}
+--- 1
+1 2 z
+=== integer and case attributes of arrays
+declare -i n=5; n+=3; echo $n; declare -i a=(1+1 2*3); a[0]+=4; echo ${a[@]}; declare -Ai m=([x]=1+2); m[x]+=3; echo ${m[x]}
+declare -l low=ABC; low+=DEF; echo $low; declare -u up; up=abc; up+=def; echo $up; declare -c cap 2>/dev/null; cap=hello; echo $cap
+--- 0
+8
+6 6
+6
+abcdef
+ABCDEF
+Hello
+=== assign a scalar to an array
+declare -A m=([0]=zero [k]=v); echo $m ${m}; m=over; declare -p m; m+=more; echo ${m[0]}
+declare -a a; a=scalar; declare -p a; a+=more; declare -p a; b=s; b+=(t); declare -p b; declare -A c; c=one; declare -p c
+--- 0
+zero zero
+declare -A m=([0]="over" [k]="v" )
+overmore
+declare -a a=([0]="scalar")
+declare -a a=([0]="scalarmore")
+declare -a b=([0]="s" [1]="t")
+declare -A c=([0]="one" )
+=== declare a readonly name as an associative array
+readonly ro=1; declare -A ro 2>/dev/null; echo $?; ro+=(2); echo no
+--- 1
+1
+=== assign to a readonly array element
+readonly -a ra=(1 2); ra[0]=5; echo no
+--- 1
+=== unset a readonly associative array
+readonly -A rm=([a]=1); unset rm; echo $?; unset 'rm[a]'; echo $?; echo ${rm[a]}
+--- 0
+1
+1
+1
+=== arrays that the shell sets
+echo ${!PIPESTATUS[@]}; true | false | true; echo ${PIPESTATUS[1]} ${#PIPESTATUS[@]}; true | false; a=("${PIPESTATUS[@]}"); echo ${a[@]}
+f() { echo ${#FUNCNAME[@]} ${FUNCNAME[0]} ${!FUNCNAME[@]} ${BASH_LINENO[0]} ; g; }; g() { echo ${FUNCNAME[*]}; }; f
+[[ $EPOCHSECONDS -gt 1700000000 ]] && echo ok; [[ $EPOCHREALTIME == *.* ]] && echo ok2; RANDOM=5; a=$RANDOM; RANDOM=5; [[ $a == $RANDOM ]] && echo same
+--- 0
+
+1 3
+0 1
+1 f 0 2
+g f
+ok
+ok2
+same
+=== special characters in file names
+mkdir q; cd q; touch 'a*b' 'a[b' 'a\c'; echo a\** a\[* 'a['* a\\*; echo "a["*; x='a\*b'; echo $x
+--- 0
+a*b a[b a[b a\c
+a[b
+a\*b
+=== globstar, GLOBIGNORE, and failglob
+shopt -s globstar; mkdir -p t/u/v; touch t/1 t/u/2 t/u/v/3; echo **/3 t/** t/**/; GLOBIGNORE='t/1:*/u'; echo t/*; unset GLOBIGNORE; shopt -s failglob
+echo t/nope*
+echo $?
+--- 0
+t/u/v/3 t/ t/1 t/u t/u/2 t/u/v t/u/v/3 t/ t/u/ t/u/v/
+t/*
+1
+=== extended patterns in expansions, case, and file names
+shopt -s extglob
+x=aabbcc; echo ${x##+(a)} ${x%%+(c)} ${x#+(a|b)} ${x/@(bb|cc)/-} ${x//+([bc])/-} ${x/!(a)/-} ${x%?(c)} ${x##*(a|b)} ${x//?(b)/-}; [[ foo.c == !(*.h) ]] && echo y; case abc in +([a-c])) echo z;; esac
+mkdir -p d/a d/b; touch d/a/x.c d/b/y.c d/.h; echo d/[ab]/*.c d/+(a|b)/x.c d/*/[!x].c d/[[:alpha:]]/*; echo [d]/* d/.*; shopt -s dotglob; echo d/*; shopt -s nullglob; echo [ d/zz* ]
+--- 0
+bbcc aabb abbcc aa-cc aa- - aabbcc cc -a-a---c-c
+y
+z
+d/a/x.c d/b/y.c d/a/x.c d/b/y.c d/a/x.c d/b/y.c
+d/a d/b d/.h
+d/.h d/a d/b
+[ ]
+=== brace sequences and literal braces
+echo {a..c}{1..3..2} {5..1..2} {a..e..2} {01..03} {-2..2} {x,y{1,2}} {a} {a,b {1..2..0} {1..a} {c..a} {-01..1} {3..1} {1..3..-1} {1..2..x} {1..2..1..1} {,x}y {a..}
+--- 0
+a1 a3 b1 b3 c1 c3 5 3 1 a c e 01 02 03 -2 -1 0 1 2 x y1 y2 {a} {a,b 1 2 {1..a} c b a -01 000 001 3 2 1 1 2 3 {1..2..x} {1..2..1..1} y xy {a..}
+=== ampersand in a replacement
+x='a b'; echo "${x/a/\/}" "${x/ /\&}" "${x/a/&&}" "${x//b/[&]}"; shopt -u patsub_replacement; echo "${x/a/&&}" ${x/a/\/} ${x/ /\&} "${x/a/\z}"
+--- 0
+/ b a&b aa b a [b]
+&& b / b a&b z b
+=== slices of strings, arrays, and positional parameters
+x=hello; echo ${x: 1 : 2 } ${x:$((1)):2} ${x:(-3)} ${x: -3:1} ${x:0:-1} ${x:9} "${x::2}" ${x:1:}; y=(1 2 3 4); echo ${y[@]:1:2} ${y[@]: -2} "${y[*]:0:1}"; set -- a b c; echo ${@:2} ${*: -1}
+(echo ${x:1:-9}) 2>/dev/null; echo "st $?"
+--- 0
+el el llo l hell he
+2 3 3 4 1
+b c c
+st 1
+=== transformations of arrays and attributes
+x=(a b); echo ${x[@]@A}; echo ${x@A} ${x[1]@Q}; declare -irx n=5; echo ${n@a} ${n@A} ${none@a}${none@Q}; set -- p 'q r'; echo ${@@Q} ${*@A} ${1@A} ${1@a}; echo "${x[@]@K}" "${x[@]@k}"
+set -- p "q r"; echo "${@@A}"; echo "${*@A}"; for i in "${@@A}"; do echo "<$i>"; done; set --; echo "[${@@A}]" "[${*@a}]"; set -- x; echo ${@@a} ${*@K} "${@@k}" "${@@U}"
+declare -ai a=(1 2); echo "${a[@]@A}"; declare -lxr b=(X Y); echo "${b[@]@A}"; declare -A m=([k]=v); readonly m; echo "${m[@]@A}" "${m[@]@a}"
+declare -a e; echo "[${e[@]@A}]" "[${e[@]@a}]"; e=(); echo "[${e[@]@A}]"; set -u; f=([3]=x); echo "${f[@]@A}"
+--- 0
+declare -a x=([0]="a" [1]="b")
+declare -a x='a' 'b'
+irx declare -irx n='5'
+'p' 'q r' set -- 'p' 'q r'
+0 "a" 1 "b" 0 a 1 b
+set -- 'p' 'q r'
+set -- 'p' 'q r'
+<set>
+<-->
+<'p'>
+<'q r'>
+[] []
+'x' 'x' X
+declare -ai a=([0]="1" [1]="2")
+declare -arxl b=([0]="x" [1]="y")
+declare -Ar m=([k]="v" ) Ar
+[declare -a e] [a]
+[declare -a e=()]
+declare -a f=([3]="x")
+=== lengths of associative elements
+declare -A m=([a]='1 2' [b]=3); echo ${#m[a]} ${#m["b"]} ${#m[$(echo a)]}; k=']x'; m[$k]=7; echo ${m[$k]} ${#m['a']}
+--- 0
+3 1 3
+7 3
+=== nounset in each kind of expansion
+set -u; (echo ${u}) 2>/dev/null; echo $?; (echo ${#u}) 2>/dev/null; echo $?; (echo ${u%x}) 2>/dev/null; echo $?; (echo ${u@Q}) 2>/dev/null; echo $?; (echo $9) 2>/dev/null; echo $?; (echo ${u[1]}) 2>/dev/null; echo $?; echo "${u-ok}" "${@}" "$*" ${#@}; (echo $((u+1))) 2>/dev/null; echo $?
+--- 0
+1
+1
+1
+1
+1
+1
+ok  0
+1
+=== case change of multibyte characters
+s=μx; for l in en_US.UTF-8 C.UTF-8; do LC_ALL=$l; [ ${#s} = 2 ] && break; done
+x=$'\xc3\xa9a'; echo ${#x} "${x^^}" ${x:0:1} "${x^}"; y=$'\xffb'; echo ${#y}
+--- 0
+2 ÉA é Éa
+2
+=== bracket expressions in a UTF-8 locale
+s=μx; for l in en_US.UTF-8 C.UTF-8; do LC_ALL=$l; [ ${#s} = 2 ] && break; done
+[[ b == [a-c] ]] && echo 1; case ä in ?) echo 4;; esac; [[ é == [[:alpha:]] ]] && echo 5; [[ '-' == [a\-z] ]] && echo 7; [[ ']' == []] ]] && echo 8; [[ a == [[.a.]] ]] && echo 9; [[ - == [[.hyphen.]] ]] && echo 10
+--- 0
+1
+4
+5
+7
+8
+9
+10
+=== read with counts, delimiters, and arrays
+printf 'a:b c\nd\\\ne f\n' > in; while IFS=: read -r x y; do echo "<$x|$y>"; done < in; read x y < in; echo "<$x|$y>"; { read -n 3 a; read -N 2 b; read -d f c; echo "<$a|$b|$c>"; } < in; read -a arr < in; echo ${#arr[@]} ${arr[1]}; read -t 0 < in; echo $?; read -u 9 q 2>/dev/null; echo $?
+--- 0
+<a|b c>
+<d\|>
+<e f|>
+<a:b|c>
+<a:b| c|de>
+2 c
+0
+1
+=== read splits fields and checks operands
+printf 'x y z' | { read a b; echo "$? <$a|$b>"; }; printf ' p  q ' | { IFS=' ' read -r a; echo "<$a>"; }; printf 'a:b:c:' | { IFS=: read a b; echo "<$a|$b>"; }; printf 'a:b:' | { IFS=: read a b; echo "<$a|$b>"; }; printf '::' | { IFS=: read -a v; echo ${#v[@]}; }
+read 1x <<< a; echo $?; read -t -1 x <<< a; echo $?; read -n x v <<< a; echo $?; read -Q x <<< a; echo $?
+readonly r=1; read r <<< 2; echo $? $r
+--- 0
+1 <x|y z>
+<p  q>
+<a|b:c:>
+<a|b>
+2
+1
+1
+1
+2
+1 1
+=== printf conversions and flags
+printf '%5s|%-5s|%05d|%+d|% d|%x|%#X|%o|%#o|%c|%%|%b\n' a b 42 7 8 255 255 8 8 xyz 'q\tz\101'; printf '%.2f %e %g %G\n' 3.14159 1234.5 0.0001 1e20; printf '%s %s\n' a b c; printf '%*d|%-*d|%.*f\n' 5 42 5 42 2 3.14159
+printf '%-3c|%3c|\n' a b; printf '%+5.1f|%-8.3e|%08.2f\n' 1.25 1234.5 -3.14159; printf '%.3s|%.0s|%10.2s|\n' abcdef x yz; printf '%ld %lld %hd %hhd %jd %zd %td\n' 1 2 3 4 5 6 7; printf '%Lf\n' 1.5
+printf '%q %q %q %q\n' 'a b' "it's" '' $'x\ny'; printf '%(%s)T\n' 5; TZ=UTC0 printf '%10(%Y)T|%-6(%Y)T|\n' 86400 86400
+--- 0
+    a|b    |00042|+7| 8|ff|0XFF|10|010|x|%|q	zA
+3.14 1.234500e+03 0.0001 1E+20
+a b
+c 
+   42|42   |3.14
+a  |  b|
+ +1.2|1.234e+03|-0003.14
+abc||        yz|
+1 2 3 4 5 6 7
+1.500000
+a\ b it\'s '' $'x\ny'
+5
+      1970|1970  |
+=== printf number operands
+printf '%d %d %d %i\n' 0x1F 010 "'A" -5; printf '%u\n' -1; printf '%d\n' abc; echo $?; printf '%d\n' 12abc; echo $?; printf '%d\n' 99999999999999999999; echo $?; printf '%f\n' 1x; echo $?
+--- 0
+31 8 65 -5
+18446744073709551615
+0
+1
+12
+1
+9223372036854775807
+1
+1.000000
+1
+=== printf to a variable and stop at the c escape
+printf -v v '%s-%s' a b; echo $v; printf -v a[2] x; echo ${a[2]} ${#a[@]}; printf -v 1bad x; echo $?; printf -v; echo $?; printf; echo $?; printf -- '-%s\n' q; printf '%z\n' 2>/dev/null; echo $?; printf '%b' 'a\cb' c; echo; printf '%s\n'; printf '%d\n'
+--- 0
+a-b
+x 1
+2
+2
+2
+-q
+1
+a
+
+0
+=== printf results longer than a buffer
+v=$(printf 'a%.0s' {1..300}); echo ${#v}; for f in '%300d' '%.300f' '%0400d' '%.400d' '%-400x|'; do printf -v v "$f" 5; echo ${#v}; done; printf -v v '%*s' 400 a; echo ${#v}
+--- 0
+300
+300
+302
+400
+400
+401
+400
+=== echo options and escapes
+echo -e 'a\tb\c d'; echo -n x; echo -E 'a\tb'; echo -neE 'q\n'; echo; echo -x; echo - --; echo -e '\0101\x41'; shopt -s xpg_echo; echo 'a\tb'; echo -E 'a\tb'
+--- 0
+a	bxa\tb
+q\n
+-x
+- --
+AA
+a	b
+a\tb
