@@ -7987,3 +7987,287 @@ v5
 v6
 v7
 b
+=== printf time, flags, width, and precision
+printf '%(%s)T\n' -2 | grep -cE '^[0-9]+$'; printf '%(%s)T\n' -1 | grep -cE '^[0-9]+$'; printf '%()T\n' 0 | grep -c :; f=; for ((i=0; i<20; i++)); do f+='%Y-'; done; TZ=UTC0 printf "%($f)T" 86400 | wc -c | tr -d ' '; TZ=UTC0 printf '[%20(%Y)T][%-6(%Y)T][%.2(%Y)T]\n' 0 0 0; printf '%d\n' "'ab" 2>/dev/null; printf '%d\n' "'"; printf '%200d|\n' 5 | wc -c | tr -d ' '; printf '%-+ #0 +-20d|\n' 7; printf '%.300f\n' 1 | wc -c | tr -d ' '; printf '%*.*f|\n' 8 2 3.14159; printf '%*d|\n' x 3 2>/dev/null; echo $?; printf '%.*s|\n' -1 abc; printf "%#d|%#s|%#c|%+s|% s|%#i|%#u|%+u|%.0c|%.3c|%-05c|%3c|%-3c|%'c|\n" 7 ab c e f 1 2 3 h i k l m n; printf '%5q|%.1q\n' 'c d' ef; printf '%y\n' 1 2>/dev/null; echo $?; printf '%' 2>/dev/null; echo $?; printf '%5' 2>/dev/null; echo $?
+--- 0
+1
+1
+1
+100
+[                1970][1970  ][19]
+97
+0
+202
++7                  |
+303
+    3.14|
+3|
+1
+abc|
+7|ab|c|e|f|1|2|3|h|i|k    |  l|m  |n|
+ c\ d|e
+1
+1
+1
+=== declare lists variables by attribute
+declare -i n=1; declare -l l=ABC; declare -u u=abc; declare -c c=word; declare -a ar=(1); declare -A as=([k]=v); declare -n nr=n; declare -x ex=1; declare -r ro=1; for o in i l u c a A n x r; do echo "$o:" $(declare -$o | grep -oE ' (n|l|u|c|ar|as|nr|ex|ro)=.*' | sort); done; declare -p n l u c ar as nr ex ro; declare +i n; n=1+1; echo $n; declare +l l; l=X; echo $l; declare -p nofile 2>/dev/null; echo $?
+--- 0
+i: n="1"
+l: l="abc"
+u: u="ABC"
+c: c="Word"
+a: ar=([0]="1")
+A: as=([k]="v" )
+n: nr="n"
+x: ex="1"
+r: ro="1"
+declare -i n="1"
+declare -l l="abc"
+declare -u u="ABC"
+declare -c c="Word"
+declare -a ar=([0]="1")
+declare -A as=([k]="v" )
+declare -n nr="n"
+declare -x ex="1"
+declare -r ro="1"
+1+1
+X
+1
+=== name references to names, elements, and loops
+declare -n r=a; a=1; r+=2; echo $a; (declare -n b=c c=b; b=1; echo no) 2>/dev/null; echo $?; declare -n u; u=t; t=5; echo $u; declare -n e=arr[1]; arr=(x y z); echo $e; e=Q; echo ${arr[@]}; unset e; echo ${arr[@]}; unset -n e; declare -p e 2>/dev/null; echo $?; declare -n l; for l in a t; do echo "${!l} $l"; done; f() { local -n p=$1; p=changed; }; f a; echo $a; declare -n bad='1x' 2>/dev/null; echo $?; declare -n self=self 2>/dev/null; echo $?; declare -n x1=x2 x2=x3; x3=deep; echo $x1 ${!x1}; x1=set; echo $x3; declare -p x1
+--- 0
+12
+1
+5
+y
+x Q z
+x z
+1
+a 12
+t 5
+changed
+1
+1
+deep x3
+set
+declare -n x1="x2"
+=== local arrays, attributes, and exports
+f() { local arr[1]=x; declare -p arr; local -a b=(1 2) c; b+=(3); echo ${#b[@]} ${#c[@]}; local -A m=([k]=v); m[z]=1; echo ${#m[@]}; local s=1; s+=2; echo $s; local -i i=5; i+=3; echo $i; local -u up=abc; echo $up; set -a; local ex=1; set +a; env | grep -c '^ex='; local -x x2=2; env | grep '^x2='; local -r ro=1; ro=2; echo no; }; f 2>/dev/null; echo $?; echo "${arr-none}${m-none}"
+--- 1
+declare -a arr=([1]="x")
+3 0
+2
+12
+8
+ABC
+1
+x2=2
+=== dynamic variables and arrays
+printf '%s\n' "${!BASH_VERSINFO[@]}" | wc -l | tr -d ' '; f() { echo "${!FUNCNAME[@]} ${FUNCNAME[0]} ${#BASH_LINENO[@]} ${BASH_SOURCE[0]+s}"; g; }; g() { echo "${FUNCNAME[*]}"; echo ${!FUNCNAME[*]}; }; f; [ -n "$MACHTYPE$HOSTTYPE$OSTYPE" ]; echo $?; echo ${#BASH_VERSINFO[@]}; [[ $EPOCHREALTIME == *.* && $EPOCHSECONDS -gt 1 ]]; echo $?; [ $RANDOM -ge 0 ]; echo $?; RANDOM=5; a=$RANDOM; RANDOM=5; [ $a = $RANDOM ]; echo $?; SECONDS=100; [ $SECONDS -ge 100 ]; echo $?; [ $BASHPID = $$ ]; echo $?; (echo $BASH_SUBSHELL); [ $PPID -gt 0 ]; echo $?; echo $LINENO; [[ $SRANDOM -ge 0 ]]; echo $?; [[ :$SHELLOPTS: == *:braceexpand:* ]]; echo $?; (UID=1; echo no) 2>/dev/null; echo $?
+--- 0
+6
+0 f 1 s
+g f
+0 1
+0
+6
+0
+0
+0
+0
+0
+1
+0
+1
+0
+0
+1
+=== prompt escapes in a value
+x='a b'; echo "${x@P}"; p='\D{%Y}\u'; q=${p@P}; [ ${#q} -gt 4 ]; echo $?; p='[\w\$]\101\[\]'; HOME=/ ; cd /; echo "${p@P}"; p='\j'; echo "${p@P}"; p='\t\T\@\A\d\H\h\l\v\V'; q=${p@P}; [ ${#q} -gt 20 ]; echo $?
+--- 0
+a b
+0
+[/$]A
+0
+0
+=== case conversion with patterns and bytes
+x=$'\xff\xfeab'; y=${x^^}; echo ${#y}; echo "${y:(-2)}"; z=${x~~}; echo "${z:(-2)}"; x=straße; echo ${x^^}; x=ÀÉ; echo ${x,,} ${x,}; x=éa; echo ${x^} ${x~}; x='hello world'; echo "${x^^[aeiou]}" "${x^[a-z]}" "${x^h}" "${x^z}"; a=(foo bar); echo ${a[@]^} ${a[*]^^b*}; set -- ab cd; echo ${@^} ${*^^}
+--- 0
+4
+AB
+AB
+STRAßE
+ÀÉ ÀÉ
+éa éa
+hEllO wOrld Hello world Hello world hello world
+Foo Bar foo Bar
+Ab Cd AB CD
+=== syntax errors in eval
+shopt -s extglob; eval '[[ a == @(a ]]' 2>/dev/null; echo $?; eval 'case x in @(a' 2>/dev/null; echo $?; eval 'echo ${x' 2>/dev/null; echo $?; eval 'echo $((1' 2>/dev/null; echo $?; eval 'for ((i=0;i<1' 2>/dev/null; echo $?; eval 'for x in a b; echo' 2>/dev/null; echo $?; eval 'for x y' 2>/dev/null; echo $?; eval 'case x in ;; esac' 2>/dev/null; echo $?; eval 'function' 2>/dev/null; echo $?; eval 'f( {' 2>/dev/null; echo $?; eval 'if true; then' 2>/dev/null; echo $?; eval '((1+' 2>/dev/null; echo $?; eval ') x' 2>/dev/null; echo $?; eval 'select x y' 2>/dev/null; echo $?; eval 'coproc' 2>/dev/null; echo $?; eval '[[ a b ]]' 2>/dev/null; echo $?; eval '[[ -f ]]' 2>/dev/null; echo $?; eval '[[ ]]' 2>/dev/null; echo $?; eval 'x=1; }' 2>/dev/null; echo $?; eval 'echo a &&' 2>/dev/null; echo $?; eval '| cat' 2>/dev/null; echo $?; eval 'while do done' 2>/dev/null; echo $?
+--- 0
+2
+2
+2
+2
+2
+2
+2
+2
+2
+2
+2
+2
+2
+2
+2
+2
+2
+2
+2
+2
+2
+2
+=== brace expansion forms
+for i in {1..3} {a..c} {3..1} {01..03} {1..10..4} {a..e..2} {c..a} {-1..1} x{1,2}y{a,b} {,a} {a} {a,b {1..} {..3} {1..2..0} \{1,2} "{1,2}" {1,{2,3}} {{a,b},c} a{b,c}d{e,f}; do printf '%s ' "$i"; done; echo; echo {1..3..x} {1.5..2} {a..3} {1..2}{3..4} ${x}{a,b} {$x,b} {a,b}$((1+1)) {'a b',c} {a\,b,c}; set +B; echo {1,2}; set -B; echo pre{1,2}{3,4}post{5,6} | wc -w | tr -d ' '; echo {9223372036854775806..9223372036854775807}; echo {1..5..-2} {5..1..2} {001..10..5}
+--- 0
+1 2 3 a b c 3 2 1 01 02 03 1 5 9 a c e c b a -1 0 1 x1ya x1yb x2ya x2yb a {a} {a,b {1..} {..3} 1 2 {1,2} {1,2} 1 2 3 a b c abde abdf acde acdf 
+{1..3..x} {1.5..2} {a..3} 13 14 23 24 a b b a2 b2 a b c a,b c
+{1,2}
+8
+9223372036854775806 9223372036854775807
+1 3 5 5 3 1 001 006
+=== pathname patterns with directories
+mkdir d1 d2 .hid; touch d1/a d1/b.txt d2/c.txt '*lit' 'b[1]' -- -dash; echo d*/*.txt; echo ./d?/; echo */; echo "d1"/*; echo d1/[ab]*; echo \*lit; echo b\[1\]; echo b[[]1]; echo [[:punct:]]*; echo d[!2]/a; echo d[^2]/a; echo no*match; set -f; echo *; set +f; echo .h*; echo d1/../d2/*; x='d*'; echo $x; echo "$x"; v='d1/*'; for f in $v; do echo "$f"; done; echo d{1,2}/*; echo d1/a*/ nofile*/; cd d1; echo ../d2/*; shopt -s dotglob; echo ../.h* ../*; shopt -s globstar; echo ../**/c*
+--- 0
+d1/b.txt d2/c.txt
+./d1/ ./d2/
+d1/ d2/
+d1/a d1/b.txt
+d1/a d1/b.txt
+*lit
+b[1]
+b[1]
+*lit -- -dash
+d1/a
+d1/a
+no*match
+*
+.hid
+d1/../d2/c.txt
+d1 d2
+d*
+d1/a
+d1/b.txt
+d1/a d1/b.txt d2/c.txt
+d1/a*/ nofile*/
+../d2/c.txt
+../.hid ../*lit ../-- ../-dash ../.hid ../b[1] ../d1 ../d2
+../d2/c.txt
+=== positional parameters in quotes and slices
+set -- a 'b c' "" d; echo $# "$*" $*; IFS=:; echo "$*"; IFS=; echo "$*" $*; unset IFS; for x in "$@"; do echo "[$x]"; done; for x in $@; do echo "<$x>"; done; for x in "p$@q"; do echo "($x)"; done; echo "${@:2:2}" "${@: -2}"; echo "${#@}" "${#1}" ${#*}; shift 2; echo "$1" $#; shift 5; echo $? $#; set --; for x in "$@"; do echo no; done; for x in "$*"; do echo "star[$x]"; done; echo "a$@b"; set -- 1 2 3 4 5 6 7 8 9 10 11; echo ${10} $10 ${11}; echo "${@/1/x}"; echo ${@#1} ${*%0}; IFS=, ; x="${*:1:3}"; echo "$x"; y=$*; echo "$y"
+--- 0
+4 a b c  d a b c d
+a:b c::d
+ab cd a b c d
+[a]
+[b c]
+[]
+[d]
+<a>
+<b>
+<c>
+<d>
+(pa)
+(b c)
+()
+(dq)
+b c   d
+4 1 4
+ 2
+1 2
+star[]
+ab
+10 10 11
+x 2 3 4 5 6 7 8 9 x0 x1
+2 3 4 5 6 7 8 9 0 1 1 2 3 4 5 6 7 8 9 1 11
+1,2,3
+1,2,3,4,5,6,7,8,9,10,11
+=== field splitting with several separators
+IFS=' :'; x='a:b  c::d '; set -- $x; echo $#; printf '<%s>' "$@"; echo; IFS=:; set -- ${x}; echo $#; IFS=; set -- $x; echo $#; unset IFS; x=$'a\tb\nc '; set -- $x; echo $#; IFS=ab; x=xaybz; set -- $x; echo $# $2; IFS=x; x=xx1xx2; set -- $x; echo $#; set -- p$x; echo $# "$1"; set -- "$x"$x; echo $#; unset IFS; x='a b'; set -- "$x" $x ${x}q "${x}"r; echo $#; e=; set -- $e "$e" $e$e "$e"$e; echo $#; IFS=$' \t\n:'; read a b <<< ' x : y '; echo "[$a][$b]"; IFS='\'; set -- $(echo 'a\b'); echo $#
+--- 0
+5
+<a><b><c><><d>
+4
+1
+3
+3 y
+5
+5 p
+5
+6
+2
+[x][y]
+2
+=== redirection order, noclobber, and duplicates
+exec 3<<< $'l1\nl2\nl3'; read a <&3; read b <&3; echo $a $b; exec 3<&-; read c <&3 2>/dev/null; echo $?; { echo out; echo err >&2; } > o 2> e; cat o e; { echo out; echo err >&2; } 2>&1 > o | cat; cat o; echo a > f; echo b >> f; cat < f; cat f - <<< c; echo z >f 2>&1; : > f; [ -s f ]; echo $?; echo x 1<> f; cat f; set -C; echo y > f 2>/dev/null; echo $?; echo y >| f; cat f; set +C; echo q >&f; cat f; exec 5>g 6>&5 5>&-; echo six >&6; exec 6>&-; cat g; cat 0< f; echo w >&- 2>/dev/null; echo $?; (exec >&-; echo no) 2>/dev/null; echo $?; cat nofile < nofile2 2>/dev/null; echo $?; > h; echo $?; ls h
+--- 0
+l1 l2
+1
+out
+err
+err
+out
+a
+b
+a
+b
+c
+1
+x
+1
+y
+q
+six
+q
+1
+1
+1
+0
+h
+=== name reference as a loop variable
+declare -n l=zz; for l in a t; do echo "${!l}"; done; echo "${zz-unset}"; a=1 b=2; for l in a b; do l=x$l; done; echo $a $b; declare -p l; for l in 1x a; do echo "$l"; done 2>/dev/null; echo $?; for l in arr[1] a; do l=Z; done; echo ${arr[1]} $a; for l in; do :; done; echo ${!l}; f() { for l in p q; do l=in; done; }; f; echo $p $q
+--- 0
+a
+t
+unset
+x1 x2
+declare -n l="b"
+1
+Z Z
+a
+in in
+=== local name reference as a loop variable
+f() { local -n r; for r in "$@"; do r=7; done; }; f p q; echo $p $q; f() { local -n r=$1; g; echo ${!r}; }; g() { for r in m n; do r=8; done; }; f k; echo $m $n ${k-none}; readonly ro=1; declare -n l; for l in ro a; do l=5; done 2>/dev/null; echo $? ${a-un}
+--- 1
+7 7
+n
+8 8 none
+=== chains of name references
+declare -n a=b b=c; echo ${!a} ${!b}; declare -n c=d; echo ${!a}; d=5; echo $a ${a:-x} ${#a}; unset a; echo ${d-gone}; declare -p a b c; declare -n e=b2[1]; b2=(x y); echo ${!e}; declare -n z=e; echo ${!z} $z; [[ -R z ]]; echo $?; unset -n z; [[ -R z ]]; echo $?
+--- 0
+c c
+d
+5 5 1
+gone
+declare -n a="b"
+declare -n b="c"
+declare -n c="d"
+b2[1]
+b2[1] y
+0
+1
+=== name references without a target
+(declare -n l; echo "[${!l}]") 2>/dev/null; echo $?; f() { local -n q; echo "[${!q}]"; }; (f) 2>/dev/null; echo $?; declare -n a=b b=a; echo "[${!a}]" 2>/dev/null; echo $?; (a=5; echo no) 2>/dev/null; echo $?
+--- 1
+1
+1

@@ -1243,6 +1243,17 @@ bool VariableManager::is_nameref(const std::string& name) const {
     return !refs.empty() && refs.count(name) != 0;
 }
 
+bool VariableManager::retarget_nameref(const std::string& name, const std::string& target) {
+    ParsedArrayReference parsed;
+    if (!parse_array_reference(target, parsed)) {
+        return false;
+    }
+    const size_t frame = find_local_frame(name);
+    (frame < local_variable_stack.size() ? local_nameref_stack[frame]
+                                         : global_nameref_variables)[name] = target;
+    return true;
+}
+
 std::string VariableManager::get_nameref_target(const std::string& name) const {
     const size_t frame = find_local_frame(name);
     const auto& refs =
@@ -2006,7 +2017,10 @@ std::optional<std::string> VariableManager::get_variable_if_set(const std::strin
 
 std::string VariableManager::get_indirect_value(const std::string& var_name) const {
     if (is_nameref(var_name)) {
-        return get_nameref_target(var_name);
+        const std::string target = get_nameref_target(var_name);
+        bool circular = false;
+        std::string last = resolve_nameref_reference(target, &circular);
+        return circular ? std::string{} : last;
     }
     return get_variable_value(get_variable_value(var_name));
 }

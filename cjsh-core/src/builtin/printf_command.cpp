@@ -406,68 +406,29 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
         }
     }
 
-    char stack_fmt[64];
-    std::string heap_fmt;
-    const char* fmt_ptr = nullptr;
-    if (flags.size() <= 24) {
-        char* p = stack_fmt;
-        *p++ = '%';
-        for (char flag : flags) {
-            if (flag != '0' || conversion != 's') {
-                *p++ = flag;
-            }
+    std::string format = "%";
+    for (const char flag : flags) {
+        // Some C libraries pad %05s with zeros. Use spaces on each system.
+        if (flag != '0' || (conversion != 's' && conversion != 'c')) {
+            format += flag;
         }
-        if (field_width) {
-            p = std::to_chars(p, stack_fmt + sizeof(stack_fmt) - 6, *field_width).ptr;
-        }
-        if (precision) {
-            *p++ = '.';
-            p = std::to_chars(p, stack_fmt + sizeof(stack_fmt) - 5, *precision).ptr;
-        }
-        if (conversion == 'd' || conversion == 'i' || conversion == 'o' || conversion == 'u' ||
-            conversion == 'x' || conversion == 'X') {
-            *p++ = 'l';
-            *p++ = 'l';
-            *p++ = conversion;
-        } else if (conversion == 'a' || conversion == 'A' || conversion == 'e' ||
-                   conversion == 'E' || conversion == 'f' || conversion == 'F' ||
-                   conversion == 'g' || conversion == 'G') {
-            *p++ = 'L';
-            *p++ = conversion;
-        } else {
-            *p++ = 's';
-        }
-        *p = '\0';
-        fmt_ptr = stack_fmt;
-    } else {
-        heap_fmt.reserve(flags.size() + 32);
-        heap_fmt += '%';
-        for (char flag : flags) {
-            if (flag != '0' || conversion != 's') {
-                heap_fmt += flag;
-            }
-        }
-        if (field_width) {
-            heap_fmt += std::to_string(*field_width);
-        }
-        if (precision) {
-            heap_fmt += '.';
-            heap_fmt += std::to_string(*precision);
-        }
-        if (conversion == 'd' || conversion == 'i' || conversion == 'o' || conversion == 'u' ||
-            conversion == 'x' || conversion == 'X') {
-            heap_fmt += "ll";
-            heap_fmt += conversion;
-        } else if (conversion == 'a' || conversion == 'A' || conversion == 'e' ||
-                   conversion == 'E' || conversion == 'f' || conversion == 'F' ||
-                   conversion == 'g' || conversion == 'G') {
-            heap_fmt += 'L';
-            heap_fmt += conversion;
-        } else {
-            heap_fmt += 's';
-        }
-        fmt_ptr = heap_fmt.c_str();
     }
+    if (field_width) {
+        format += std::to_string(*field_width);
+    }
+    if (precision && conversion != 'c') {
+        format += '.' + std::to_string(*precision);
+    }
+    if (std::string_view("diouxX").find(conversion) != std::string_view::npos) {
+        format += "ll";
+        format += conversion;
+    } else if (std::string_view("aAeEfFgG").find(conversion) != std::string_view::npos) {
+        format += 'L';
+        format += conversion;
+    } else {
+        format += 's';
+    }
+    const char* fmt_ptr = format.c_str();
 
     switch (conversion) {
         case 'd':
@@ -595,7 +556,6 @@ static int print_formatted(const char* format, int argc, char** argv) {
     ac.curr_arg = ac.curr_s_arg = ac.end_arg = ac.direc_arg = -1;
     ac.error = false;
     ac.error_msg.clear();
-    bool ok[256] = {false};
 
     for (ac.f = format; *ac.f && !output_stopped; ac.f++) {
         if (*ac.f == '%') {
@@ -624,25 +584,8 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 continue;
             }
 
-            (void)memset(ok, 0, sizeof(ok));
-            ok['a'] = ok['A'] = ok['b'] = ok['c'] = ok['d'] = ok['e'] = ok['E'] = ok['f'] =
-                ok['F'] = ok['g'] = ok['G'] = ok['i'] = ok['o'] = ok['q'] = ok['s'] = ok['u'] =
-                    ok['x'] = ok['X'] = true;
-
             const char* flags_start = ac.f;
             while (*ac.f && strchr("-+ #0'", *ac.f)) {
-                switch (*ac.f) {
-                    case '\'':
-                        ok['a'] = ok['A'] = ok['c'] = ok['e'] = ok['E'] = ok['o'] = ok['s'] =
-                            ok['x'] = ok['X'] = false;
-                        break;
-                    case '#':
-                        ok['c'] = ok['d'] = ok['i'] = ok['s'] = ok['u'] = false;
-                        break;
-                    case '0':
-                        ok['c'] = false;
-                        break;
-                }
                 ac.f++;
             }
 
@@ -691,7 +634,6 @@ static int print_formatted(const char* format, int argc, char** argv) {
 
             std::optional<int> precision;
             if (*ac.f == '.') {
-                ok['c'] = false;
                 ac.f++;
                 if (*ac.f == '*') {
                     ac.f++;
@@ -792,8 +734,8 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 continue;
             }
 
-            unsigned char conversion = static_cast<unsigned char>(*ac.f);
-            if (!ok[conversion]) {
+            const char conversion = *ac.f;
+            if (std::string_view("aAbcdeEfFgGioqsuxX").find(conversion) == std::string_view::npos) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "printf",
                              "invalid conversion specification",
@@ -852,7 +794,7 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 const std::string escaped = shell_escape(raw_arg);
                 print_direc(flags, 's', field_width, precision, escaped.c_str());
             } else {
-                print_direc(flags, static_cast<char>(conversion), field_width, precision,
+                print_direc(flags, conversion, field_width, precision,
                             ac.curr_arg >= 0 && ac.curr_arg < argc ? argv[ac.curr_arg] : nullptr);
             }
 

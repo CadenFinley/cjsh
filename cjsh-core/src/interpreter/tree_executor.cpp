@@ -3022,7 +3022,16 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     if (!announce_head()) {
                         continue;
                     }
-                    if (!assign_loop_variable(command.name, items[i])) {
+                    if (!config::is_posix_mode() && variable_manager.is_nameref(command.name) &&
+                        readonly_manager_can_assign(command.name, "assignment")) {
+                        if (!variable_manager.retarget_nameref(command.name, items[i])) {
+                            print_error({ErrorType::INVALID_ARGUMENT,
+                                         "",
+                                         items[i] + ": not a valid identifier",
+                                         {}});
+                            return set_last_status(1);
+                        }
+                    } else if (!assign_loop_variable(command.name, items[i])) {
                         return set_last_status(
                             config::is_posix_mode() ? cjsh_env::posix_error_exit(2) : 1);
                     }
@@ -4412,7 +4421,7 @@ std::optional<ShellScriptInterpreter::IndirectParameter> ShellScriptInterpreter:
     }
     if (is_valid_identifier(reference)) {
         if (variable_manager.is_nameref(reference)) {
-            result.name = variable_manager.get_nameref_target(reference);
+            result.name = variable_manager.get_indirect_value(reference);
             result.is_value = !result.name.empty();
             if (result.is_value) {
                 return result;

@@ -111,6 +111,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- In a `for` loop whose variable is a name reference, make the variable refer to each word in turn, as Bash does. The loop assigned the words to the first target.
+- Expand `${!ref}` to the last name in a chain of name references, and report an error for a circular chain, as Bash does.
+- Accept each `printf` flag and a precision with each conversion, such as `%#d` and `%.0c`, as dash and Bash do. The command gave an error.
 - Print a message when a command substitution cannot start because the system has no free process or pipe. The value was empty, and the shell gave no message. A coprocess that cannot connect its pipes also gives a message.
 - Keep the input of a here-document or here-string on a descriptor that the shell opened for its own pipe, such as `exec 4<<EOF`. The descriptor was closed, and a later read failed.
 - Keep the positional parameters that `set` assigns in a file that `source` or `.` reads with arguments, as Bash does. A function still gets its own parameters back.
