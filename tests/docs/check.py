@@ -43,8 +43,8 @@ for path, page in pages.items():
 home = pages[root / "index.html"]
 assert home.select_one('link[rel="canonical"]')["href"] == base
 recordings = {Path(tag["data-recording"]).name for tag in home.select("[data-recording]")}
-readme = set(re.findall(r'src="docs/src/demos/([^"]+\.svg)"', Path("README.md").read_text()))
-assert recordings == readme, recordings ^ readme
+assets = {path.name for path in Path("docs/src/demos").glob("*.svg")}
+assert recordings == assets, recordings ^ assets
 
 index = json.loads((root / "search/search_index.json").read_text())
 locations = {doc["location"] for doc in index["docs"]}
