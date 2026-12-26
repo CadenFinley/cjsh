@@ -2388,7 +2388,9 @@ Pipeline Parser::parse_pipeline() {
                 pipeline.time_posix = true;
                 pipeline.span.end = next().span.end;
             }
+            // Like Bash, -- also selects the POSIX format.
             if (peek_keyword("--")) {
+                pipeline.time_posix = true;
                 pipeline.span.end = next().span.end;
             }
         } else if (peek_keyword("!")) {

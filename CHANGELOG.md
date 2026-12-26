@@ -242,6 +242,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Close every inner style when a BBCode close tag skips them, so `[b][i]x[/b]y` shows `y` without bold or italic. Read all letters in style values: `[bold=OFF]` no longer turns bold on, and `[bgcolor=Navy]` no longer sets the text color. Turn off line editing only when `TERM` is the whole name `dumb`, `cons25`, or `emacs`. An empty `TERM` or a part of a name, such as `TERM=e`, turned it off.
 - Keep all typed input that follows a Ctrl+Space or Ctrl+@ that you type while a command runs. The editor dropped the rest of that input.
 - Report the system error when `cd` cannot inspect or enter a directory, as Bash does. `cd locked/x` prints `cd: locked/x: Permission denied`, and a name longer than the system limit prints `File name too long`. Before, cd printed an internal `filesystem error` message. `cjshopt generate-rc`, `generate-profile`, and `generate-env` report a target path that they cannot inspect. `fc` keeps the editor exit status when it cannot remove its temporary file. cjsh also starts when the working directory was removed and the shell was started with a relative path.
+- Report `time -- cmd` in the POSIX format, as Bash does. The `time` keyword accepts only `-p` and `--`, so `time -l cmd` and `time -h cmd` fail. Use `command time -l cmd` for the options of the utility.
 
 ## [2.0.3] - 2026-12-09
 
