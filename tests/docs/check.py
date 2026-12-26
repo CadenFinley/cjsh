@@ -41,6 +41,7 @@ for path, page in pages.items():
             targets.add((dest, url.fragment))
 
 home = pages[root / "index.html"]
+assert home.select_one('link[rel="canonical"]')["href"] == base
 recordings = {Path(tag["data-recording"]).name for tag in home.select("[data-recording]")}
 assets = {path.name for path in Path("docs/src/demos").glob("*.svg")}
 assert recordings == assets, recordings ^ assets

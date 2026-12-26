@@ -1,6 +1,6 @@
 {
   "vendor": {
-    "github.com/CadenFinley/cjsh/license": [
+    "github.com/cjshell/cjsh/license": [
       "CMakePresets.json",
       "",
       "This file is part of cjsh, CJ's Shell",

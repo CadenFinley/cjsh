@@ -57,8 +57,8 @@ std::string get_help() {
     output << "POSIX shell scripting meets modern shell features\n";
 
     heading("Project source");
-    output << "  Git repository:  https://github.com/CadenFinley/cjsh\n";
-    output << "  Documentation:   https://cadenfinley.github.io/cjsh/\n";
+    output << "  Git repository:  https://github.com/cjshell/cjsh\n";
+    output << "  Documentation:   https://cjshell.github.io/cjsh/\n";
 
     heading("Built-in commands");
     struct BuiltinInfo {
