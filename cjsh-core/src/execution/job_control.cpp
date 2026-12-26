@@ -50,6 +50,7 @@
 #include <csignal>
 #include <cstdint>
 #include <cstring>
+#include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -613,6 +614,33 @@ std::string JobManager::job_state_text(const JobControlJob& job) {
     return config::is_posix_mode() ? "Done(" + code + ")" : "Exit " + code;
 }
 
+// The line that the jobs utility prints for a job. POSIX requires the format without -l for
+// a job notice, and Bash prints its notices in the format of its jobs builtin.
+std::string JobManager::job_line(const JobControlJob& job, bool long_format) const {
+    const char mark = job.job_id == current_job ? '+' : job.job_id == previous_job ? '-' : ' ';
+    const std::string state_text = job_state_text(job);
+    const pid_t leader = job.process_group ? job.pgid : job.pids.front();
+    std::ostringstream line;
+    line << '[' << job.job_id << ']';
+    if (config::is_posix_mode()) {
+        line << ' ' << mark << ' ';
+        if (long_format) {
+            line << leader << ' ';
+        }
+        line << state_text << ' ' << job.display_command();
+    } else {
+        line << mark << ' ';
+        if (long_format) {
+            line << leader;
+        }
+        const bool running = job.state.load(std::memory_order_relaxed) == JobState::RUNNING;
+        line << ' ' << std::setw(26) << std::left << state_text << ' ' << job.display_command()
+             << (running && job.background ? " &" : "");
+    }
+    line << '\n';
+    return line.str();
+}
+
 void JobManager::remove_finished_job(int job_id) {
     auto it = jobs.find(job_id);
     if (it != jobs.end() && shell && shell->executor) {
@@ -823,8 +851,12 @@ void JobManager::notify_job_stopped(const std::shared_ptr<JobControlJob>& job) c
     }
 
     std::ostringstream message;
-    message << '[' << job->job_id << "]" << status_char << "  Stopped\t" << job->display_command()
-            << '\n';
+    if (config::is_posix_mode() || config::is_bash_mode()) {
+        message << job_line(*job, false);
+    } else {
+        message << '[' << job->job_id << "]" << status_char << "  Stopped\t"
+                << job->display_command() << '\n';
+    }
     print_job_notification(message.str());
 
     job->stop_notified.store(true, std::memory_order_relaxed);
@@ -860,6 +892,12 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
     }
     if (config::is_posix_mode() && is_background && !allow_deferred_notifications && shell &&
         !shell->get_shell_option(ShellOption::Notify)) {
+        return;
+    }
+
+    if (config::is_posix_mode() || config::is_bash_mode()) {
+        print_job_notification(job_line(*job, false));
+        job->notified = true;
         return;
     }
 

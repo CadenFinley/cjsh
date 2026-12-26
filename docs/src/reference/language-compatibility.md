@@ -200,6 +200,9 @@ With `-f` and `-v` together, `unset` applies the last option in POSIX mode. The 
 `unset LINENO` removes the special meaning of `LINENO`. A later assignment makes an ordinary variable.
 `kill -l 130` prints `INT`. Use `--` to end option parsing in `kill`.
 `jobs` prints nothing when no jobs exist. `export NAME` can export a readonly variable.
+In POSIX mode and the `bash` dialect, an interactive shell prints `[1] 1234` for a new background job, as POSIX requires. The number after the job number is the value of `$!`.
+In these two modes, the notice for a job that ended or stopped has the format of the `jobs` line, such as `[1] + Done sleep 1` in POSIX mode.
+The `cjsh` dialect adds the command name to the first notice and keeps its own format for the other notices.
 
 ## Script error rules
 
@@ -252,6 +255,7 @@ The `SIGINT` trap action does not run in that case, because the shell did not re
 After a trapped or ignored `SIGINT`, the commands that follow continue.
 An interactive shell that traps or ignores `SIGINT` runs the rest of the line after Ctrl-C ends the foreground job, as in Bash.
 Ctrl-C at the prompt sets `$?` to 130, as in dash, Bash, and zsh.
+The `INT` trap action runs then, as in dash, Bash, ksh, and zsh.
 A trapped signal interrupts `wait`. The status is 128 plus the signal number.
 A signal that arrives while a trap action runs starts its action in that action, as in dash and Bash.
 As in Bash, `WINCH` and `CHLD` do not start their action again in that action.

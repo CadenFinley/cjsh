@@ -475,9 +475,11 @@ std::optional<std::string> get_next_command() {
         shell->mark_terminal_dirty();
 
         char* input = readline_result.input;
-        // An interrupted read gives the status of SIGINT, as dash, Bash, and zsh do.
+        // An interrupted read gives the status of SIGINT, as dash, Bash, and zsh do. The
+        // editor reads Ctrl-C as a key, so the INT trap action runs here.
         if (readline_result.disposition == IC_READLINE_DISPOSITION_INTERRUPT) {
             pipeline_status_utils::set_last_status_env(128 + SIGINT);
+            trap_manager_execute_trap(SIGINT);
         }
         // idle is a temporary handoff, not a submission. retain the buffer and
         // cursor, release editor-owned memory, and resume after running the hooks.

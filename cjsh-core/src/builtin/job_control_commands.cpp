@@ -447,8 +447,6 @@ int jobs_command(const std::vector<std::string>& args) {
         return had_error ? 1 : 0;
     }
 
-    int current = job_manager.get_current_job();
-    int previous = job_manager.get_previous_job();
     std::vector<int> listed_finished;
 
     for (const auto& job : jobs) {
@@ -463,31 +461,7 @@ int jobs_command(const std::vector<std::string>& args) {
             continue;
         }
 
-        std::string status_char = " ";
-        if (job->job_id == current) {
-            status_char = "+";
-        } else if (job->job_id == previous) {
-            status_char = "-";
-        }
-
-        const std::string state_text = JobManager::job_state_text(*job);
-        const pid_t leader = job->process_group ? job->pgid : job->pids.front();
-        std::cout << '[' << job->job_id << ']';
-        if (config::is_posix_mode()) {
-            std::cout << ' ' << status_char << ' ';
-            if (long_format) {
-                std::cout << leader << ' ';
-            }
-            std::cout << state_text << ' ' << job->display_command() << '\n';
-        } else {
-            std::cout << status_char << ' ';
-            if (long_format) {
-                std::cout << leader;
-            }
-            std::cout << ' ' << std::setw(26) << std::left << state_text << ' '
-                      << job->display_command()
-                      << (state == JobState::RUNNING && job->background ? " &" : "") << '\n';
-        }
+        std::cout << job_manager.job_line(*job, long_format);
 
         if (state == JobState::DONE || state == JobState::TERMINATED) {
             job->notified = true;

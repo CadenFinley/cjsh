@@ -174,6 +174,9 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Keep the error status of a command line that an error stopped. A leading `!` changed the status to 0.
 - Warn about stopped jobs when `exit` runs in an interactive POSIX shell, as dash, Bash, ksh, and yash do. A second `exit` ends the shell. The first `exit` ended the shell.
 - Set `$?` to 130 after Ctrl-C at the prompt, as dash, Bash, and zsh do. `$?` kept its value.
+- Run the `INT` trap action after Ctrl-C at the prompt, as dash, Bash, ksh, and zsh do. The action did not run.
+- In POSIX mode and the `bash` dialect, print `[1] 1234` for a new background job, as POSIX requires. The process ID is the value of `$!`. The notice also had the command name.
+- In POSIX mode and the `bash` dialect, print the notice for an ended or stopped job in the format of the `jobs` line. POSIX requires this format. A notice such as `[1] Done` had no mark for the current job, and a tab came before the command.
 - Read the `}` that closes `${ command; }` also when other text follows it, as Bash does. `"${ command; }"` in double quotes and `${ command; }text` reported a syntax error.
 - Read the next lines of an incomplete command at the `PS2` prompt on a terminal without the line editor, such as `TERM=dumb`. cjsh reported a syntax error for the first line.
 - Keep a tilde that follows an expansion in an assignment value. `a=${empty}~` assigned the home directory.

@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -180,6 +182,45 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 session.write(b"echo partial\x03")
                 session.wait_for_prompt(start)
                 self.assertIn(b"status-130", self.command_output(session, b"echo status-$?"))
+
+    def test_interrupt_at_the_prompt_runs_the_int_trap_action(self) -> None:
+        # dash, Bash, ksh, and zsh run the INT trap action after Ctrl-C at the prompt.
+        for dialect in ((), ("--posix",), ("--dialect", "bash")):
+            with self.subTest(dialect=dialect):
+                session = self.session(*dialect)
+                session.run_command(b"trap 'echo trapped-$((40+2))' INT")
+                start = len(session.output)
+                session.write(b"echo partial\x03")
+                session.wait_for(b"trapped-42", start)
+                session.wait_for_prompt(start)
+                self.assertIn(b"status-130", self.command_output(session, b"echo status-$?"))
+                session.run_command(b"trap 'exit 7' INT")
+                session.write(b"\x03")
+                self.assertEqual(session.wait_for_exit(), 7)
+
+    def test_job_notices_have_the_format_of_the_jobs_utility(self) -> None:
+        # POSIX: "[%d] %d\n" for a new background job, and the format of the jobs utility
+        # for a job that ended or stopped. Bash prints its notices in its jobs format.
+        killed = signal.strsignal(signal.SIGKILL).encode()
+        cases = ((("--posix",), rb"\[1\] \+ Done sleep 0\.2\r?\n", rb"\[1\] \+ Stopped sh -c ",
+                  rb"\[1\] \+ " + re.escape(killed) + rb" sh -c "),
+                 (("--dialect", "bash"), rb"\[1\]\+  Done +sleep 0\.2\r?\n",
+                  rb"\[1\]\+  Stopped +sh -c ", rb"\[1\]\+  " + re.escape(killed) + rb" +sh -c "))
+        for dialect, done, stopped, ended in cases:
+            with self.subTest(dialect=dialect):
+                session = self.session(*dialect)
+                start = session.run_command(b"sleep 0.2 &")
+                # The process ID ends the line. The cjsh dialect adds the command name.
+                self.assertRegex(self.output_since(session, start), rb"\[1\] \d+\r?\n")
+                start = session.run_command(b"sleep 0.6")
+                session.run_command(b":")
+                self.assertRegex(self.output_since(session, start), done)
+                start = len(session.output)
+                self.stop_foreground_job(session)
+                self.assertRegex(self.output_since(session, start), stopped)
+                start = session.run_command(b"kill -s KILL %1")
+                session.run_command(b":")
+                self.assertRegex(self.output_since(session, start), ended)
 
     def test_exit_with_jobs_asks_in_an_interactive_shell(self) -> None:
         session = self.session()
