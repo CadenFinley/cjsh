@@ -30,6 +30,7 @@
 
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -43,6 +44,7 @@
 #include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace {
@@ -131,6 +133,7 @@ int pwd_command(const std::vector<std::string>& args) {
         }
     }
 
+    errno = 0;
     std::unique_ptr<char, decltype(&free)> cwd(getcwd(nullptr, 0), free);
     if (cwd) {
         std::cout << cwd.get() << '\n';
@@ -138,7 +141,28 @@ int pwd_command(const std::vector<std::string>& args) {
         return 0;
     }
 
-    std::cout << cjsh_filesystem::safe_current_directory() << '\n';
-    (void)std::cout.flush();
-    return 0;
+    const int saved_errno = errno != 0 ? errno : ENOENT;
+    if (logical && !config::is_posix_mode()) {
+        if (shell != nullptr && shell->get_builtins() != nullptr) {
+            const std::string tracked = shell->get_builtins()->get_current_directory();
+            if (!tracked.empty()) {
+                std::cout << tracked << '\n';
+                (void)std::cout.flush();
+                return 0;
+            }
+        }
+        if (cjsh_env::shell_variable_is_set("PWD")) {
+            const std::string pwd = cjsh_env::get_shell_variable_value("PWD");
+            if (!pwd.empty() && pwd.front() == '/') {
+                std::cout << pwd << '\n';
+                (void)std::cout.flush();
+                return 0;
+            }
+        }
+    }
+
+    errno = saved_errno;
+    print_error_errno(
+        {ErrorType::RUNTIME_ERROR, "pwd", "error retrieving current directory: getcwd", {}});
+    return 1;
 }

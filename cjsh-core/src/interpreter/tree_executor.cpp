@@ -1052,6 +1052,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                     const std::string_view cmd_name =
                         source.substr(head.span.begin, head.span.end - head.span.begin);
                     if (is_fast_standalone_builtin(cmd_name) &&
+                        !shell->get_builtins()->is_builtin_disabled(std::string(cmd_name)) &&
                         (functions.empty() || !has_function(std::string(cmd_name))) &&
                         std::none_of(stage.words.begin(), stage.words.end(),
                                      word_has_process_substitution)) {
@@ -3166,6 +3167,11 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             definition->defined_source =
                 !error_source.empty() ? error_source : variable_manager.get_variable_value("0");
             functions[command.name] = std::move(definition);
+            if (exported_function_manager_is(command.name)) {
+                exported_function_manager_set(
+                    command.name,
+                    get_function_definition_text(command.name).value_or(command.name));
+            }
             return 0;
         }
         case syntax::CommandKind::Arithmetic: {
@@ -5008,7 +5014,8 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
     }
     const std::string& name = args.front();
     if ((name != "echo" && name != "printf") || has_function(name) ||
-        shell->get_aliases().count(name) != 0) {
+        shell->get_aliases().count(name) != 0 ||
+        (shell->get_builtins() != nullptr && shell->get_builtins()->is_builtin_disabled(name))) {
         return false;
     }
     if (name == "echo") {
@@ -7768,9 +7775,28 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 if (eq > 1 && expanded[eq - 1] == '+' &&
                     is_valid_identifier(std::string_view(expanded).substr(0, eq - 1))) {
                     const std::string name = expanded.substr(0, eq - 1);
-                    std::string assignment = name + "=";
+                    std::string target = name;
+                    if (variable_manager.is_nameref(name)) {
+                        const std::string resolved =
+                            variable_manager.resolve_nameref_reference(name);
+                        if (!resolved.empty() && is_valid_identifier(resolved)) {
+                            target = resolved;
+                        }
+                    }
+                    std::string assignment = target + "=";
                     assignment += variable_manager.appended_value(name, expanded.substr(eq + 1));
                     expanded = std::move(assignment);
+                } else if (eq > 0 &&
+                           is_valid_identifier(std::string_view(expanded).substr(0, eq))) {
+                    const std::string name = expanded.substr(0, eq);
+                    if (variable_manager.is_nameref(name)) {
+                        const std::string resolved =
+                            variable_manager.resolve_nameref_reference(name);
+                        if (!resolved.empty() && is_valid_identifier(resolved) &&
+                            resolved != name) {
+                            expanded.replace(0, eq, resolved);
+                        }
+                    }
                 }
             }
             if (idx + 1 < command.assignments.size()) {

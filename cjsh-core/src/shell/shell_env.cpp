@@ -612,6 +612,9 @@ bool unset_shell_variable_value(const std::string& name) {
     if (name == "PATH") {
         cjsh_filesystem::reset_path_hash();
     }
+    if (name == "OPTIND") {
+        (void)set_shell_variable_value("GETOPTS_POS", "1");
+    }
     if (name == "PIPESTATUS" || name == "_") {
         invalidate_special_var_cache();
     }

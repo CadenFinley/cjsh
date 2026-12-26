@@ -34,9 +34,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <iostream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -122,6 +124,53 @@ void readonly_function_manager_set(const std::string& name) {
 
 bool readonly_function_manager_is(const std::string& name) {
     const auto& funcs = readonly_function_state().readonly_functions;
+    return !funcs.empty() && funcs.find(name) != funcs.end();
+}
+
+namespace {
+std::unordered_set<std::string>& exported_functions_set() {
+    static std::unordered_set<std::string> funcs;
+    return funcs;
+}
+
+std::string exported_function_env_name(const std::string& name) {
+    return "BASH_FUNC_" + name + "%%";
+}
+
+std::string format_exported_function_value(const std::string& definition_text) {
+    const size_t parens = definition_text.find("()");
+    const std::string_view tail = parens != std::string::npos
+                                      ? std::string_view(definition_text).substr(parens + 2)
+                                      : std::string_view(definition_text);
+    const size_t body_start = tail.find_first_not_of(" \t\r\n");
+    if (body_start == std::string_view::npos) {
+        return "() { :; }";
+    }
+    const std::string_view body = tail.substr(body_start);
+    if (body.front() == '{') {
+        return "() " + std::string(body);
+    }
+    return "() { " + std::string(body) + "\n}";
+}
+}  // namespace
+
+void exported_function_manager_set(const std::string& name, const std::string& definition_text) {
+    (void)exported_functions_set().insert(name);
+    const std::string env_value = format_exported_function_value(definition_text);
+    const std::string env_name = exported_function_env_name(name);
+    (void)cjsh_env::set_process_env(env_name.c_str(), env_value.c_str(), 1);
+}
+
+void exported_function_manager_clear(const std::string& name) {
+    auto& funcs = exported_functions_set();
+    if (!funcs.empty() && funcs.erase(name) > 0) {
+        const std::string env_name = exported_function_env_name(name);
+        (void)unsetenv(env_name.c_str());
+    }
+}
+
+bool exported_function_manager_is(const std::string& name) {
+    const auto& funcs = exported_functions_set();
     return !funcs.empty() && funcs.find(name) != funcs.end();
 }
 

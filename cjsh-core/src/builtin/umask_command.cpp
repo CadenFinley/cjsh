@@ -225,12 +225,6 @@ int umask_command(const std::vector<std::string>& args) {
     bool posix_output = false;
     size_t mode_index = 1;
 
-    for (size_t i = 1; i < args.size(); ++i) {
-        if (args[i] == "--version") {
-            return 0;
-        }
-    }
-
     const bool options_ok = builtin_parse_short_options(
         args, mode_index, "umask",
         [&](char option) {

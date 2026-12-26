@@ -89,11 +89,51 @@ scenario_pwd_only() {
     fi
 }
 
-scenario_pwd_without_saved_path() (
-    fallback_home=$(mktemp -d) || exit 1
-    trap 'rm -rf "$fallback_home"' EXIT
-    output=$(HOME="$fallback_home" "$CJSH_PATH" --no-config -c 'unset PWD; pwd -P') || exit 1
-    [ "$output" = "$fallback_home" ]
+scenario_pwd_physical_deleted() (
+    tmp_home=$(mktemp -d) || exit 1
+    tmp_base=$(mktemp -d) || exit 1
+    trap 'rm -rf "$tmp_home" "$tmp_base"' EXIT
+    for mode in "" "--dialect bash" "--posix"; do
+        out_file="$tmp_home/out"
+        err_file="$tmp_home/err"
+        HOME="$tmp_home" "$CJSH_PATH" --no-config $mode -c "
+            mkdir -p '$tmp_base/g' && cd '$tmp_base/g' && rmdir '$tmp_base/g' && pwd -P
+        " >"$out_file" 2>"$err_file"
+        rc=$?
+        if [ "$rc" -ne 1 ] || [ -s "$out_file" ] || [ ! -s "$err_file" ]; then
+            exit 1
+        fi
+    done
+)
+
+scenario_pwd_logical_deleted_by_dialect() (
+    tmp_home=$(mktemp -d) || exit 1
+    tmp_base=$(mktemp -d) || exit 1
+    trap 'rm -rf "$tmp_home" "$tmp_base"' EXIT
+    for mode in "" "--dialect bash"; do
+        out=$(HOME="$tmp_home" "$CJSH_PATH" --no-config $mode -c "
+            mkdir -p '$tmp_base/g' && cd '$tmp_base/g' || exit 2
+            expected=\$(pwd -L)
+            rmdir '$tmp_base/g' || exit 3
+            a=\$(pwd) || exit 4
+            b=\$(pwd -L) || exit 5
+            unset PWD
+            c=\$(pwd) || exit 6
+            [ \"\$a\" = \"\$expected\" ] && [ \"\$b\" = \"\$expected\" ] && [ \"\$c\" = \"\$expected\" ]
+        " 2>/dev/null) || exit 1
+        [ -z "$out" ] || exit 1
+    done
+    for cmd in "pwd" "pwd -L" "pwd -P"; do
+        out_file="$tmp_home/posix_out"
+        err_file="$tmp_home/posix_err"
+        HOME="$tmp_home" "$CJSH_PATH" --no-config --posix -c "
+            mkdir -p '$tmp_base/g' && cd '$tmp_base/g' && rmdir '$tmp_base/g' && $cmd
+        " >"$out_file" 2>"$err_file"
+        rc=$?
+        if [ "$rc" -ne 1 ] || [ -s "$out_file" ] || [ ! -s "$err_file" ]; then
+            exit 1
+        fi
+    done
 )
 
 test_noninteractive_command_after_cwd_removal() {
@@ -164,10 +204,15 @@ if ensure_cjsh_available; then
     test_noninteractive_command_after_cwd_removal
     test_change_directory_and_pwd_after_cwd_removal
     test_pwd_in_deleted_dir
-    if run_in_deleted_directory scenario_pwd_without_saved_path; then
-        pass_test "pwd uses HOME when both the directory and PWD are missing"
+    if scenario_pwd_physical_deleted; then
+        pass_test "pwd -P fails with stderr and no stdout in a deleted directory"
     else
-        fail_test "pwd uses HOME when both the directory and PWD are missing"
+        fail_test "pwd -P fails with stderr and no stdout in a deleted directory"
+    fi
+    if scenario_pwd_logical_deleted_by_dialect; then
+        pass_test "pwd and pwd -L keep last path without --posix and fail with --posix"
+    else
+        fail_test "pwd and pwd -L keep last path without --posix and fail with --posix"
     fi
     if test_logical_pwd_fallback; then
         pass_test "pwd keeps the logical path when PWD changes"

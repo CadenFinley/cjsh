@@ -126,7 +126,38 @@ run_expect_fail "declare rejects conflicting array attributes" "declare -aA arr"
     "cannot combine indexed and associative array attributes"
 run_expect_fail "declare rejects a nameref array" "declare -nA arr" \
     "cannot combine nameref and array attributes"
-run_expect_fail "declare function mode rejects -x combination" "declare -fx fn" "incompatible option combination for function mode"
+run_expect_output "declare -fx exports a function and returns 0" \
+    'f() { echo hi; }; declare -fx f; printf "rc=%d|" "$?"; declare -Fx | grep -F "declare -fx f" | tr -d "\n"; printf "|"; declare -f +x f; printf "rc2=%d|" "$?"; declare -Fx | grep -F "declare -fx f" || printf "cleared"' \
+    "rc=0|declare -fx f|rc2=0|cleared"
+run_expect_output "declare -fx returns 1 for a missing function" \
+    'declare -fx missing_exported_fn 2>/dev/null; printf "%d" "$?"' \
+    "1"
+BASH_CHILD_BIN=""
+if [ -x /opt/homebrew/bin/bash ]; then
+    BASH_CHILD_BIN=/opt/homebrew/bin/bash
+elif command -v bash >/dev/null 2>&1; then
+    BASH_CHILD_BIN=$(command -v bash)
+fi
+if [ -n "$BASH_CHILD_BIN" ]; then
+    out=$("$CJSH_PATH" --no-config --dialect bash -c "
+        f_brace() { echo hi; }
+        f_sub() ( echo sub )
+        f_hdoc() {
+            cat <<'EOF'
+hello
+EOF
+        }
+        declare -fx f_brace f_sub f_hdoc
+        '$BASH_CHILD_BIN' -c 'f_brace; f_sub; f_hdoc'
+    " 2>&1)
+    status=$?
+    expected=$(printf 'hi\nsub\nhello')
+    if [ "$status" -eq 0 ] && [ "$out" = "$expected" ]; then
+        pass_test "declare -fx exports brace, subshell, and here-doc functions to child bash"
+    else
+        fail_test "declare -fx child bash execution (status=$status, out=$out)"
+    fi
+fi
 run_expect_fail "declare function mode rejects -g combination" "declare -fg fn" "incompatible option combination for function mode"
 
 run_expect_fail "declare rejects invalid assignment identifier" "declare 1bad=value" "invalid variable name"

@@ -58,6 +58,9 @@ for dialect in "" --posix; do
     check "$label: pattern on a numbered parameter" a \
         "set -- a b c d e f g h i abc; printf '%s' \"\${10%\$'b'*}\"" $dialect
     check "$label: control escape" "$(printf '\001z')" "printf '%s' \$'\\cAz'" $dialect
+    check "$label: uppercase ESC escape" "$(printf '\033')" "printf '%s' \$'\\E'" $dialect
+    check "$label: control backslash escape" "$(printf '\034')" "printf '%s' \$'\\c\\\\'" $dialect
+    check "$label: control backslash followed by text" "$(printf '\034a')" "printf '%s' \$'\\c\\\\a'" $dialect
     check "$label: double quotes stay literal" "\$'x'" "printf '%s' \"\$'x'\"" $dialect
 done
 check "native: suffix patterns in array assignments and subscripts" a \

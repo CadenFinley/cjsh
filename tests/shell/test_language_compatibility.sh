@@ -351,6 +351,15 @@ else
 fi
 rm -f "$FD_ALLOC_FILE"
 
+ENABLE_BIN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cjsh-enable-bin.XXXXXX")
+printf '#!/bin/sh\nprintf "EXT_ECHO:%%s\\n" "$*"\n' >"$ENABLE_BIN_DIR/echo"
+printf '#!/bin/sh\nprintf "EXT_PRINTF:%%s\\n" "$*"\n' >"$ENABLE_BIN_DIR/printf"
+chmod +x "$ENABLE_BIN_DIR/echo" "$ENABLE_BIN_DIR/printf"
+run_expect_output "enable -n bypasses standalone and inline substitution fast paths" \
+    "enable -n echo; type -t echo; x=\$(type -t echo); echo \"\$x\"; old_path=\$PATH; PATH='$ENABLE_BIN_DIR':\$PATH; x=\$(echo hi); printf '<%s>\n' \"\$x\"; enable -n printf; x=\$(printf ok); PATH=\$old_path; printf '<%s>' \"\$x\"" \
+    "$(printf 'file\nfile\n<EXT_ECHO:hi>\n<EXT_PRINTF:ok>')"
+rm -rf "$ENABLE_BIN_DIR"
+
 echo ""
 echo "Language Compatibility Tests Summary:"
 echo "Passed: $TESTS_PASSED"

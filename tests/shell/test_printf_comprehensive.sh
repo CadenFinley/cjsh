@@ -167,8 +167,8 @@ while IFS='|' read -r script diagnostic; do
     fi
 done <<'EOF'
 printf 'before\x-after'|missing hexadecimal number in escape
-printf 'before\u12-after'|missing hexadecimal number in escape
-printf 'before\U123-after'|missing hexadecimal number in escape
+printf 'before\u-after'|missing hexadecimal number in escape
+printf 'before\U-after'|missing hexadecimal number in escape
 printf 'before%.*s-after' 1000001 abc|precision too large
 printf 'before%.1000001s-after' abc|precision too large
 printf 'before%1025$s-after' abc|positional argument index too large
@@ -459,6 +459,73 @@ if [ $? -eq 2 ]; then
     pass_test "printf without operands is a usage error"
 else
     fail_test "printf without operands is a usage error"
+fi
+
+# %b supports flags, field width, precision, missing operands, \c, NUL, and multibyte bytes.
+OUT=$("$CJSH_PATH" --no-config --dialect bash -c '
+    printf "[%5b]|" a
+    printf "[%-5b]|" a
+    printf "[%.2b]|" abc
+    printf "[%5.1b]|" xyz
+    printf "[%*b]|" 4 z
+    printf "[%5b]|"
+    printf "[%05b]|" a
+    printf "[%#5b]|" a
+    printf "[%+5b]|" a
+    printf "[% 5b]|" a
+    printf "[%.0b]|" abc
+    printf "[%5.0b]|" abc
+    printf "[%5b]" "a\x41b"
+')
+EXPECTED='[    a]|[a    ]|[ab]|[    x]|[   z]|[     ]|[    a]|[    a]|[    a]|[    a]|[]|[     ]|[  aAb]'
+if [ "$OUT" = "$EXPECTED" ]; then
+    pass_test "printf %b applies flags, width, and precision after escape decoding"
+else
+    fail_test "printf %b formatting (got '$OUT', expected '$EXPECTED')"
+fi
+
+OUT=$("$CJSH_PATH" --no-config --dialect bash -c "printf '[%5b]' 'a\cb' X")
+if [ "$OUT" = "[    a" ]; then
+    pass_test "printf %5b with \\c stops after padded text"
+else
+    fail_test "printf %5b with \\c (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" --no-config --dialect bash -c "printf '[%-5b]' 'a\cb' X")
+if [ "$OUT" = "[a    " ]; then
+    pass_test "printf %-5b with \\c stops after left-padded text"
+else
+    fail_test "printf %-5b with \\c (got '$OUT')"
+fi
+
+HEX=$("$CJSH_PATH" --no-config --dialect bash -c "printf '[%5b][%.3b][%-5.2b]' 'a\0b' 'a\0b' 'a\0b'" | od -An -tx1 | tr -d ' \n')
+EXPECTED_HEX="5b20206100625d5b6100625d5b61002020205d"
+if [ "$HEX" = "$EXPECTED_HEX" ]; then
+    pass_test "printf %b width and precision preserve embedded NUL bytes"
+else
+    fail_test "printf %b embedded NUL bytes (got '$HEX', expected '$EXPECTED_HEX')"
+fi
+
+HEX=$(LC_ALL=C.UTF-8 "$CJSH_PATH" --no-config --dialect bash -c "printf '[%5b][%.2b][%.1b]' '\xc3\xa9' '\xc3\xa9a' '\xc3\xa9'" | od -An -tx1 | tr -d ' \n')
+EXPECTED_HEX="5b202020c3a95d5bc3a95d5bc35d"
+if [ "$HEX" = "$EXPECTED_HEX" ]; then
+    pass_test "printf %b width and precision count multibyte UTF-8 bytes like Bash"
+else
+    fail_test "printf %b multibyte UTF-8 (got '$HEX', expected '$EXPECTED_HEX')"
+fi
+
+OUT=$("$CJSH_PATH" --no-config --dialect bash -c 'printf "\u41|\U41|\u41x|%b" "\u41"')
+if [ "$OUT" = "A|A|Ax|A" ]; then
+    pass_test "printf accepts 1 to 4 digits for \\u and 1 to 8 for \\U"
+else
+    fail_test "printf short \\u/\\U escapes (got '$OUT')"
+fi
+
+HEX=$("$CJSH_PATH" --no-config --dialect bash -c 'printf "\E"; printf "%b" "\E"' | od -An -tx1 | tr -d ' \n')
+if [ "$HEX" = "1b1b" ]; then
+    pass_test "printf decodes \\E as ESC"
+else
+    fail_test "printf \\E decode (got '$HEX')"
 fi
 
 echo ""

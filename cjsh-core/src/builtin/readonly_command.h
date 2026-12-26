@@ -47,6 +47,12 @@ void readonly_function_manager_set(const std::string& name);
 
 bool readonly_function_manager_is(const std::string& name);
 
+void exported_function_manager_set(const std::string& name, const std::string& definition_text);
+
+void exported_function_manager_clear(const std::string& name);
+
+bool exported_function_manager_is(const std::string& name);
+
 int readonly_command(const std::vector<std::string>& args);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_READONLY_COMMAND_H

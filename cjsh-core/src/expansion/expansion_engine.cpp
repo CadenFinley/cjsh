@@ -39,7 +39,6 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
-#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -509,6 +508,52 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
     const auto brace_at = [&pattern](size_t i, char brace) {
         return pattern[i] == brace && (i == 0 || pattern[i - 1] != '\x1F');
     };
+    const auto is_numeric = [](std::string_view str) {
+        if (str.empty()) {
+            return false;
+        }
+        size_t start = 0;
+        if (str[0] == '-' || str[0] == '+') {
+            start = 1;
+        }
+        if (start >= str.length()) {
+            return false;
+        }
+        for (size_t i = start; i < str.size(); ++i) {
+            if (std::isdigit(static_cast<unsigned char>(str[i])) == 0) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto is_valid_range_expr = [&is_numeric](std::string_view content, size_t range_pos) {
+        const std::string_view start_str = content.substr(0, range_pos);
+        const std::string_view range_tail = content.substr(range_pos + 2);
+        const size_t stride_pos = range_tail.find("..");
+        const std::string_view end_str =
+            stride_pos == std::string_view::npos ? range_tail : range_tail.substr(0, stride_pos);
+        const std::string_view stride_str = stride_pos == std::string_view::npos
+                                                ? std::string_view{}
+                                                : range_tail.substr(stride_pos + 2);
+        if (stride_pos != std::string_view::npos &&
+            (stride_str.empty() || !is_numeric(stride_str) ||
+             range_tail.find("..", stride_pos + 2) != std::string_view::npos)) {
+            return false;
+        }
+        if (is_numeric(start_str) && is_numeric(end_str)) {
+            return true;
+        }
+        if (start_str.size() == 1 && end_str.size() == 1 &&
+            std::isalpha(static_cast<unsigned char>(start_str[0])) != 0 &&
+            std::isalpha(static_cast<unsigned char>(end_str[0])) != 0) {
+            const bool both_lower = std::islower(static_cast<unsigned char>(start_str[0])) != 0 &&
+                                    std::islower(static_cast<unsigned char>(end_str[0])) != 0;
+            const bool both_upper = std::isupper(static_cast<unsigned char>(start_str[0])) != 0 &&
+                                    std::isupper(static_cast<unsigned char>(end_str[0])) != 0;
+            return both_lower || both_upper;
+        }
+        return false;
+    };
     struct BraceGroup {
         size_t open;
         size_t dots = std::string::npos;
@@ -523,8 +568,12 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
         } else if (!groups.empty()) {
             auto& group = groups.back();
             if (brace_at(pos, '}')) {
-                if ((group.comma || group.dots != std::string::npos) &&
-                    (!selected || group.open < selected->open)) {
+                const bool expandable =
+                    group.comma || (group.dots != std::string::npos &&
+                                    is_valid_range_expr(std::string_view(pattern).substr(
+                                                            group.open + 1, pos - group.open - 1),
+                                                        group.dots - group.open - 1));
+                if (expandable && (!selected || group.open < selected->open)) {
                     selected = group;
                     close_pos = pos;
                 }
@@ -540,7 +589,7 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
             }
         }
     }
-    if (!selected || !groups.empty()) {
+    if (!selected) {
         result.push_back(pattern);
         return result;
     }
@@ -549,6 +598,8 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
     std::string prefix = pattern.substr(0, open_pos);
     std::string content = pattern.substr(open_pos + 1, close_pos - open_pos - 1);
     std::string suffix = pattern.substr(close_pos + 1);
+    std::vector<std::string> expanded_suffixes =
+        suffix.empty() ? std::vector<std::string>{std::string{}} : expand_braces(suffix);
 
     const size_t range_pos = selected->comma ? std::string::npos : selected->dots - open_pos - 1;
     if (range_pos != std::string::npos) {
@@ -558,22 +609,6 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
         std::string end_str = range_tail.substr(0, stride_pos);
         std::string stride_str =
             stride_pos == std::string::npos ? std::string{} : range_tail.substr(stride_pos + 2);
-
-        auto is_numeric = [](const std::string& str) {
-            if (str.empty()) {
-                return false;
-            }
-            size_t start = 0;
-            if (str[0] == '-' || str[0] == '+') {
-                start = 1;
-            }
-            if (start >= str.length()) {
-                return false;
-            }
-            auto start_it = str.begin();
-            std::advance(start_it, static_cast<std::string::difference_type>(start));
-            return std::all_of(start_it, str.end(), [](char c) { return std::isdigit(c); });
-        };
 
         if (stride_pos != std::string::npos &&
             (stride_str.empty() || !is_numeric(stride_str) ||
@@ -624,8 +659,12 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
             const size_t numeric_width = zero_padded(start_str) || zero_padded(end_str)
                                              ? std::max(start_str.size(), end_str.size())
                                              : 0;
-            result.reserve(range_size);
-            expand_range(start_value, end_value, prefix, suffix, result, stride, numeric_width);
+            if (!expanded_suffixes.empty() &&
+                range_size <= std::numeric_limits<size_t>::max() / expanded_suffixes.size()) {
+                result.reserve(range_size * expanded_suffixes.size());
+            }
+            expand_range(start_value, end_value, prefix, expanded_suffixes, result, stride,
+                         numeric_width);
             return result;
         }
 
@@ -657,8 +696,12 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
                 stride = std::llabs(stride);
                 int char_diff = end_char - start_char;
                 size_t char_range_size = static_cast<size_t>(std::abs(char_diff) / stride) + 1U;
-                result.reserve(char_range_size);
-                expand_range(start_char, end_char, prefix, suffix, result, stride);
+                if (!expanded_suffixes.empty() &&
+                    char_range_size <=
+                        std::numeric_limits<size_t>::max() / expanded_suffixes.size()) {
+                    result.reserve(char_range_size * expanded_suffixes.size());
+                }
+                expand_range(start_char, end_char, prefix, expanded_suffixes, result, stride);
                 return result;
             }
         }
@@ -687,15 +730,24 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
         return result;
     }
 
-    result.reserve(options.size());
+    if (!expanded_suffixes.empty() &&
+        options.size() <= std::numeric_limits<size_t>::max() / expanded_suffixes.size()) {
+        result.reserve(options.size() * expanded_suffixes.size());
+    }
 
     for (const auto& option : options) {
-        std::string combined;
-        combined.reserve(prefix.size() + option.size() + suffix.size());
-        combined = prefix;
-        combined += option;
-        combined += suffix;
-        expand_and_append_results(combined, result);
+        std::vector<std::string> expanded_options =
+            option.empty() ? std::vector<std::string>{std::string{}} : expand_braces(option);
+        for (const auto& expanded_option : expanded_options) {
+            for (const auto& expanded_suffix : expanded_suffixes) {
+                std::string combined;
+                combined.reserve(prefix.size() + expanded_option.size() + expanded_suffix.size());
+                combined = prefix;
+                combined += expanded_option;
+                combined += expanded_suffix;
+                result.push_back(std::move(combined));
+            }
+        }
     }
 
     return result;
@@ -867,35 +919,29 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     return apply_globignore(std::move(matches));
 }
 
-void ExpansionEngine::expand_and_append_results(const std::string& combined,
-                                                std::vector<std::string>& result) {
-    std::vector<std::string> expanded_results = expand_braces(combined);
-    (void)result.insert(result.end(), std::make_move_iterator(expanded_results.begin()),
-                        std::make_move_iterator(expanded_results.end()));
-}
-
 template <typename T>
 void ExpansionEngine::expand_range(T start, T end, const std::string& prefix,
-                                   const std::string& suffix, std::vector<std::string>& result,
-                                   long long stride, size_t numeric_width) {
+                                   const std::vector<std::string>& expanded_suffixes,
+                                   std::vector<std::string>& result, long long stride,
+                                   size_t numeric_width) {
     auto append_value = [&](T value) {
-        std::string combined;
+        std::string token;
         if constexpr (std::is_same_v<T, long long>) {
-            combined.reserve(prefix.size() + 21 + suffix.size());
-            combined = prefix;
-            std::string digits = std::to_string(value);
-            if (digits.size() < numeric_width) {
-                (void)digits.insert(value < 0 ? 1U : 0U, numeric_width - digits.size(), '0');
+            token = std::to_string(value);
+            if (token.size() < numeric_width) {
+                (void)token.insert(value < 0 ? 1U : 0U, numeric_width - token.size(), '0');
             }
-            combined += digits;
-            combined += suffix;
         } else if constexpr (std::is_same_v<T, char>) {
-            combined.reserve(prefix.size() + 1 + suffix.size());
-            combined = prefix;
-            combined.append(1, value);
-            (void)combined.append(suffix);
+            token.assign(1, value);
         }
-        expand_and_append_results(combined, result);
+        for (const auto& suffix : expanded_suffixes) {
+            std::string combined;
+            combined.reserve(prefix.size() + token.size() + suffix.size());
+            combined = prefix;
+            combined += token;
+            combined += suffix;
+            result.push_back(std::move(combined));
+        }
     };
 
     // compare the remaining distance with the step, so no value passes the limits of T.

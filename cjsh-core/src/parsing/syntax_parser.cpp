@@ -1275,11 +1275,17 @@ WordPart Parser::scan_single_quoted(size_t begin, WordPartKind kind) {
             if (source_[pos_] != '\\') {
                 ++pos_;
             } else {
-                // \cX names a control character. The rules say if \c' ends the string.
-                const bool control =
-                    pos_ + 2 < source_.size() && source_[pos_ + 1] == 'c' &&
-                    (source_[pos_ + 2] != '\'' || rules_.control_escape_takes_quote);
-                pos_ += control ? 3 : 2;
+                // \c\\ names control-backslash (0x1c). Other \cX take one byte;
+                // the rules say if \c' ends the string.
+                if (pos_ + 3 < source_.size() && source_[pos_ + 1] == 'c' &&
+                    source_[pos_ + 2] == '\\' && source_[pos_ + 3] == '\\') {
+                    pos_ += 4;
+                } else {
+                    const bool control =
+                        pos_ + 2 < source_.size() && source_[pos_ + 1] == 'c' &&
+                        (source_[pos_ + 2] != '\'' || rules_.control_escape_takes_quote);
+                    pos_ += control ? 3 : 2;
+                }
             }
         }
     } else {

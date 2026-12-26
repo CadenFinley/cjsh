@@ -196,7 +196,6 @@ alias --help|0|List or define aliases
 unalias --help|0|Remove one or more aliases
 abbreviate --help|0|List or define abbreviations
 unabbreviate --help|0|Remove one or more abbreviations
-alias -p missing|1|missing: not found
 alias missing|1|missing: not found
 abbr missing|1|missing: not found
 abbreviate missing|1|missing: not found
@@ -210,6 +209,41 @@ abbr "two words=echo invalid"|1|abbreviation name cannot contain whitespace
 unabbr|1|not enough arguments
 unabbr missing|1|missing: not found
 EOF
+
+# alias -p prints all aliases in reusable form, ignores operands, and returns 0.
+for mode in "" --posix "--dialect bash"; do
+    OUT=$("$CJSH_PATH" --no-config $mode -c '
+        alias a=1 b=2
+        alias -p zz=1
+        printf "rc1=%d\n" "$?"
+        alias zz >/dev/null 2>&1
+        printf "zz=%d\n" "$?"
+        alias -p nope
+        printf "rc2=%d\n" "$?"
+        alias -p a
+        printf "rc3=%d\n" "$?"
+        alias -p -- zz=2
+        printf "rc4=%d\n" "$?"
+    ' 2>&1)
+    EXPECTED="alias a='1'
+alias b='2'
+rc1=0
+zz=1
+alias a='1'
+alias b='2'
+rc2=0
+alias a='1'
+alias b='2'
+rc3=0
+alias a='1'
+alias b='2'
+rc4=0"
+    if [ "$OUT" = "$EXPECTED" ]; then
+        pass_test "alias -p prints all aliases and ignores operands (${mode:-native})"
+    else
+        fail_test "alias -p with operands (${mode:-native}) produced '$OUT'"
+    fi
+done
 
 # Aliases follow the grammar position of each word, as in bash and dash.
 # alias_check NAME EXPECTED SCRIPT [DIALECTS]

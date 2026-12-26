@@ -332,10 +332,6 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
         }
         // Like Bash, an element ends at a NUL byte.
         record.resize(std::min(record.find('\0'), record.size()));
-        const std::string target_elem = target_name + "[" + std::to_string(next_index) + "]";
-        if (!variables.assign_variable(target_elem, record, false)) {
-            return false;
-        }
         ++stored;
         if (!callback.empty() && quantum > 0 && (stored % quantum) == 0) {
             const std::string cb_cmd = callback + " " + std::to_string(next_index) + " " +
@@ -344,6 +340,10 @@ int mapfile_command(const std::vector<std::string>& args, Shell* shell) {
             (void)shell->execute(cb_cmd);
             // A read builtin in the callback can buffer bytes that mapfile must read next.
             read_command_flush_buffer();
+        }
+        const std::string target_elem = target_name + "[" + std::to_string(next_index) + "]";
+        if (!variables.assign_variable(target_elem, record, false)) {
+            return false;
         }
         ++next_index;
         record.clear();
