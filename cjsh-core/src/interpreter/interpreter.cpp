@@ -474,16 +474,17 @@ int ShellScriptInterpreter::execute_function_call(
         if (auto returned = control_flow.consume_return()) {
             exit_code = *returned;
         }
+        (void)set_last_status(exit_code);
+        // As in Bash, the action reads the parameters and local variables of the function.
+        if (trap_manager_has_active_return_trap()) {
+            trap_manager_execute_return_trap(exit_code, false, active_func_depth);
+        }
     }
 
     variable_manager.pop_scope();
     subshell_tail_exec_allowed_ = saved_tail_exec;
 
-    (void)set_last_status(exit_code);
-    if (trap_manager_has_active_return_trap()) {
-        trap_manager_execute_return_trap(exit_code, false, active_func_depth);
-    }
-    return exit_code;
+    return set_last_status(exit_code);
 }
 
 int ShellScriptInterpreter::invoke_function(const std::vector<std::string>& args) {

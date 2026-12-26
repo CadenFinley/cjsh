@@ -213,7 +213,7 @@ int bg_command(const std::vector<std::string>& args) {
                          "bg",
                          std::to_string(job_id) + ": job already running",
                          {"Use 'jobs' to list job states"}});
-            had_error = true;
+            had_error |= job->state.load(std::memory_order_relaxed) != JobState::RUNNING;
             continue;
         }
 
@@ -1002,7 +1002,8 @@ std::string kill_signal_list_text() {
     return out.str();
 }
 
-// The numbered table of Bash, with five signals per line.
+}  // namespace
+
 std::string kill_signal_table_text() {
     const auto names = SignalHandler::trap_signal_names();
     const std::map<int, std::string> signals(names.begin(), names.end());
@@ -1018,8 +1019,6 @@ std::string kill_signal_table_text() {
     }
     return out.str();
 }
-
-}  // namespace
 
 int jobname_command(const std::vector<std::string>& args) {
     if (builtin_handle_help(

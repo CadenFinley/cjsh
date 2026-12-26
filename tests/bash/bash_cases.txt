@@ -8303,7 +8303,7 @@ QUIT
 7
 2
 === disown and jobs without a job
-disown 2>/dev/null; echo $?; disown %1 2>/dev/null; echo $?; sleep 0.2 & disown; jobs; echo $?; sleep 0.2 & disown -h %1 2>/dev/null; echo $?; disown -a; jobs | wc -l | tr -d ' '; disown -r; echo $?; disown -z 2>/dev/null; echo $?; jobs %3 2>/dev/null; echo $?; jobs -z 2>/dev/null; echo $?; bg 2>/dev/null; echo $?; fg 2>/dev/null; echo $?
+disown 2>/dev/null; echo $?; disown %1 2>/dev/null; echo $?; sleep 0.9 & disown; jobs; echo $?; sleep 0.9 & disown -h %1 2>/dev/null; echo $?; disown -a; jobs | wc -l | tr -d ' '; disown -r; echo $?; disown -z 2>/dev/null; echo $?; jobs %3 2>/dev/null; echo $?; jobs -z 2>/dev/null; echo $?; bg 2>/dev/null; echo $?; fg 2>/dev/null; echo $?
 --- 0
 1
 1
@@ -9583,3 +9583,320 @@ a\cb
 abc|
 |
 1 2 3
+=== status of wait with operands and options
+(exit 3) & p=$!; wait -n $p; echo $?; (exit 4) & wait -n; echo $?; wait -n 2>/dev/null; echo $?; (sleep 0.6; exit 5) & a=$!; (exit 6) & b=$!; wait -n $a $b; echo $?; wait $a; echo $?; (exit 7) & c=$!; wait -p v -n $c; echo $? $([ "$v" = "$c" ] && echo same); (exit 8) & c=$!; wait -p v $c; echo $? $([ "$v" = "$c" ] && echo same); wait 99999 2>/dev/null; echo $?; wait -n 99999 2>/dev/null; echo $?; wait %5 2>/dev/null; echo $?; wait abc 2>/dev/null; echo $?; wait -x 2>/dev/null; echo $?; wait -f; echo $?; (exit 2) & (exit 3) & wait; echo $?
+--- 0
+3
+4
+127
+6
+5
+7 same
+8 same
+127
+127
+127
+1
+2
+0
+0
+=== traps that interrupt wait
+trap 'echo usr1' USR1; (sleep 0.4; kill -USR1 $$; sleep 0.6) & wait; echo $((($? > 128))); wait; echo $?; (sleep 0.4; kill -USR1 $$; sleep 0.6; exit 3) & wait $!; echo $(($? > 128)); wait $!; echo $?; (sleep 0.4; kill -USR1 $$; sleep 0.6; exit 4) & wait -n; echo $(($? > 128)); wait -n; echo $?; trap 'echo chld' CHLD; (exit 1) & wait $!; echo $?; trap - CHLD USR1; sleep 5 & kill -HUP $!; wait $! 2>/dev/null; echo $?
+--- 0
+usr1
+1
+0
+usr1
+1
+3
+usr1
+1
+4
+chld
+1
+129
+=== fg and bg in a script
+set -m; (exit 3) & wait %1; echo $?; sleep 0.6 & fg %% > /dev/null; echo $?; sleep 0.6 & fg > /dev/null; echo $?; (exit 4) & fg 2>/dev/null > /dev/null; echo $?; fg %9 2>/dev/null; echo $?; bg %9 2>/dev/null; echo $?; sleep 9 & bg 2>/dev/null; echo $?; kill %%
+--- 0
+3
+0
+0
+4
+1
+1
+0
+=== kill operands and signal names
+kill -l 1 2>/dev/null; kill -l 143; kill -l TERM; kill -l SIGHUP 2>/dev/null; echo $?; kill -l 999 2>/dev/null; echo $?; kill -l xyz 2>/dev/null; echo $?; kill 2>/dev/null; echo $?; kill -NOSUCH $$ 2>/dev/null; echo $?; kill -0 $$; echo $?; kill -0 99999 2>/dev/null; echo $?; kill abc 2>/dev/null; echo $?; kill %7 2>/dev/null; echo $?; kill -s 0 $$; echo $?; kill -n 0 $$; echo $?; kill -n 99 $$ 2>/dev/null; echo $?; sleep 5 & kill -s TERM $!; wait $! 2>/dev/null; echo $?; sleep 5 & kill -SIGKILL $!; wait $! 2>/dev/null; echo $?; sleep 5 & kill -15 $!; wait $! 2>/dev/null; echo $?; sleep 5 & kill -- $!; wait $! 2>/dev/null; echo $?; sleep 5 & sleep 5 & kill %1 %2; wait 2>/dev/null; echo $?; kill -L | head -1 | cut -c1-12
+--- 0
+HUP
+TERM
+15
+1
+0
+1
+1
+2
+1
+0
+1
+1
+1
+0
+0
+1
+143
+137
+143
+143
+0
+ 1) SIGHUP	 
+=== disown and jobs with operands
+sleep 2 > /dev/null 2>&1 & disown; jobs; echo $?; sleep 2 > /dev/null 2>&1 & disown %1; jobs; disown %3 2>/dev/null; echo $?; disown 2>/dev/null; echo $?; sleep 2 > /dev/null 2>&1 & disown -h; jobs | wc -l | tr -d ' '; disown -a; jobs; sleep 2 > /dev/null 2>&1 & disown -r; jobs; disown -x 2>/dev/null; echo $?; sleep 2 > /dev/null 2>&1 & disown $!; jobs; sleep 9 & jobs -p | wc -l | tr -d ' '; jobs -r | wc -l | tr -d ' '; jobs -s; jobs %1 | tr -s ' '; jobs %5 2>/dev/null; echo $?; jobs -z 2>/dev/null; echo $?; jobs %sl | tr -s ' '; jobs %?9 | tr -s ' '; jobs %+ | tr -s ' '; jobs %- | tr -s ' '; kill %1
+--- 0
+0
+1
+1
+1
+2
+1
+1
+[1]+ Running sleep 9 &
+1
+2
+[1]+ Running sleep 9 &
+[1]+ Running sleep 9 &
+[1]+ Running sleep 9 &
+[1]+ Running sleep 9 &
+=== trap conditions and pseudo-signals
+trap 'echo exit $?' EXIT; trap 'echo err $LINENO' ERR; false; trap 'echo int' INT; kill -INT $$; trap '' TERM; kill $$; trap -p TERM INT; trap - TERM; trap -p TERM; trap -l | head -1 | cut -c1-20; trap; trap 'echo x' NOSUCH 2>/dev/null; echo $?; trap 'echo x' 999 2>/dev/null; echo $?; trap -p NOSUCH 2>/dev/null; echo $?; (trap; trap 'echo sub' EXIT); trap 'echo d $BASH_COMMAND' DEBUG; :; echo a | cat; trap - DEBUG; f() { trap 'echo ret' RETURN; :; }; f; g() { :; }; g; trap - RETURN; trap -Z 2>/dev/null; echo $?; trap 'exit 9' USR1; kill -USR1 $$; echo no
+--- 9
+err 1
+int
+trap -- '' SIGTERM
+trap -- 'echo int' SIGINT
+ 1) SIGHUP	 2) SIGIN
+trap -- 'echo exit $?' EXIT
+trap -- 'echo int' SIGINT
+trap -- 'echo err $LINENO' ERR
+err 1
+1
+err 1
+1
+err 1
+1
+trap -- 'echo exit $?' EXIT
+trap -- 'echo int' SIGINT
+trap -- 'echo err $LINENO' ERR
+sub
+d :
+d echo a
+d cat
+a
+d trap - DEBUG
+ret
+err 1
+2
+exit 9
+=== directory stack and working directory
+cd /usr; cd bin; pwd; cd -; cd ..; pwd; cd nosuch 2>/dev/null; echo $?; cd '' 2>/dev/null; echo $?; cd a b 2>/dev/null; echo $?; CDPATH=/usr; cd bin; pwd; unset CDPATH; cd -P /usr/bin; pwd -P; pwd -L; pwd -x 2>/dev/null; echo $?; HOME=/usr; cd; pwd; unset HOME; cd 2>/dev/null; echo $?; unset OLDPWD; cd - 2>/dev/null; echo $?; OLDPWD=/bin; cd -; cd /; cd ./usr/../usr/./bin; pwd; pushd /usr; pushd; popd; popd; popd 2>/dev/null; echo $?; pushd 2>/dev/null; echo $?; pushd /bin /usr 2>/dev/null; echo $?; pushd nosuch 2>/dev/null; echo $?; dirs -c; pushd -n /bin; dirs -v; dirs -l; dirs +1; dirs -0; dirs +9 2>/dev/null; echo $?; dirs -p; popd -n; cd -e -P /usr; echo $?; cd -Z 2>/dev/null; echo $?
+--- 0
+/usr/bin
+/usr
+/
+1
+1
+2
+/usr/bin
+/usr/bin
+/usr/bin
+/usr/bin
+2
+/usr
+1
+1
+/bin
+/usr/bin
+/usr /usr/bin
+/usr/bin /usr
+/usr
+1
+1
+1
+1
+/usr /bin
+ 0  /usr
+ 1  /bin
+/usr /bin
+/bin
+/bin
+1
+/usr
+/bin
+/usr
+0
+2
+=== command lookup builtins
+type echo cat if f nosuch 2>/dev/null | sed 's, /.*/, /,'; echo $?; f() { echo; }; type f; type -t echo cat if f nosuch; type -p cat echo | sed 's,.*/,,'; type -P echo | sed 's,.*/,,'; type -a echo | wc -l | tr -d ' ' | sed 's/[2-9]/n/'; shopt -s expand_aliases; alias zz='echo a'; type zz; type -t zz; type -f f 2>/dev/null; echo $?; command -v echo f if zz nosuch cat | sed 's,.*/,,'; command -V echo f if; command -V nosuch 2>/dev/null; echo $?; command echo x; command -p echo y; command; echo $?; command -Z 2>/dev/null; echo $?; builtin echo b; builtin cat 2>/dev/null; echo $?; hash -r; hash; hash cat; hash -t cat | sed 's,.*/,,'; hash -d cat; hash -t cat 2>/dev/null; echo $?; hash nosuch 2>/dev/null; echo $?; hash -p /bin/x qq; hash -t qq; hash -l | grep qq; enable -n echo; type -t echo; enable echo; type -t echo; enable nosuch 2>/dev/null; echo $?; unalias zz; unalias zz 2>/dev/null; echo $?; alias nosuch 2>/dev/null; echo $?; alias a=b c="d e"; alias; alias -p; unalias -a; alias
+--- 0
+echo is a shell builtin
+cat is /cat
+if is a shell keyword
+0
+f is a function
+f () 
+{ 
+    echo
+}
+builtin
+file
+keyword
+function
+cat
+echo
+n
+zz is aliased to `echo a'
+alias
+1
+echo
+f
+if
+alias zz='echo a'
+cat
+echo is a shell builtin
+f is a function
+f () 
+{ 
+    echo
+}
+if is a shell keyword
+1
+x
+y
+0
+2
+b
+1
+hash: hash table empty
+cat
+1
+1
+/bin/x
+builtin hash -p /bin/x qq
+file
+builtin
+1
+1
+1
+alias a='b'
+alias c='d e'
+alias a='b'
+alias c='d e'
+=== limits, masks, and shift
+ulimit -n > /dev/null; echo $?; ulimit -Sn 100; ulimit -Sn; ulimit -Hn > /dev/null; ulimit -c 0; ulimit -c; ulimit -n abc 2>/dev/null; echo $?; ulimit -Z 2>/dev/null; echo $?; ulimit -S -n 90; ulimit -S -n; (ulimit -n 80; ulimit -n; ulimit -Hn); ulimit -n 200 2>/dev/null; ulimit -n; umask 022; umask; umask -S; umask u=rwx,g=rx,o=; umask; umask -p; umask a+r; umask; umask g-w,o+x; umask; umask 999 2>/dev/null; echo $?; umask u=z 2>/dev/null; echo $?; umask -Z 2>/dev/null; echo $?; umask -pS; umask =; umask; umask u+s 2>/dev/null; echo $?; umask 0777; umask -S; times | wc -l | tr -d ' '; shift 2>/dev/null; echo $?; set -- 1 2 3; shift 2; echo $*; shift 5; echo $? $*; shift -1 2>/dev/null; echo $?; shift x 2>/dev/null; echo $?; shift 0; echo $*
+--- 0
+0
+100
+0
+1
+2
+90
+80
+80
+200
+0022
+u=rwx,g=rx,o=rx
+0027
+umask 0027
+0023
+0022
+1
+1
+2
+umask -S u=rwx,g=rx,o=rx
+0777
+0
+u=,g=,o=
+2
+1
+3
+1 3
+1
+2
+3
+=== let, eval, source, and exec
+let 'x = 3' 'y = x * 2'; echo $x $y $?; let x-3; echo $?; let 2>/dev/null; echo $?; let 'x +' 2>/dev/null; echo $?; eval; echo $?; eval 'echo a' 'b'; eval '(exit 3)'; echo $?; eval -x 2>/dev/null; echo $?; eval -- echo c; source nosuch 2>/dev/null; echo $?; echo 'echo "s $1 $#"; return 4' > s; source ./s a b; echo $?; . ./s; echo $?; source 2>/dev/null; echo $?; mkdir d; source ./d 2>/dev/null; echo $?; set -- p q; . ./s; echo 'set -- z' > t; . ./t; echo $1; . ./t a; echo $1; exec -a name sh -c 'echo $0'; echo no
+--- 0
+3 6 0
+1
+1
+1
+0
+a b
+3
+2
+c
+1
+s a 2
+4
+s  0
+4
+2
+1
+s p 2
+z
+z
+name
+=== return, exit, and unset
+return 2>/dev/null; echo $?; f() { return 300; }; f; echo $?; f() { return -1; }; f; echo $?; f() { return x; }; f 2>/dev/null; echo $?; f() { return 1 2; }; f 2>/dev/null; echo $?; f() { false; return; }; f; echo $?; (exit 300); echo $?; (exit -1); echo $?; (exit x) 2>/dev/null; echo $?; (exit 1 2) 2>/dev/null; echo $?; (false; exit); echo $?; f() { exit 6; }; (f); echo $?; unset -f f; f 2>/dev/null; echo $?; f() { unset -f f; echo in; }; f; f 2>/dev/null; echo $?; unset 1a 2>/dev/null; echo $?; unset -v nosuch; echo $?; unset -Z 2>/dev/null; echo $?; readonly k=1; unset k 2>/dev/null; echo $?; k=2 2>/dev/null; echo $?; x=1; f() { :; }; unset x f; echo ${x-gone}; type f 2>/dev/null; f() { :; }; x=1; unset x; type -t f; unset -n nosuch; echo $?; unset -f nosuch; echo $?
+--- 1
+2
+44
+255
+2
+=== RETURN trap and a sourced file
+trap 'echo ret' RETURN; g() { :; }; g; echo 'echo in' > s; . ./s; echo end
+--- 0
+in
+ret
+end
+=== RETURN trap that a function sets again
+f() { trap 'echo ret' RETURN; :; }; f; echo 'echo in' > s; . ./s; f; trap -p RETURN
+--- 0
+ret
+in
+ret
+ret
+trap -- 'echo ret' RETURN
+=== RETURN trap in callers
+g() { trap 'echo ret $1' RETURN; }; h() { :; }; f() { g a; h; echo f; }; f b; f c; h; trap 'echo top' RETURN; f d; h
+--- 0
+ret a
+f
+ret b
+ret a
+f
+ret c
+ret a
+f
+ret d
+=== RETURN trap with functrace
+set -T; f() { trap 'echo ret' RETURN; g; }; g() { :; }; f; g; set +T; g; f
+--- 0
+ret
+ret
+ret
+ret
+=== RETURN trap scope
+f() { local x=in; trap 'echo "ret $x $1 ${FUNCNAME[0]} $LINENO"; x=1' RETURN; return 3; }; x=out; f a; echo $? $x; g() { trap 'echo a; false' RETURN; true; }; g; echo $?; h() { trap 'exit 4' RETURN; :; }; (h; echo no); echo $?
+--- 0
+ret in a f 1
+3 out
+a
+0
+4
+=== previous job with one job
+sleep 9 & jobs %-; echo $?; kill %-; wait %- 2>/dev/null; echo $?
+--- 0
+[1]+  Running                    sleep 9 &
+0
+143

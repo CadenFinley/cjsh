@@ -215,6 +215,10 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
     auto resolve_relative_job = [&](char marker) -> std::shared_ptr<JobControlJob> {
         int target_id =
             marker == '+' ? job_manager.get_current_job() : job_manager.get_previous_job();
+        // As in Bash, %- also names the only job.
+        if (marker == '-' && target_id < 0 && !config::is_posix_mode()) {
+            target_id = job_manager.get_current_job();
+        }
         if (target_id < 0) {
             print_error(
                 {ErrorType::INVALID_ARGUMENT,

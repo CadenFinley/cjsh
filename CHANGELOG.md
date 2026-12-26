@@ -111,6 +111,10 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- `bg` for a job that already runs in the background gives status 0 in all modes, as POSIX requires.
+- `%-` names the only job when no previous job exists in non-POSIX modes, as in Bash.
+- A `RETURN` trap that a function sets runs when that function and its callers return. Other functions no longer run it without `functrace`, as in Bash.
+- `trap -l` writes the numbered table of `kill -l`, as Bash does.
 - `set -a` also exports each function that the shell defines in non-POSIX modes, as Bash does.
 - `printf` gives no warning for the text after a character constant, such as `printf %d "'ab"`. Bash and dash do the same.
 - Run a pipeline stage or a background command that has only redirections, or whose words expand to nothing, as an empty command. dash and Bash do the same. `printf hi | > file` and `$empty | cat` gave the error "command in pipeline is empty".

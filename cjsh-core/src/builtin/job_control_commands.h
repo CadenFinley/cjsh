@@ -39,6 +39,8 @@ int suspend_command(const std::vector<std::string>& args);
 int jobname_command(const std::vector<std::string>& args);
 int jobs_command(const std::vector<std::string>& args);
 int kill_command(const std::vector<std::string>& args);
+// The numbered signal table of Bash, with five signals per line.
+std::string kill_signal_table_text();
 int wait_command(const std::vector<std::string>& args);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_JOB_CONTROL_COMMANDS_H
