@@ -139,8 +139,20 @@ run_expect_posix_code "+= assignment disabled" "x=1; x+=2" "POSIX006"
 run_expect_posix_code "|& pipeline disabled" "echo hi |& cat" "POSIX007"
 run_expect_posix_code "&^ auto-background disabled" "true &^" "POSIX012"
 run_expect_posix_code "&^! auto-background silent disabled" "true &^!" "POSIX012"
-run_expect_posix_code "&> redirection disabled" "echo hi &> '$tmpdir/out.txt'" "POSIX008"
-run_expect_posix_code "&>> redirection disabled" "echo hi &>> '$tmpdir/out.txt'" "POSIX008"
+run_expect_literal "&> is an ampersand and a redirection" \
+    "echo hi &> '$tmpdir/out.txt'; wait; cat '$tmpdir/out.txt'" "hi"
+run_expect_literal "&>> is an ampersand and a redirection" \
+    "echo hi &>> '$tmpdir/out.txt'; wait; cat '$tmpdir/out.txt'" "hi"
+log_test "a native function with &> keeps the POSIX008 report in POSIX mode"
+output=$("$SHELL_TO_TEST" --no-config -c 'f() { echo hi &> "$1"; }
+cjshopt dialect posix
+f "$0"' "$tmpdir/switch.txt" 2>&1)
+status=$?
+if [ "$status" -eq 2 ] && printf "%s" "$output" | grep -Fq POSIX008 && [ ! -e "$tmpdir/switch.txt" ]; then
+    pass
+else
+    fail "Expected status 2 and POSIX008, got status=$status output=$output"
+fi
 run_expect_posix_code "here-string disabled" "cat <<< hi" "POSIX004"
 run_expect_posix_code "process substitution input disabled" "cat <(echo hi)" "POSIX003"
 run_expect_posix_code "process substitution output disabled" "echo hi > >(cat)" "POSIX003"

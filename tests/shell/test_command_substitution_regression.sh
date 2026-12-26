@@ -650,11 +650,12 @@ else
   echo "PASS: command substitution handles ENOEXEC fallback and .cjsh scripts"
 fi
 
-"$CJSH_PATH" --posix -c 'x=$(/bin/echo hi &>/dev/null)' >/dev/null 2>&1
-if [ $? -ne 0 ]; then
-  echo "PASS: POSIX mode still rejects &> inside external command substitution"
+# POSIX reads &> as the operators & and >.
+CSUB_AMPERSAND=$("$CJSH_PATH" --posix -c 'x=$(/bin/echo hi &>/dev/null); echo "<$x>"' 2>&1)
+if [ "$CSUB_AMPERSAND" = "<hi>" ]; then
+  echo "PASS: POSIX mode reads &> in an external command substitution as two operators"
 else
-  echo "FAIL: POSIX mode accepted &> inside external command substitution"
+  echo "FAIL: POSIX mode did not run &> in an external command substitution (got: $CSUB_AMPERSAND)"
   exit 1
 fi
 
