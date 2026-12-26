@@ -800,13 +800,16 @@ ic_private stringbuf_t* sbuf_new(alloc_t* mem) {
     return sbuf;
 }
 
-// free the sbuf and return the current string buffer as the result
+// free the sbuf and return the current string buffer as the result. An empty sbuf gives "",
+// so NULL is always an error.
 ic_private char* sbuf_free_dup(stringbuf_t* sbuf) {
     if (sbuf == NULL) {
         return NULL;
     }
     char* s = NULL;
-    if (sbuf->buf != NULL) {
+    if (sbuf->buf == NULL) {
+        s = mem_strdup(sbuf->mem, "");
+    } else {
         s = mem_realloc_tp(sbuf->mem, char, sbuf->buf, sbuf_len(sbuf) + 1);
         if (s == NULL) {
             s = sbuf->buf;
