@@ -3179,7 +3179,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             definition->defined_source =
                 !error_source.empty() ? error_source : variable_manager.get_variable_value("0");
             functions[command.name] = std::move(definition);
-            if (exported_function_manager_is(command.name)) {
+            // As in Bash, allexport also exports each function that the shell defines.
+            if (exported_function_manager_is(command.name) ||
+                (!config::is_posix_mode() && shell->get_shell_option(ShellOption::Allexport))) {
                 exported_function_manager_set(
                     command.name,
                     get_function_definition_text(command.name).value_or(command.name));
@@ -3484,7 +3486,7 @@ std::optional<std::string> home_of_prefix(std::string_view prefix) {
     const size_t sign = prefix.size() > 1 && (prefix[1] == '+' || prefix[1] == '-') ? 2 : 1;
     int index = 0;
     if (!config::is_posix_mode() && prefix.size() > sign && std::isdigit(prefix[sign]) != 0 &&
-        numeric_utils::parse_int_strict(std::string(prefix.substr(sign)), index)) {
+        numeric_utils::parse_int_strict(prefix.substr(sign), index)) {
         const auto& stack = shell->get_directory_stack();
         const auto entry = static_cast<size_t>(index);
         if (entry > stack.size()) {

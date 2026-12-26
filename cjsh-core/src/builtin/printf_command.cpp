@@ -118,14 +118,6 @@ static void report_format_error(const std::string& message) {
     exit_status = 1;
 }
 
-static void report_character_constant_warning() {
-    print_error({ErrorType::INVALID_ARGUMENT,
-                 ErrorSeverity::WARNING,
-                 "printf",
-                 "character(s) following character constant have been ignored",
-                 {}});
-}
-
 static inline bool is_octal_digit(char c) {
     return c >= '0' && c <= '7';
 }
@@ -178,13 +170,7 @@ Numeric parse_printf_numeric(const char* s, Parser parse) {
             size_t bytes = mbrtowc(&wc, s, slen, &mbstate);
             if (bytes > 0 && bytes != (size_t)-1 && bytes != (size_t)-2) {
                 val = static_cast<Numeric>(wc);
-                s += bytes - 1;
             }
-        }
-
-        ++s;
-        if (*s != '\0' && *s != quote) {
-            report_character_constant_warning();
         }
     } else {
         errno = 0;

@@ -50,8 +50,8 @@
 #include <termios.h>
 #include <unistd.h>
 
-static char fault_name[32];
-static char fault_process[16];
+static const char* fault_name;
+static const char* fault_process;
 static char fault_mark[1024];
 static int fault_skip;
 static int fault_count;
@@ -60,12 +60,24 @@ static int seen;
 static bool armed;
 static pid_t shell_pid;
 
+static const char* next_field(char** fields) {
+    const char* field = strsep(fields, ":");
+    if (field == NULL) {
+        _exit(125);
+    }
+    return field;
+}
+
 __attribute__((constructor)) static void read_fault(void) {
     const char* fault = getenv("CJSH_TEST_FAULT");
     shell_pid = getpid();
-    if (fault != NULL && sscanf(fault, "%31[^:]:%d:%d:%d:%15s", fault_name, &fault_skip,
-                                &fault_count, &fault_errno, fault_process) != 5) {
-        _exit(125);
+    if (fault != NULL) {
+        char* fields = strdup(fault);
+        fault_name = next_field(&fields);
+        fault_skip = (int)strtol(next_field(&fields), NULL, 10);
+        fault_count = (int)strtol(next_field(&fields), NULL, 10);
+        fault_errno = (int)strtol(next_field(&fields), NULL, 10);
+        fault_process = next_field(&fields);
     }
     const char* mark = getenv("CJSH_TEST_FAULT_MARK");
     if (mark != NULL) {
@@ -78,7 +90,7 @@ __attribute__((constructor)) static void read_fault(void) {
 }
 
 static bool must_fail(const char* name) {
-    if (!armed || strcmp(name, fault_name) != 0 ||
+    if (!armed || fault_name == NULL || strcmp(name, fault_name) != 0 ||
         (getpid() == shell_pid) != (strcmp(fault_process, "shell") == 0)) {
         return false;
     }

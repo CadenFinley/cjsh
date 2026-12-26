@@ -9361,3 +9361,225 @@ $e > f | cat; cat f; echo $?; printf hi | > g; echo $? $(cat g); > h | echo x; c
 0
 0
 x
+=== quoted forms of control characters
+x=$'\e\a\b\f\v\\\'"\n\t\r\x01\x7f z'; declare -p x; printf '%q\n' "$x"; echo "${x@Q}"; declare -a a=("$x" 'a b' '' "it's"); declare -p a; declare -A m=([$'k\n']="$x"); declare -p m; set -- "$x"; echo "${@@Q}"; f() { echo "${x@A}"; }; f
+--- 0
+declare -- x=$'\E\a\b\f\v\\\'"\n\t\r\001\177 z'
+$'\E\a\b\f\v\\\'"\n\t\r\001\177 z'
+$'\E\a\b\f\v\\\'"\n\t\r\001\177 z'
+declare -a a=([0]=$'\E\a\b\f\v\\\'"\n\t\r\001\177 z' [1]="a b" [2]="" [3]="it's")
+declare -A m=([$'k\n']=$'\E\a\b\f\v\\\'"\n\t\r\001\177 z' )
+$'\E\a\b\f\v\\\'"\n\t\r\001\177 z'
+x=$'\E\a\b\f\v\\\'"\n\t\r\001\177 z'
+=== arithmetic operators and assignments
+echo $((7 / -1)) $((7 % -1)) $((-9223372036854775808 / -1)) $((1 ? 2 : 3)) $((0 ? 2 : 1 ? 4 : 5)) $((x = 3, x++, ++x)) $x $((x--)) $((--x)) $((x += 2)) $((x -= 1)) $((x *= 3)) $((x /= 2)) $((x %= 4)) $((x <<= 3)) $((x >>= 1)) $((x |= 5)) $((x &= 6)) $((x ^= 3)); a=(1 2 3); echo $((a[1]++)) $((++a[1])) $((a[0] = a[1] + a[2])) $((a[-1])) ${a[@]}; echo $((a[a[2] - 3])) $((${a[1]} + $x)) $((${x}2)) $((1 && 0 || 1)) $((!5)) $((~5)) $((- - 3)) $((2 ** 3 ** 2)); i=0; while ((i < 5)); do ((i++)); done; echo $i; for ((i = 0, j = 9; i < j; i++, j--)); do :; done; echo $i $j
+--- 0
+-7 0 -9223372036854775808 2 4 5 5 5 3 5 4 12 6 2 16 8 13 4 7
+2 4 7 3 7 4 3
+7 11 72 1 0 -6 3 512
+5
+5 4
+=== arithmetic errors, part 2
+for e in '1 ? 2' '++5' '5 = 3' '5++' '1 +' '(1' '1)' '08' '2#3' '1 / 0' '1 % 0' '2 ** -1' '3x' '1 2' 'a[' 'a[]' '16#zz' '99#1' '1 ? : 2' ',' '1,' '$' '@' "'a'" '"5"' '0x' '0xg' '1.5' 'x = ' '--x++' '- ' '! ' '1 << 65' '1 << -1' '9223372036854775808' '64#@_' '36#zZ' 'x[1' '#1'; do (eval "echo \"$e: \$(( $e ))\"") 2>/dev/null; echo "$? "; done
+--- 0
+1 
+++5: 5
+0 
+1 
+1 
+1 
+2 
+1): )
+0 
+1 
+1 
+1 
+1 
+1 
+1 
+1 
+1 
+a[]: 0
+0 
+1 
+1 
+1 
+1 
+1 
+1 
+1 
+1 
+5: 5
+0 
+0x: 0
+0 
+1 
+1 
+1 
+1 
+1 
+1 
+1 << 65: 2
+0 
+1 << -1: -9223372036854775808
+0 
+9223372036854775808: -9223372036854775808
+0 
+64#@_: 4031
+0 
+36#zZ: 1295
+0 
+1 
+1 
+=== local attributes and unset in functions
+f() { local -A m; m[a]=1; m=x; declare -p m; local -a b; b=y; b[3]=z; declare -p b; local c[1]=q 2>/dev/null; declare -p c; local d; d+=1; d+=2; echo $d; local -i n=5; n+=3; echo $n; local -u u=abc; u+=d; echo $u; unset d; echo ${d-unset}; local e=1; unset e; e=2; g; echo $e; }; g() { e=3; local e=4; unset e; echo ${e-none}; }; e=out; f; echo $e; h() { local x=1; local -x x; env | grep ^x=; local x; echo $x; }; x=g; h; echo $x
+--- 0
+declare -A m=([0]="x" [a]="1" )
+declare -a b=([0]="y" [3]="z")
+declare -a c=([1]="q")
+12
+8
+ABCD
+unset
+none
+3
+out
+x=1
+1
+g
+=== subscripts of arrays and maps
+a=(1 2 3); a[-5]=x; echo $?; echo "${a[-5]}"; echo $?; a[-1]=z; echo ${a[@]}; unset 'a[-1]'; echo ${a[@]}; unset 'a[-9]'; echo $?; a[1+1]=k; a["3"]=l; echo ${a[@]} ${!a[@]}; unset 'a[@]'; echo ${#a[@]}; a=(1 2); a+=(3); a+=4; echo ${a[@]}; a[5]+=x; a[5]+=y; echo ${a[5]}; declare -a b=([2]=x y [0]=z); echo ${!b[@]} ${b[@]}; b=([0]+=q); echo ${b[@]}; a[]=x; echo $?; declare -A m; m[]=x; echo $?; m["a b"]=1; m['c]']=2; m[$'x\ty']=3; echo ${#m[@]} ${m["a b"]} ${m['c]']}; unset 'm[a b]'; echo ${#m[@]}; k=c]; echo ${m[$k]}; unset "m[$k]"; echo ${#m[@]}; m+=([z]=1 [w]=2); echo ${m[z]}${m[w]}; m[z]+=5; echo ${m[z]}; declare -Ai n=([a]=1); n[a]+=4; echo ${n[a]}
+--- 1
+=== dynamic variables
+echo ${!DIRSTACK[@]} ${#DIRSTACK[@]}; echo ${#BASH_VERSINFO[@]} ${!BASH_VERSINFO[@]}; f() { echo ${FUNCNAME[@]} ${#FUNCNAME[@]} ${!FUNCNAME[@]}; echo ${BASH_LINENO[@]}; }; f; true | false | true; echo ${!PIPESTATUS[@]}; echo ${EUID:+e} ${PPID:+p} ${SECONDS:+s}; RANDOM=5; a=$RANDOM; RANDOM=5; [ $a = $RANDOM ] && echo same; SECONDS=100; echo $((SECONDS >= 100)); LINENO=50; echo $LINENO; unset RANDOM; echo ${RANDOM-gone}; RANDOM=3; echo $RANDOM; BASH_COMMAND=x; echo "$BASH_COMMAND"; false; echo ${PIPESTATUS[0]}; echo $_; : last; echo $_; echo ${BASH_SUBSHELL} $(echo $BASH_SUBSHELL) $( (echo $BASH_SUBSHELL) )
+--- 0
+0 1
+6 0 1 2 3 4 5
+f 1 0
+1
+0 1 2
+e p s
+same
+1
+1
+gone
+3
+echo "$BASH_COMMAND"
+1
+1
+last
+0 1 2
+=== getopts states
+OPTIND=1; set -- -a -b val -c; while getopts ab:c o; do echo $o $OPTARG $OPTIND; done; unset OPTIND; getopts ab:c o; echo $? $o; OPTIND=1; set -- -x; getopts :ab: o; echo "$o $OPTARG"; OPTIND=1; set -- -b; getopts :ab: o; echo "$o $OPTARG"; OPTIND=1; set -- -ab; getopts ab: o; echo "$o $OPTIND"; getopts ab: o 2>/dev/null; echo "$o $OPTIND"; f() { local OPTIND; getopts xy o -xy; echo $o; getopts xy o -xy; echo $o; }; f; OPTIND=1; getopts a o -- -a; echo $? $OPTIND; getopts a 1bad -a; echo $?; readonly o; OPTIND=1; getopts a o -a 2>/dev/null; echo $?
+--- 0
+a 2
+b val 4
+c 5
+0 a
+? x
+: b
+a 1
+? 2
+x
+y
+1 2
+1
+2
+=== exported variables in functions
+export v=1; f() { local v=2; env | grep ^v=; unset v; env | grep ^v=; v=3; env | grep ^v=; }; f; env | grep ^v=; v=5 env | grep ^v=; export -n v; env | grep ^v=; echo $v; export v+=x; env | grep ^v=; export a[0]=1 2>/dev/null; echo $?; declare -x w; env | grep ^w=; w=1; env | grep ^w=; export z; env | grep -c ^z=; z=; env | grep ^z=; set -a; q=1; f2() { local lq=2; env | grep q=; }; f2 | grep ^lq; declare -xF; set +a; r=1; env | grep -c ^r=; readonly ro=1; ro=2 env | grep -c ^ro=; echo $?; export ro; env | grep ^ro=; LC_NUMERIC=C; LC_TIME=C; unset LC_TIME; echo $?
+--- 0
+v=2
+v=1
+v=1
+v=1
+v=5
+1
+v=1x
+1
+w=1
+0
+z=
+lq=2
+declare -fx f2
+0
+0
+1
+ro=1
+0
+=== field separators and joined lists
+IFS=:; x=a:b::c:; echo $x; set -- $x; echo $#; unset IFS; x='a  b c'; set -- $x; echo $#; IFS=; set -- $x; echo $#; IFS=' :'; x=' a : b :: c '; set -- $x; echo $# "$1|$2|$3|$4"; read a b c <<< ' x : y z : w '; echo "$a|$b|$c"; IFS=$'\n'; x=$'a\nb c\n'; set -- $x; echo $#; IFS=ab; echo "$*"; set -- 1 2 3; echo "$*" $*; IFS=; echo "$*"; unset IFS; echo "$*"; a=(1 2 3); IFS=-; echo "${a[*]}" ${a[*]}; x="${a[*]}"; echo "$x"; y=${a[*]}; echo "$y"; z=$*; echo "$z"
+--- 0
+a b  c
+4
+3
+1
+4 a|b||c
+x|y|z : w
+2
+aab c
+1a2a3 1 2 3
+123
+1 2 3
+1-2-3 1 2 3
+1-2-3
+1-2-3
+1-2-3
+=== read options and errors, part 2
+read -n 3 a <<< abcdef; echo $a; read -N 4 a <<< 'a b c d'; echo "$a"; read -d : a <<< 'x y:z'; echo "$a"; read -a r <<< 'a b  c'; echo ${#r[@]} ${r[2]}; read -r a <<< 'a\tb'; echo "$a"; read a <<< 'a\tb\
+c'; echo "$a"; read -t 0 < /dev/null; echo $?; read -t 1 a < /dev/null; echo $?; read -t x a 2>/dev/null; echo $?; read -n x a 2>/dev/null; echo $?; read -u 9 a 2>/dev/null; echo $?; read 1a 2>/dev/null; echo $?; read -Z 2>/dev/null; echo $?; readonly q; read q <<< x 2>/dev/null; echo $?; read <<< '  a b  '; echo "[$REPLY]"; read a b <<< ' one two  three '; echo "[$a][$b]"; printf 'no newline' | { read a; echo "$? $a"; }; read -d '' a < <(printf 'x\0y'); echo "$a"; read a[2] <<< el; echo ${a[2]}; read -a a b <<< '1 2'; echo ${a[@]}; read -s -p p a <<< x; echo $a; exec 3<<< $'l1\nl2'; read -u 3 a; read -u 3 b; echo $a $b
+--- 0
+abc
+a b 
+x y
+3 c
+a\tb
+atbc
+0
+1
+1
+1
+1
+1
+2
+1
+[  a b  ]
+[one][two  three]
+1 no newline
+x
+el
+1 2
+x
+l1 l2
+=== printf conversions and errors
+printf '%d %d %d\n' "'a" '"b' "'"; printf '%d\n' "'ab" 2>&1 ; printf '%s %d\n' a 1 b 2 c; printf '%5s|%-5s|%05d|%+d|% d|%x|%X|%o|%#x\n' a b 3 4 5 255 255 8 255; printf '%.2f %e %g %G %a\n' 1.005 12345.678 0.0001 1e20 1 ; printf '%*d|%-*d|%.*f\n' 5 1 5 2 2 3.14159; printf '%b|%q|%c\n' 'a\tb\0101' "a b" xyz; printf '%%|%5%|\n' 2>/dev/null; printf -v v '%s-%s' a b; echo $v; printf -v 'a[2]' x; echo ${a[2]}; readonly rr; printf -v rr x 2>/dev/null; echo $?; printf -v 1x a 2>/dev/null; echo $?; printf '%(%Y)T\n' 0; printf '%(%Y)T' abc 2>/dev/null; echo $?; printf '%z' 2>/dev/null; echo $?; printf '%' 2>/dev/null; echo $?; printf '\101\x41\u0041\n'; printf 'a\cb'; echo; printf '%s\n'; printf '%d\n' 0x1f 010 -5 +7; printf '%u\n' -1; printf '%i\n' 3; printf '%s' "$(printf '%0200d' 7)" | wc -c | tr -d ' '; printf '%.3s|\n' abcdef; printf '%.0s|\n' abc; printf '%ld %lld %hd\n' 1 2 3
+--- 0
+97 98 0
+97
+a 1
+b 2
+c 0
+    a|b    |00003|+4| 5|ff|FF|10|0xff
+1.00 1.234568e+04 0.0001 1E+20 0x1p+0
+    1|2    |3.14
+a	bA|a\ b|x
+%|a-b
+x
+1
+2
+1969
+19691
+1
+1
+AAA
+a\cb
+
+31
+8
+-5
+7
+18446744073709551615
+3
+200
+abc|
+|
+1 2 3

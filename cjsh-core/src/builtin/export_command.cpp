@@ -34,6 +34,7 @@
 #include "declare_command.h"
 
 #include <cerrno>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>

@@ -111,6 +111,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Fixed
 
+- `set -a` also exports each function that the shell defines in non-POSIX modes, as Bash does.
+- `printf` gives no warning for the text after a character constant, such as `printf %d "'ab"`. Bash and dash do the same.
 - Run a pipeline stage or a background command that has only redirections, or whose words expand to nothing, as an empty command. dash and Bash do the same. `printf hi | > file` and `$empty | cat` gave the error "command in pipeline is empty".
 - Expand `~N`, `~+N`, and `~-N` to an entry of the directory stack in non-POSIX modes, as Bash does.
 - Export functions with `export -f` and remove the export with `export -nf` in non-POSIX modes, as Bash does. Only `declare -fx` worked.

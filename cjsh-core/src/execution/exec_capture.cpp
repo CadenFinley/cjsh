@@ -58,6 +58,7 @@
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
+#include "error_out.h"
 #include "exec_internal.h"
 #include "job_control.h"
 #include "parser.h"

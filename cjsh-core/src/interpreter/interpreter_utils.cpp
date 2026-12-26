@@ -28,9 +28,6 @@
 
 #include "interpreter_utils.h"
 
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <cctype>
 #include <csignal>
