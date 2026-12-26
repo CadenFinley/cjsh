@@ -476,8 +476,10 @@ std::optional<std::string> get_next_command() {
 
         char* input = readline_result.input;
         // An interrupted read gives the status of SIGINT, as dash, Bash, and zsh do. The
-        // editor reads Ctrl-C as a key, so the INT trap action runs here.
+        // editor reads Ctrl-C as a key, so the INT trap action runs here. A terminal without
+        // the editor sends the signal, and this branch takes it so that the action runs once.
         if (readline_result.disposition == IC_READLINE_DISPOSITION_INTERRUPT) {
+            (void)SignalHandler::take_pending_sigint();
             pipeline_status_utils::set_last_status_env(128 + SIGINT);
             trap_manager_execute_trap(SIGINT);
         }

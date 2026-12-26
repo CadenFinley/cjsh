@@ -261,9 +261,102 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 session.wait_for(b"trapped-42", start)
                 session.wait_for_prompt(start)
                 self.assertIn(b"status-130", self.command_output(session, b"echo status-$?"))
+                # A signal that another process sends runs the action one time too.
+                start = len(session.output)
+                os.kill(session.pid, signal.SIGINT)
+                session.wait_for(b"trapped-42", start)
+                session.wait_for_prompt(start)
+                session.run_command(b"echo after-$((1+1))")
+                self.assertEqual(self.output_since(session, start).count(b"trapped-42"), 1)
                 session.run_command(b"trap 'exit 7' INT")
                 session.write(b"\x03")
                 self.assertEqual(session.wait_for_exit(), 7)
+
+    def test_interrupt_without_the_line_editor_gives_a_new_prompt(self) -> None:
+        # dash and Bash show a new prompt with status 130. The interrupt drops a partial
+        # line and an incomplete command.
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect):
+                terminal = self.plain_terminal(*dialect)
+                for keys in (b"\x03", b"echo part-$((1+1))\x03", b"\x03"):
+                    terminal.send(keys, b"^C\r\n$ ")
+                    terminal.send(b"echo status-$?\n", b"status-130\r\n$ ")
+                terminal.send(b"if true; then\n", b"> ")
+                terminal.send(b"echo in-$((2+2))\n", b"> ")
+                terminal.send(b"\x03", b"^C\r\n$ ")
+                terminal.send(b"echo status-$?\n", b"status-130\r\n$ ")
+                # A signal that another process sends has no character on the terminal.
+                os.kill(terminal.pid, signal.SIGINT)
+                terminal.wait(b"\r\n$ ", len(terminal.output))
+                terminal.send(b"echo status-$?\n", b"status-130\r\n$ ")
+                terminal.send(b"exit 5\n", b"exit 5")
+                self.assertEqual(terminal.exit_status(), 5)
+                for text in (b"part-2", b"in-4", b"syntax error"):
+                    self.assertNotIn(text, terminal.output)
+
+    def test_interrupt_without_the_line_editor_runs_the_int_trap_action(self) -> None:
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect):
+                terminal = self.plain_terminal(*dialect)
+                terminal.send(b"trap 'echo trapped-$((40+2))-$?' INT\n", b"\n$ ")
+                terminal.send(b"\x03", b"trapped-42-130\r\n$ ")
+                terminal.send(b"echo status-$?\n", b"status-130\r\n$ ")
+                self.assertEqual(terminal.output.count(b"trapped-42"), 1)
+                terminal.send(b"trap 'exit 7' INT\n", b"\n$ ")
+                os.write(terminal.fd, b"\x03")
+                self.assertEqual(terminal.exit_status(), 7)
+
+    def test_a_trapped_signal_keeps_a_partial_line_without_the_line_editor(self) -> None:
+        # The action runs before the command of the line, as it does in dash and Bash.
+        for dialect in DIALECTS:
+            for name in ("USR1", "TERM"):
+                with self.subTest(dialect=dialect, signal=name):
+                    terminal = self.plain_terminal(*dialect)
+                    terminal.send(b"trap 'echo action-$((3+4))' %s\n" % name.encode(), b"\n$ ")
+                    terminal.send(b"echo par", b"echo par")
+                    start = len(terminal.output)
+                    os.kill(terminal.pid, getattr(signal, "SIG" + name))
+                    terminal.send(b"tial-$((5+6))\n", b"partial-11\r\n$ ")
+                    output = terminal.output[start:]
+                    self.assertLess(output.index(b"action-7"), output.index(b"partial-11"))
+
+    def test_a_job_that_ends_keeps_a_partial_line_without_the_line_editor(self) -> None:
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect):
+                terminal = self.plain_terminal(*dialect)
+                output = terminal.send(b"sleep 0.2 &\n", b"\n$ ")
+                job = re.search(rb"\[1\] (\d+)", output).group(1).decode()
+                terminal.send(b"echo par", b"echo par")
+                # The job is a zombie from its end until the shell reads its status.
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    state = subprocess.run(["ps", "-o", "stat=", "-p", job], capture_output=True,
+                                           text=True, check=False).stdout.strip()
+                    if not state or "Z" in state:
+                        break
+                    terminal.read()
+                terminal.send(b"tial-$((5+6))\n", b"partial-11\r\n")
+
+    def test_sigterm_at_a_posix_prompt_without_the_line_editor_is_ignored(self) -> None:
+        terminal = self.plain_terminal("--posix")
+        os.kill(terminal.pid, signal.SIGTERM)
+        terminal.send(b"echo alive-$((3+4))\n", b"alive-7\r\n$ ")
+
+    def test_a_lost_terminal_ends_the_shell_without_the_line_editor(self) -> None:
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect, event="hangup signal"):
+                terminal = self.plain_terminal(*dialect)
+                os.kill(terminal.pid, signal.SIGHUP)
+                self.assertIn(terminal.exit_status(), (-signal.SIGHUP, 128 + signal.SIGHUP))
+            with self.subTest(dialect=dialect, event="closed terminal"):
+                terminal = self.plain_terminal(*dialect)
+                os.close(terminal.fd)
+                terminal.fd = -1
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline and os.waitpid(terminal.pid, os.WNOHANG)[0] == 0:
+                    time.sleep(0.01)
+                self.assertLess(time.monotonic(), deadline, "the shell stays without a terminal")
+                terminal.pid = -1
 
     def test_job_notices_have_the_format_of_the_jobs_utility(self) -> None:
         # POSIX: "[%d] %d\n" for a new background job, and the format of the jobs utility
