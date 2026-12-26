@@ -50,6 +50,26 @@ recordings = {Path(tag["data-recording"]).name for tag in home.select("[data-rec
 assets = {path.name for path in Path("docs/src/demos").glob("*.svg")}
 assert recordings == assets, recordings ^ assets
 
+
+def pass_rate(score):
+    match = re.search(r"(\d+) / (\d+) \((\d+\.\d%)\)$", score.replace(",", ""))
+    assert match, score
+    passed, total, rate = match.groups()
+    assert rate == f"{int(passed) / int(total):.1%}", score
+    return rate
+
+
+compatibility = pages[root / "reference/language-compatibility/index.html"]
+scores = compatibility.find(id="conformance-tests").find_next("table")
+readme = unquote(Path("README.md").read_text())
+for row in scores.select("tbody tr"):
+    dialect, oils, reference, yash = [cell.get_text(strip=True) for cell in row.select("td")]
+    label = f"{dialect.split()[0]} mode vs {reference.split()[0]}"
+    rates = f"{pass_rate(oils)} vs {pass_rate(reference)}"
+    assert f"img.shields.io/badge/{label}-{rates}-" in readme, label
+    if yash != "No yash suite":
+        pass_rate(yash)
+
 index = json.loads((root / "search/search_index.json").read_text())
 locations = {doc["location"] for doc in index["docs"]}
 for name in ("builtins", "cjshopt"):
