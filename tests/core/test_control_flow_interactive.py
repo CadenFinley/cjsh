@@ -395,6 +395,14 @@ class ControlFlowInteractiveTests(unittest.TestCase):
                 terminal.send(b"echo out-$((1+1))\n", b"out-2\r\n$ ")
                 self.assertNotIn(b"\x1b", terminal.output)
 
+    def test_lines_typed_ahead_run_without_the_line_editor(self) -> None:
+        # The terminal holds the second line while the shell reads the first line.
+        for dialect in DIALECTS:
+            with self.subTest(dialect=dialect):
+                terminal = self.plain_terminal(*dialect)
+                terminal.send(b"echo first-$((1+1))\necho second-$((2+2))\n", b"second-4\r\n$ ")
+                self.assertIn(b"first-2\r\n", terminal.output)
+
 
 if __name__ == "__main__":
     ControlFlowInteractiveTests.binary = os.path.abspath(sys.argv.pop(1))
