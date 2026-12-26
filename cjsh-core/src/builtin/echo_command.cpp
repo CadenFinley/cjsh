@@ -32,7 +32,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <string>
 #include <vector>
 
@@ -227,7 +226,7 @@ bool append_with_escapes(std::string& out, const std::string& input) {
 
 }  // namespace
 
-int echo_command(const std::vector<std::string>& args) {
+std::string format_echo(const std::vector<std::string>& args) {
     static const std::string kPosixlyCorrect = "POSIXLY_CORRECT";
     bool append_newline = true;
     bool interpret_escapes = false;
@@ -239,80 +238,39 @@ int echo_command(const std::vector<std::string>& args) {
     bool allow_options =
         !escapes_only && (!posixly_correct || (args.size() > 1 && args[1] == "-n"));
 
-    const size_t args_end = args.size();
-
     size_t arg_idx = 1;
-
     if (allow_options) {
-        while (arg_idx < args_end && is_valid_echo_option(args[arg_idx])) {
+        while (arg_idx < args.size() && is_valid_echo_option(args[arg_idx])) {
             apply_echo_option(args[arg_idx], interpret_escapes, append_newline);
             ++arg_idx;
         }
     }
-
-    if (!interpret_escapes && !posixly_correct) {
-        size_t size =
-            (arg_idx < args_end ? args_end - arg_idx - 1 : 0) + static_cast<size_t>(append_newline);
-        for (size_t i = arg_idx; i < args_end; ++i) {
-            size += args[i].size();
-        }
-        if (size <= 512) {
-            char stack_buf[512];
-            size_t pos = 0;
-            for (size_t i = arg_idx; i < args_end; ++i) {
-                if (i > arg_idx) {
-                    stack_buf[pos++] = ' ';
-                }
-                const std::string& value = args[i];
-                if (!value.empty()) {
-                    std::memcpy(stack_buf + pos, value.data(), value.size());
-                    pos += value.size();
-                }
-            }
-            if (append_newline) {
-                stack_buf[pos++] = '\n';
-            }
-            const size_t written = std::fwrite(stack_buf, 1, pos, stdout);
-            // A pipe reader can wait for these bytes before it sends the shell more input.
-            return std::fflush(stdout) == 0 && written == pos ? 0 : 1;
-        }
-        std::string out;
-        out.reserve(size);
-        for (size_t i = arg_idx; i < args_end; ++i) {
-            if (i > arg_idx) {
-                out += ' ';
-            }
-            out += args[i];
-        }
-        if (append_newline) {
-            out += '\n';
-        }
-        const size_t written = std::fwrite(out.data(), 1, out.size(), stdout);
-        // A pipe reader can wait for these bytes before it sends the shell more input.
-        return std::fflush(stdout) == 0 && written == out.size() ? 0 : 1;
-    }
+    interpret_escapes = interpret_escapes || posixly_correct;
 
     std::string out;
-    bool first = true;
-
-    while (arg_idx < args_end) {
-        if (!first) {
+    size_t size = args.size() - arg_idx + 1;
+    for (size_t i = arg_idx; i < args.size(); ++i) {
+        size += args[i].size();
+    }
+    out.reserve(size);
+    for (size_t i = arg_idx; i < args.size(); ++i) {
+        if (i > arg_idx) {
             out += ' ';
         }
-        first = false;
-
-        if (!append_with_escapes(out, args[arg_idx])) {
-            append_newline = false;
-            break;
+        if (!interpret_escapes) {
+            out += args[i];
+        } else if (!append_with_escapes(out, args[i])) {
+            return out;
         }
-
-        ++arg_idx;
     }
-
     if (append_newline) {
         out += '\n';
     }
+    return out;
+}
 
+int echo_command(const std::vector<std::string>& args) {
+    const std::string out = format_echo(args);
     const size_t written = std::fwrite(out.data(), 1, out.size(), stdout);
     // A pipe reader can wait for these bytes before it sends the shell more input.
     return std::fflush(stdout) == 0 && written == out.size() ? 0 : 1;

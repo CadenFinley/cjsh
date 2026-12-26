@@ -97,6 +97,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - In POSIX mode, remove a slash at the end of `HOME` before a slash in a tilde expansion, as POSIX.1-2024 requires. With `HOME=/foo/bar/`, `~/x` gives `/foo/bar/x`.
 - In POSIX mode, print the job and return 0 from `bg` for a job that already runs. `wait` gives no message for a process ID that is not a child, and the status stays 127.
 - In POSIX mode, set `OPTARG` and `OPTIND` in `getopts` before it rejects an invalid variable name with status 2.
+- Run `echo` as the first command of a pipeline in POSIX mode without a new process, as the `cjsh` dialect does. A loop of 100 `echo hi | cat` commands takes 84 ms of processor time. It took 141 ms before.
 - Accept `local NAME` and `local NAME=VALUE` in POSIX mode, as dash and `bash --posix` do. macOS `man` and Debian `dpkg-realpath` need them. The options of `local` stay disabled, and `cjsh --posix -n` now reports them.
 - In POSIX mode, run `cmd &> file` as `cmd &` and then `> file`, as dash and yash do. The command runs in the background, its output does not go to the file, and the shell gives no message. `&>>` follows the same rule. Before, each script with `&>` stopped with POSIX008, also in a branch that did not run. Each `configure` script from libtool has such a branch. `cjsh --posix -n` still reports both operators.
 - Run a trap action after the foreground command ends. `$?` in the action is the status of that command. When a signal interrupts `wait`, `$?` in the action is above 128.
@@ -290,6 +291,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Report `time -- cmd` in the POSIX format, as Bash does. The `time` keyword accepts only `-p` and `--`, so `time -l cmd` and `time -h cmd` fail. Use `command time -l cmd` for the options of the utility.
 - Run the command after the prefix assignment `name+=( words )`, and give it the expanded words of `name=( words )` as text, as Bash does. The first form failed with "command not found". The second form gave the command the source text.
 - Print the start directory of `dir/**/**` without a slash when `globstar` is on, as Bash does.
+- Apply `shopt -s xpg_echo` when `echo` is the first command of a pipeline in the `bash` dialect. `echo 'a\tb' | cat` printed the backslash.
 - End the `readonly` mark of a local variable when its function returns, and assign the local variable for `readonly NAME=VALUE`, as Bash and dash do. The global variable became readonly, so a second call of the function failed.
 
 ## [2.0.3] - 2026-12-09

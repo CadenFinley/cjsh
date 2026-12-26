@@ -39,6 +39,7 @@ from dataclasses import dataclass
 import locale
 import os
 from pathlib import Path
+import resource
 import shlex
 import signal
 import subprocess
@@ -458,6 +459,9 @@ RESTRICTIONS = [Case(name, code, status=None, diagnostic="POSIX") for name, code
 ]]
 
 BUILTINS = [
+    Case("echo escapes in a pipeline", "echo 'a\\tb' -n '\\101' | cat; echo -n 'x\\ty' | cat; echo; echo -e 1 | cat",
+         "a\tb -n A\nx\ty\n-e 1\n"),
+    Case("echo ends its output in a pipeline", "echo 'a\\cb' c | cat; echo", "a\n"),
     Case("dot PATH", 'PATH="$PWD/bin:/usr/bin:/bin"; . fixture', "from-path\n"),
     Case("dot current directory excluded", 'PATH=/usr/bin:/bin; . local-fixture; echo bad', status=None),
     Case("dot explicit relative", '. ./local-fixture', "from-local\n"),
@@ -647,6 +651,28 @@ class Runner:
             self.failed += 1
             print(f"FAIL {entry}/{route}/{name}: {error}", flush=True)
 
+    def check_pipeline_cost(self):
+        """An echo stage needs no process in the POSIX or the cjsh dialect. Compare the CPU time."""
+        self.total += 1
+        script = "i=0; while [ $i -lt 60 ]; do echo x | cat >/dev/null; i=$((i+1)); done"
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.root), "LC_ALL": "C", "TERM": "dumb"}
+
+        def cpu(flags):
+            before = resource.getrusage(resource.RUSAGE_CHILDREN)
+            subprocess.run([self.binary, "--no-config", "--no-sh-warning", *flags, "-c", script],
+                           env=env, stdin=subprocess.DEVNULL, check=True, timeout=60)
+            after = resource.getrusage(resource.RUSAGE_CHILDREN)
+            return after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
+
+        posix = native = float("inf")
+        for _ in range(12):
+            posix = min(posix, cpu(["--posix"]))
+            native = min(native, cpu([]))
+            if posix < native * 1.25:
+                return
+        self.failed += 1
+        print(f"FAIL pipeline cost: POSIX mode takes {posix / native:.2f} times the CPU time", flush=True)
+
 
 def invocation(runner):
     cases = [
@@ -694,6 +720,7 @@ def invocation(runner):
         for case in RESTRICTIONS:
             if case.name in {"double bracket", "function keyword", "array literal", "c style loop", "arithmetic command", "select", "array reference", "substring", "replacement", "local option"}:
                 runner.check("syntax only " + case.name, entry, case, "argv", ("-n", "-c", case.script))
+    runner.check_pipeline_cost()
 
 
 def main():
