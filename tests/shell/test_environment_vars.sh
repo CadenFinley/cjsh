@@ -129,6 +129,41 @@ else
     fail_test "temporary variable assignment (got '$OUT')"
 fi
 
+# Prefix assignments with += and ( words ) run the command, as in bash.
+OUT=$("$CJSH_PATH" -c 'unset A; A+=x printenv A; export B=1; B+=2 printenv B; C=p C+=q printenv C; f() { echo "f:$D"; }; D=1; D+=2 f; D+=3 :; echo "${A-unset}:$B:$D"' 2>&1)
+EXPECTED="x
+12
+pq
+f:12
+unset:1:13"
+if [ "$OUT" = "$EXPECTED" ]; then
+    pass_test "append prefix assignment before commands"
+else
+    fail_test "append prefix assignment before commands (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" -c 'declare -i n=5; n+=2 printenv n; arr=(1 2); x="b  c"; arr+=(a "b  c" ~ $x) printenv arr; echo "${arr[*]}"' 2>&1)
+EXPECTED="7
+1(a b  c ~ b  c)
+1 2"
+if [ "$OUT" = "$EXPECTED" ]; then
+    pass_test "append and compound prefix assignment values"
+else
+    fail_test "append and compound prefix assignment values (got '$OUT')"
+fi
+
+OUT=$("$CJSH_PATH" -c 'arr=(1); arr[0]=x echo ran; echo "$?:${arr[0]}"' 2>&1)
+case "$OUT" in
+    *"\`arr[0]': not a valid identifier"*"ran"*"0:1") pass_test "subscript prefix assignment runs the command" ;;
+    *) fail_test "subscript prefix assignment runs the command (got '$OUT')" ;;
+esac
+
+OUT=$("$CJSH_PATH" --posix -c 'arr[0]=x echo ran; echo "$?"' 2>&1)
+case "$OUT" in
+    *"arr[0]=x: command not found"*"127") pass_test "POSIX subscript word is the command name" ;;
+    *) fail_test "POSIX subscript word is the command name (got '$OUT')" ;;
+esac
+
 echo ""
 echo "=== Test Summary ==="
 TOTAL_TESTS=$((TESTS_PASSED + TESTS_FAILED))

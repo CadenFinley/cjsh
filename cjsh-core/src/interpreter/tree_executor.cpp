@@ -7716,12 +7716,26 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             std::string& expanded = prepared.args.back();
             const size_t eq = expanded.find('=');
             if (!config::is_posix_mode() && !command.words.empty() && eq != std::string::npos) {
-                if (word.parts.back().kind == syntax::WordPartKind::ArrayLiteral) {
-                    // The command gets the text of an array literal, as in Bash.
-                    const auto literal = word.parts.back().span;
-                    expanded += source.substr(literal.begin, literal.end - literal.begin);
-                } else if (eq > 1 && expanded[eq - 1] == '+' &&
-                           is_valid_identifier(std::string_view(expanded).substr(0, eq - 1))) {
+                if (const auto* array = array_operand(word, prefix)) {
+                    // The command gets the words of an array literal as text, as in Bash.
+                    expanded += '(';
+                    const char* separator = "";
+                    for (const auto& element :
+                         std::get<syntax::WordPart::Elements>(array->payload)) {
+                        expanded += std::exchange(separator, " ");
+                        for (const auto& part : element.parts) {
+                            if (part.kind == syntax::WordPartKind::Literal) {
+                                expanded +=
+                                    source.substr(part.span.begin, part.span.end - part.span.begin);
+                            } else {
+                                (void)expand_value_part(part, source, false, expanded);
+                            }
+                        }
+                    }
+                    expanded += ')';
+                }
+                if (eq > 1 && expanded[eq - 1] == '+' &&
+                    is_valid_identifier(std::string_view(expanded).substr(0, eq - 1))) {
                     const std::string name = expanded.substr(0, eq - 1);
                     std::string assignment = name + "=";
                     assignment += variable_manager.appended_value(name, expanded.substr(eq + 1));

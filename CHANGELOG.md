@@ -243,6 +243,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Keep all typed input that follows a Ctrl+Space or Ctrl+@ that you type while a command runs. The editor dropped the rest of that input.
 - Report the system error when `cd` cannot inspect or enter a directory, as Bash does. `cd locked/x` prints `cd: locked/x: Permission denied`, and a name longer than the system limit prints `File name too long`. Before, cd printed an internal `filesystem error` message. `cjshopt generate-rc`, `generate-profile`, and `generate-env` report a target path that they cannot inspect. `fc` keeps the editor exit status when it cannot remove its temporary file. cjsh also starts when the working directory was removed and the shell was started with a relative path.
 - Report `time -- cmd` in the POSIX format, as Bash does. The `time` keyword accepts only `-p` and `--`, so `time -l cmd` and `time -h cmd` fail. Use `command time -l cmd` for the options of the utility.
+- Run the command after the prefix assignment `name+=( words )`, and give it the expanded words of `name=( words )` as text, as Bash does. The first form failed with "command not found". The second form gave the command the source text.
 
 ## [2.0.3] - 2026-12-09
 
