@@ -88,6 +88,12 @@ jobs:
           echo "archive_version=$archive_version" >> "$GITHUB_OUTPUT"
           echo "source_ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+  checks:
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+    with:
+      source_ref: ${{ needs.prepare.outputs.source_ref }}
+
   build-macos:
     name: Build ${{ matrix.target }}
     needs: prepare
@@ -363,6 +369,7 @@ jobs:
     name: Verify release bundle
     needs:
       - prepare
+      - checks
       - build-macos
       - build-linux-gnu
       - build-linux-musl
