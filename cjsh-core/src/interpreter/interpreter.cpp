@@ -355,7 +355,10 @@ VariableManager& ShellScriptInterpreter::get_variable_manager() {
 }
 
 int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child) {
-    if (job_child || std::exchange(run_next_subshell_in_place_, false)) {
+    // Read the request also for a job child. If it stays set, the first subshell in the body
+    // runs in this process, and its exit ends the body.
+    const bool in_place = std::exchange(run_next_subshell_in_place_, false);
+    if (job_child || in_place) {
         shell->inherit_job_process_group();
     } else {
         const pid_t pid = SignalHandler::fork_substitution_member();

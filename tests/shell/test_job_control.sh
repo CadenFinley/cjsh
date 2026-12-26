@@ -421,6 +421,33 @@ END
     return 0
 }
 
+# With job control, a subshell runs as a job in the child that the executor starts. A
+# subshell in its body is a new process, so its exit does not end the body.
+nested_subshell_in_a_subshell_job_ends_only_itself() {
+    log "Test: a subshell in a subshell job ends only itself"
+    local output expected dialect
+    expected='after 3
+end 0
+a
+b
+c
+inner more
+second
+after'
+    for dialect in "" "--posix" "--dialect bash"; do
+        output=$("$CJSH_PATH" --no-config $dialect -c 'set -m
+( (exit 3); echo "after $?" ); echo "end $?"
+( ( (echo a); echo b ); echo c ) | cat
+( x=$( (echo inner); echo more ); echo $x; (echo second); echo after )' 2>&1)
+        if [ "$output" != "$expected" ]; then
+            echo "FAIL: nested subshell (${dialect:-native}), got: $output"
+            return 1
+        fi
+    done
+    echo "PASS"
+    return 0
+}
+
 fg_command_name_resolves_job() {
     log "Test: fg resolves job by command name"
     local output
@@ -1098,6 +1125,10 @@ if ! jobs_p_option_stays_silent_when_empty; then
 fi
 
 if ! jobs_shows_the_command_as_given; then
+    status=1
+fi
+
+if ! nested_subshell_in_a_subshell_job_ends_only_itself; then
     status=1
 fi
 
