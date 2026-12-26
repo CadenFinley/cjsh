@@ -113,6 +113,21 @@ class PosixInteractiveTests(unittest.TestCase):
                         except ProcessLookupError:
                             pass
 
+    def test_ampersand_before_a_redirection_starts_a_job(self):
+        output = self.home / "output"
+        for command in ("sleep 60 &", "sleep 60 &> output"):
+            with self.subTest(command=command):
+                session = self.session("flag")
+                session.run_command(f"cd '{self.home}'".encode())
+                start = session.run_command(command.encode())
+                pid = int(re.search(rb"\[1\] (\d+)", session.output[start:]).group(1))
+                try:
+                    start = session.run_command(b"jobs")
+                    session.wait_for(b"[1] + Running sleep 60", start)
+                finally:
+                    os.kill(pid, signal.SIGKILL)
+        self.assertEqual(output.read_bytes(), b"")
+
     def test_posix_env_expansion_error_does_not_abort(self):
         from unittest import mock
 

@@ -314,11 +314,13 @@ cjsh --posix -eu -c 'printf "%s\n" "$1"' script-name argument
 ```
 
 Features rejected in POSIX mode include arrays, append assignments, `((…))`, C-style `for`, `select`, the
-`function` keyword, `[[…]]`, process substitution, here-strings, `|&`, combined output
-redirections, `;;&`, and cjsh's auto-background operators. Parameter slicing, replacement,
-indirect expansion, and case conversion are rejected too. Brace expansion stays literal, and
-extglob and globstar are disabled. `local NAME` and `local NAME=VALUE` work in a function, but POSIX
-mode rejects the options of `local`.
+`function` keyword, `[[…]]`, process substitution, here-strings, `|&`, `;;&`, and cjsh's
+auto-background operators. Parameter slicing, replacement, indirect expansion, and case conversion
+are rejected too. Brace expansion stays literal, and extglob and globstar are disabled.
+
+- `local NAME` and `local NAME=VALUE` work in a function. POSIX mode rejects the options of `local`.
+- `cmd &> file` has the POSIX meaning `cmd & > file`: the command runs in the background and the file
+  is empty. Use `cmd > file 2>&1`. `cjsh --posix -n` reports `&>`.
 
 Startup follows the POSIX profile and `ENV` rules instead of the native cjsh files. `--no-config`
 disables automatic startup files for isolated scripts.
