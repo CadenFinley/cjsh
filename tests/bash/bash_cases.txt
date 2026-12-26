@@ -2790,9 +2790,104 @@ declare -A y=([0]="6" )
 1
 0
 1
-=== array literal trace
-set -x; a=(1 "x y" [7]=q); declare -a b=(1 'x y' [5]=z); m+=([d]=); x=1; c=($x "$x"); export E=(1 2); declare -A h=([k]="v w"); a+=(3); f() { local l=(1 $x); }; f; readonly rr=(1); a=(); declare z=(); a[1]=5; a[x]+=6
+=== compound command trace
+exec 2>&1; PS4='+$LINENO '; set -x; x='a b' e=
+[[ -d / && ! -f $x ]]; [[ ! ( -n $x && $e ) ]]; [[ $x == "a"* || y ]]; [[ x =~ "a.b" ]]; [[ "$x" != 'a*' ]]
+[[ $e == "$e" ]]; [[ -z $e && 1+1 -eq 2 && b > a && -v x ]]; if [[ ! ! $e ]]; then :; fi
+(( n = 1 )); ((n+=$n)) && (( n > 5 )) || (( `echo 0` )); (( ))
+for i in "$x" 2; do [[ $i ]]; done; for i in; do :; done; set -- p; for i; do continue; done
+for ((i = 0; i<$n ;i++)); do :; done; for ((;;)); do break; done; until ((n--<2)); do :; done
+case "$x" in (a*) echo 1;; esac; case $x in esac
+select i in a b; do break; done <<< 2
+f() { [[ $1 ]]; }; f 1
 --- 0
++1 x='a b'
++1 e=
++2 [[ -d / ]]
++2 [[ ! -f a b ]]
++2 [[ -n a b ]]
++2 [[ -n '' ]]
++2 [[ a b == a* ]]
++2 [[ x =~ a\.b ]]
++2 [[ a b != a\* ]]
++3 [[ '' == '' ]]
++3 [[ -z '' ]]
++3 [[ 1+1 -eq 2 ]]
++3 [[ b > a ]]
++3 [[ -v x ]]
++3 [[ -n '' ]]
++4 ((  n = 1  ))
++4 (( n+=1 ))
++4 ((  n > 5  ))
+++4 echo 0
++4 ((  0  ))
++4 ((   ))
++5 for i in "$x" 2
++5 [[ -n a b ]]
++5 for i in "$x" 2
++5 [[ -n 2 ]]
++5 set -- p
++5 for i in "$@"
++5 continue
++6 (( i = 0 ))
++6 (( i<2  ))
++6 :
++6 (( i++ ))
++6 (( i<2  ))
++6 :
++6 (( i++ ))
++6 (( i<2  ))
++6 (( 1 ))
++6 (( 1 ))
++6 break
++6 (( n--<2 ))
++6 :
++6 (( n--<2 ))
++7 case "$x" in
++7 echo 1
+1
++7 case $x in
++8 select i in a b
+1) a
+2) b
+#? +8 break
++9 f 1
++9 [[ -n 1 ]]
+=== assign through a reference to an element
+a=(x '') b=1; r='a[0]'; echo "${!r:=n}" "${!r=n}"; r='a[1]'; echo "[${!r=n}]"; r=b; unset b; echo "${!r:=n} $b"; declare -A m=([k]=v); r='m[k]'; echo "${!r:=n}"; set -- p; r=1; echo "${!r=n}"; r='a[1]'; echo "${!r:=n}"; echo no
+--- 1
+x x
+[]
+n n
+v
+p
+=== assign through a reference to a missing element
+a=(x); r='a[4]'; echo "${!r=n}"; echo no
+--- 1
+=== array literal trace
+exec 2>&1; set -x; a=(1 "x y" [7]=q); declare -a b=(1 'x y' [5]=z); m+=([d]=); x=1; c=($x "$x"); export E=(1 2); declare -A h=([k]="v w"); a+=(3); f() { local l=(1 $x); }; f; readonly rr=(1); a=(); declare z=(); a[1]=5; a[x]+=6
+--- 0
++ a=(1 "x y" [7]=q)
++ b=('1' 'x y' ['5']='z')
++ declare -a b
++ m+=([d]=)
++ x=1
++ c=($x "$x")
++ E=('1' '2')
++ export E
++ h=(['k']='v w')
++ declare -A h
++ a+=(3)
++ f
++ l=('1' '1')
++ local l
++ rr=('1')
++ readonly rr
++ a=()
++ z=()
++ declare z
++ a[1]=5
++ a[x]+=6
 === array literal text
 declare -a "x=(1 2)"; declare -p x; declare -a x="(3 '4 5' [7]=\$HOME)"; declare -p x; declare "y=(1 2)"; declare -p y; declare "x=(9 8)"; declare -p x; declare -A "m=([a]=1 [b c]='d e')"; declare -p m; f() { local -a l="(1 2)"; declare -p l; readonly -a rl="(3 4)"; declare -p rl; }; f; export 'x=(1 2)'; declare -p x; declare -a w='(* a{1,2})'; declare -p w; q='5 6'; declare -a v='($q "$q")'; declare -p v; declare -a u=plain; declare -p u; declare -a t='(1 2'; declare -p t; declare -a "x+=(7)"; declare -p x
 --- 0
@@ -2812,9 +2907,11 @@ declare -ax x=([0]="(1 2)" [1]="8" [2]="7")
 === array literal prefix
 A=a B=(b b) printenv B; echo "[$B]"; A=1; A+=b printenv A; echo $A; B[0]=2 printenv B; echo $?; x=5 a=(1 2); declare -p a; echo $x; a=(1) b=(2) c=3; echo $a $b $c
 --- 0
+(b b)
 []
+1b
 1
-127
+1
 declare -a a=([0]="1" [1]="2")
 5
 1 2 3
@@ -3008,6 +3105,7 @@ a b,c
 f() { local V=1; V=5 command eval 'echo $V'; V=6 printenv V; V=7 :; echo $V; V=9 export V; echo $V; }; f; echo "[$V]"; V=3; V=4 :; echo $V; V=5 export V; echo $V; env | grep ^V=
 --- 0
 5
+6
 1
 9
 []
@@ -3016,12 +3114,13 @@ f() { local V=1; V=5 command eval 'echo $V'; V=6 printenv V; V=7 :; echo $V; V=9
 V=5
 === prefix scope e
 f() { local -a V=(1 2); V=5 eval 'echo ${V[@]}'; declare -p V; }; f; V=(3 4); V=6 eval 'echo ${V[@]}; declare -p V'; declare -p V; V=6 printenv V
---- 127
+--- 0
 5
 declare -a V=([0]="1" [1]="2")
 6
 declare -x V="6"
 declare -a V=([0]="3" [1]="4")
+6
 === prefix scope f
 f() { local V=1; V=5 . ./s; echo $V; }; echo 'echo $V; V=7; echo $V' > s; f; V=2 . ./s; echo "[$V]"
 --- 0
@@ -3061,21 +3160,26 @@ V=1; V=5 export -n V; echo "[$V]"; V=5 export -p >/dev/null; echo $V; f() { V=6 
 declare -i V=1; V=2+2 eval 'echo $V'; V=2+2 printenv V; f() { unset V; echo "[$V]"; V=9; }; echo $V; g() { local V; echo "[$V]"; }; V=5 g; h() { local V=3; k; }; k() { echo $V; unset V; echo "[$V]"; }
 --- 0
 2+2
+2+2
 1
 [5]
 === prefix append p1
 A=a B=(b b) printenv B; echo "[$B]"; A=1; A+=b printenv A; echo $A; B[0]=2 printenv A; echo $?; x=5 a=(1 2); declare -p a; echo $x; a=(1) b=(2) c=3; echo $a $b $c
 --- 0
+(b b)
 []
+1b
 1
-127
+1
 declare -a a=([0]="1" [1]="2")
 5
 1 2 3
 === prefix append p2
 declare -i n=4; n+=3 printenv n; echo $n; A=1 A+=2 A+=3 printenv A; echo "[$A]"; f() { echo "in $V"; V+=z; echo $V; }; V=q; V+=w f; echo $V; e=; V+=k $e; echo $V; b[2]=5 $e; declare -p b; V[0]=3 f; b[1 + 1]=x echo hi; echo $?
 --- 0
+7
 4
+123
 []
 in qw
 qwz
@@ -3089,6 +3193,7 @@ hi
 === prefix append p3
 f() { local V=1; V+=2 printenv V; V+=3 eval 'echo $V'; echo $V; }; f; IFS+=: read a b <<<'x:y'; echo "$a|$b"
 --- 0
+12
 13
 1
 x|y
@@ -4283,6 +4388,7 @@ f() { unset x; printenv x; echo "$x"; }; export x=g; x=t f; echo $x
 --- 0
 g
 g
+g
 === unset prefix 7
 f() { unset x; echo ${x-U}; }; unset x; x=t f; echo ${x-U}
 --- 0
@@ -4489,8 +4595,11 @@ TRUE
 FALSE
 0
 === state nr1
-x=foo; typeset -n -x ref=x; printenv ref; printenv x; export x; printenv ref x; echo $ref
+x=foo; typeset -n -x ref=x; printenv ref; printenv x; export x; printenv ref; printenv x; echo $ref
 --- 0
+x
+x
+foo
 foo
 === state nr2
 typeset -n ref='a[@]'; a=('A B' C); printf '<%s>' "${ref[@]}"; echo; printf '<%s>' "${ref[0]}" "${ref[*]}" "${#ref[@]}" "${#ref}" "${!ref}"; echo
@@ -6282,9 +6391,14 @@ a1=(); declare -A ref=([d]=a1); echo "[${!ref[@]@a}] [${!ref[d]@a}]"; ref[d]='b[
 [a a]
 [a]
 === subscript and attribute nr1
-x=foo; typeset -n -x ref=x; printenv x ref; echo -; export x; printenv x ref; y=bar; ref=y; printenv ref x; declare -p ref x
+x=foo; typeset -n -x ref=x; printenv x; printenv ref; echo -; export x; printenv x; printenv ref; y=bar; ref=y; printenv ref; printenv x; declare -p ref x
 --- 0
+x
 -
+foo
+x
+x
+y
 declare -nx ref="x"
 declare -x x="y"
 === time keyword t1
@@ -6732,3 +6846,39 @@ v=2
 v=23
 in:12:12
 after:1
+=== encode surrogates and values above U+10FFFF
+LC_ALL=en_US.UTF-8
+for f in '\udc00' '\U0000d800' '\U00110000' '\U03ffffff' '\U7fffffff' '\Uffffffff' '\u7f' '\u7ff' '\uffff' '\U10ffff'; do
+    { printf "$f"; printf '%b' "$f"; echo -ne "$f"; eval "printf '%s' \$'$f'"; } | od -An -v -tx1 | tr -d ' \n'; echo
+done
+--- 0
+edb080edb080edb080edb080
+eda080eda080eda080eda080
+f4908080f4908080f4908080f4908080
+fbbfbfbfbffbbfbfbfbffbbfbfbfbffbbfbfbfbf
+fdbfbfbfbfbffdbfbfbfbfbffdbfbfbfbfbffdbfbfbfbfbf
+
+7f7f7f7f
+dfbfdfbfdfbfdfbf
+efbfbfefbfbfefbfbfefbfbf
+f48fbfbff48fbfbff48fbfbff48fbfbf
+=== control characters in arithmetic
+for c in '\r' '\v' '\f'; do
+    (eval "$(printf "echo \$((1 +${c}2))")") 2>/dev/null; echo "$?"
+    x=$(printf "5$c"); (echo $((x + 1))) 2>/dev/null; echo "$?"
+done
+x=$(printf ' \t5\n'); echo $((x + 1))
+--- 0
+1
+1
+1
+1
+1
+1
+6
+=== C space characters around a test integer
+[ "$(printf '5\r')" -eq 5 ]; echo $?; test 5 -ge "$(printf '\v5\f')"; echo $?; [ -t "$(printf '9\r')" ]; echo $?
+--- 0
+0
+0
+1

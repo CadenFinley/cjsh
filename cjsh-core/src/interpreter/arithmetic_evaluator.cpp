@@ -41,8 +41,9 @@
 
 namespace {
 
+// Bash and dash reject a carriage return, a vertical tab, and a form feed in an expression.
 inline bool is_ascii_space(char c) {
-    return c == ' ' || static_cast<unsigned char>(c - '\t') <= 4;
+    return c == ' ' || c == '\t' || c == '\n';
 }
 
 inline bool is_ascii_digit(char c) {

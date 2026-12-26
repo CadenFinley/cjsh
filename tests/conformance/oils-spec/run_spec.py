@@ -66,6 +66,13 @@ POSIX_RESULTS = {
     ('sh-options', 15): {'stdout': 'hu\n'},
     # POSIX mode fails with status 1 for pwd in a deleted directory, as bash --posix does.
     ('builtin-cd', 194): {'stdout': '/tmp/oil-spec-test/pwd\nstatus=0\nstatus=1\n'},
+    # These cases stop at their first line in dash, so the suite has no result for dash.
+    # Without that line, dash gives status 127 for "builtin" and status 2 for "read -t" and "read -n".
+    ('builtin-kill', 102): {'stdout': '127\n'},
+    ('builtin-read', 605): {'stdout': '2\n'},
+    ('builtin-read', 794): {'stdout': 'status=2\n'},
+    # The commands "builtin write" fail. The suite expects status 1, and POSIX mode has no "builtin".
+    ('extglob-files', 293): {'status': 127, 'stdout': ''},
 }
 EXCEPTIONS = {
     'cjsh': NATIVE_AND_BASH_RESULTS,
@@ -150,6 +157,9 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
     d = os.path.join(tmp_root, sh_label, '%s-%03d' % (spec, idx))
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
+    if '_tmp/' in case['code'] and 'mkdir' not in case['code']:
+        # The suite runs from its own repository, which has this directory.
+        os.mkdir(os.path.join(d, '_tmp'))
     env = {
         'PATH': path_env, 'HOME': home, 'TMP': d, 'SH': argv[0],
         'LC_ALL': os.environ.get('LOCALE', 'en_US.UTF-8'), 'REPO_ROOT': os.environ['OILS_ROOT'],
@@ -163,6 +173,15 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         code = code.replace('sleep 0.0$i', 'sleep $i')
     if spec == 'background' and case['line'] == 261:
         code = code.replace('sleep 0.0', 'sleep 0.')
+    if spec == 'builtin-trap' and '/spec/testdata/' in code:
+        # The script sends a signal after 0.1 s to a shell that ends after 0.2 s. In a coverage
+        # run on macOS the shell ended first. This copy of the script gives the signal 1.5 s.
+        name = os.path.basename(code.strip())
+        with open(os.path.join(env['REPO_ROOT'], 'spec', 'testdata', name)) as f:
+            text = f.read().replace('sleep 0.1', 'sleep 0.5').replace('sleep 0.2', 'sleep 2')
+        with open(os.path.join(d, name), 'w') as f:
+            f.write(text)
+        code = '/bin/sh "$TMP/%s"\n' % name
     accepted = accepted_results(case, spec, sh_label)
     if spec == 'builtin-type-bash' and 'touch /tmp/{mv,tar,grep}\n' in code:
         # Both type cases need three executables. POSIX shells keep the fixture braces literal.
@@ -171,7 +190,8 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         accepted = [{**expected, 'stdout': expected['stdout'].replace('/tmp/', d + '/')} for expected in accepted]
     run_argv, stdin_data = argv, code.encode('utf-8', 'surrogateescape')
     if os.environ.get('MODE') == 'file':
-        script = os.path.join(d, '_case.sh')
+        # Some cases list the files of their directory. Keep the script in another one.
+        script = d + '.sh'
         open(script, 'wb').write(stdin_data)
         run_argv, stdin_data = argv + [script], b''
     try:

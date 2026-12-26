@@ -337,11 +337,15 @@ EXPANSION = [
     Case('IFS arithmetic with literal separators', 'IFS=3; set -- p3q$((3))z3a; printf "<%s>\\n" "$@"', '<p3q>\n<z3a>\n'),
     Case('IFS arithmetic assignment', 'IFS=3; x=$((3)); y=$((-3)); printf "<%s>\\n" "$x" "$y"', '<3>\n<-3>\n'),
     Case('parameter substitution pattern', 'x=abc; echo "${x#$(printf a)}"', 'bc\n'),
+    Case('C space characters around an arithmetic value', "x=$(printf '\\r5\\v'); echo $((x + 1))", '6\n'),
+    Case('C space characters around a test integer', '[ "$(printf "5\\r")" -eq 5 ]; echo "$?"', '0\n'),
+    Case('code point above U+10FFFF', "printf 'a%s\\U00110000b\\n' $'\\U00110000'", 'ab\n'),
     Case('quoted default operand', 'unset x; printf "<%s>\\n" "${x:-"a b"}" ${x:-"a b"}', '<a b>\n<a b>\n'),
 ]
 
 ERRORS = [Case(name, code + '; echo survived', status=None) for name, code in [
     ("nounset", 'set -u; echo "$missing"'),
+    ("carriage return in arithmetic", 'eval "$(printf "echo \\$((1 +\\r2))")"'),
     ("nounset braced", 'set -u; echo "${missing}"'),
     ("nounset one letter braced", 'set -u; echo "${x}"'),
     ("nounset length", 'set -u; echo "${#missing}"'),

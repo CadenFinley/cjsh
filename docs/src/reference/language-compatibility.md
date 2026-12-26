@@ -245,6 +245,8 @@ The lines include comments, blank lines, and the lines of a here-document.
 The shell writes the text of a function or of a compound command one time.
 In the `bash` dialect, the shell also writes the text that `eval` reads and the text of a trap action, as Bash does.
 `set -x` writes one trace line for a command that `command` runs.
+In non-POSIX modes, `set -x` also traces each evaluated term of `[[ ]]`, each arithmetic command, and the head of `for`, `select`, and `case`.
+The format is that of Bash 5.3. In POSIX mode, these heads have no trace line, as in dash.
 `$-` contains `s` when the shell reads its commands from standard input.
 When standard input has the `O_NONBLOCK` flag, the shell removes the flag and waits for data, as dash, Bash, ksh, yash, and zsh do.
 `read` and `mapfile` do the same for their input descriptor.
@@ -387,6 +389,8 @@ POSIX mode rejects `-c` and `--command`.
 A negative history number counts back from the current entry. Use `fc -e -` to replay without an editor.
 `command -v` reports functions, aliases, builtins, keywords, and executable paths.
 In POSIX mode, `command -V` identifies a special builtin as a `special shell builtin`.
+POSIX mode does not have the extension builtins, such as `history`, `shopt`, and `pushd`.
+There, such a name runs an external command. Without one, the status is 127.
 In POSIX mode, special builtins such as `eval` take precedence over functions with the same name.
 In native mode, the function takes precedence. Both modes prefer functions over regular builtins.
 `cjsh --posix -n` rejects function definitions that use a special builtin name.

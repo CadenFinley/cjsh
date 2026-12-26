@@ -252,24 +252,6 @@ static void print_esc_char(char c) {
     }
 }
 
-static void print_unicode_char(uint32_t code) {
-    if (code <= 0x7F) {
-        printf_putchar(static_cast<int>(code));
-    } else if (code <= 0x7FF) {
-        printf_putchar(static_cast<int>(0xC0 | (code >> 6)));
-        printf_putchar(static_cast<int>(0x80 | (code & 0x3F)));
-    } else if (code <= 0xFFFF) {
-        printf_putchar(static_cast<int>(0xE0 | (code >> 12)));
-        printf_putchar(static_cast<int>(0x80 | ((code >> 6) & 0x3F)));
-        printf_putchar(static_cast<int>(0x80 | (code & 0x3F)));
-    } else if (code <= 0x10FFFF) {
-        printf_putchar(static_cast<int>(0xF0 | (code >> 18)));
-        printf_putchar(static_cast<int>(0x80 | ((code >> 12) & 0x3F)));
-        printf_putchar(static_cast<int>(0x80 | ((code >> 6) & 0x3F)));
-        printf_putchar(static_cast<int>(0x80 | (code & 0x3F)));
-    }
-}
-
 static int print_esc(const char* escstart, bool octal_0) {
     const char* p = escstart + 1;
     int esc_value = 0;
@@ -319,15 +301,11 @@ static int print_esc(const char* escstart, bool octal_0) {
             return static_cast<int>(p - escstart - 1);
         }
 
-        if (uni_value >= 0xD800 && uni_value <= 0xDFFF) {
-            print_error(
-                {ErrorType::INVALID_ARGUMENT, "printf", "invalid universal character name", {}});
-            exit_status = 1;
-            output_stopped = true;
-            return static_cast<int>(p - escstart - 1);
+        std::string character;
+        append_utf8(character, uni_value);
+        for (const char byte : character) {
+            printf_putchar(byte);
         }
-
-        print_unicode_char(uni_value);
     } else {
         printf_putchar('\\');
         if (*p) {

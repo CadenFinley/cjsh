@@ -138,30 +138,13 @@ struct BuiltinEntry {
     std::uint8_t flags;
 };
 
-bool is_posix_restricted_builtin(const std::string& name) {
-    // Every name below starts with one of these characters.
-    if (name.empty() ||
-        std::string_view("abpduhvrwjgfcsq[elm").find(name.front()) == std::string_view::npos) {
-        return false;
-    }
-    return name == "abbr" || name == "abbreviate" || name == "approot" || name == "pushd" ||
-           name == "popd" || name == "dirs" || name == "unabbr" || name == "unabbreviate" ||
-           name == "help" || name == "version" || name == "history" || name == "restart" ||
-           name == "which" || name == "jobname" || name == "disown" ||
-           name == "generate-completions" || name == "firstboot" || name == "hook" ||
-           name == "cjsh-widget" || name == "shopt" || name == "builtin" || name == "quit" ||
-           name == "bye" || name == "suspend" || name == "[[" || name == "bind" ||
-           name == "caller" || name == "compgen" || name == "complete" || name == "compopt" ||
-           name == "enable" || name == "let" || name == "logout" || name == "mapfile" ||
-           name == "readarray";
-}
-
+// POSIX mode does not have this builtin. The status is that of a missing command.
 int reject_posix_restricted_builtin(const std::string& name) {
     print_error({ErrorType::INVALID_ARGUMENT,
                  name,
                  "'" + name + "' is not available in POSIX mode",
                  {"Run without --posix to use cjsh-specific builtins"}});
-    return 1;
+    return 127;
 }
 
 const BuiltinEntry* find_builtin_entry(std::string_view name);
@@ -223,10 +206,6 @@ struct BuiltinDispatch {
         }
 
         const std::string& target_command = args[cmd_index];
-        if (config::is_posix_mode() && is_posix_restricted_builtin(target_command)) {
-            return reject_posix_restricted_builtin(target_command);
-        }
-
         const BuiltinEntry* entry = find_builtin_entry(target_command);
         if (entry == nullptr || self.is_builtin_disabled(target_command)) {
             ErrorInfo error = {ErrorType::INVALID_ARGUMENT,

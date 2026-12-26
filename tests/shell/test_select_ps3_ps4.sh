@@ -259,13 +259,13 @@ for w in a b c d; do
 done
 wait
 ' 2>"$TRACE_DIR/concurrent"
-bad_lines=$(grep -c -v -E "^\+ (: (aaaa|bbbb|cccc|dddd)|n=[0-9]+|'\[' [0-9]+ -lt 500 '\]'|wait)$" \
+bad_lines=$(grep -c -v -E "^\+ (: (aaaa|bbbb|cccc|dddd)|n=[0-9]+|'\[' [0-9]+ -lt 500 '\]'|for w in a b c d|wait)$" \
     "$TRACE_DIR/concurrent")
 total_lines=$(wc -l <"$TRACE_DIR/concurrent" | tr -d ' ')
-if [ "$bad_lines" = 0 ] && [ "$total_lines" = 6009 ]; then
+if [ "$bad_lines" = 0 ] && [ "$total_lines" = 6013 ]; then
     pass_test "concurrent xtrace writers keep each trace line whole"
 else
-    fail_test "concurrent xtrace wrote $bad_lines split lines of $total_lines (expected 0 of 6009)"
+    fail_test "concurrent xtrace wrote $bad_lines split lines of $total_lines (expected 0 of 6013)"
 fi
 
 # Trace lines follow exec 2>file and keep PS4 expansion and assignment quoting.

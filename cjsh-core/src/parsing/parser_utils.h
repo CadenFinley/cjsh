@@ -31,9 +31,14 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
+
+// Append the UTF-8 form of a code point. Like Bash, encode surrogates and values up to U+7FFFFFFF.
+// Like dash, POSIX mode gives no text for a value above U+10FFFF.
+void append_utf8(std::string& out, std::uint32_t code_point);
 
 // Decode POSIX dollar-single-quotes and serialize the result as ordinary quoted text.
 bool decode_dollar_single_quote(std::string_view text, size_t start, size_t& end,

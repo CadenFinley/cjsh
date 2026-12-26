@@ -50,8 +50,9 @@ import subprocess
 import sys
 import tempfile
 
-TOOLS = ("awk", "cat", "chmod", "cut", "echo", "env", "false", "grep", "head", "ln", "ls", "mkdir",
-         "od", "rm", "sed", "sh", "sleep", "sort", "tail", "touch", "tr", "true", "wc")
+TOOLS = ("awk", "cat", "chmod", "cut", "diff", "echo", "env", "false", "grep", "head", "ln", "ls",
+         "mkdir", "mkfifo", "od", "printenv", "rm", "rmdir", "sed", "seq", "sh", "sleep", "sort",
+         "tail", "tee", "touch", "tr", "true", "wc")
 
 
 def read_cases(path: Path) -> list[tuple[str, str, int, str]]:

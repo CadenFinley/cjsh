@@ -20,6 +20,7 @@ alias#287	Loop split across both iterative and recursive aliases
 alias#306	Alias with a quote in the middle is a syntax error
 alias#314	Alias with internal newlines
 alias#327	Alias trailing newline
+alias#348	Two aliases in pipeline
 alias#356	Alias not respected inside $()
 alias#371	Alias is respected inside eval
 alias#384	alias with redirects works
@@ -32,6 +33,8 @@ alias#457	alias used in here doc
 alias#467	here doc inside alias
 alias#480	Corner case: alias inside LHS array arithmetic expression
 alias#49	alias can override builtin
+alias#494	Alias that is pipeline
+alias#502	Alias that is && || ;
 alias#514	Alias and command sub (bug regression)
 alias#522	Alias and arithmetic
 alias#528	Alias and PS4
@@ -39,6 +42,7 @@ alias#545	alias with keywords
 alias#55	defining multiple aliases, then unalias
 alias#76	alias not defined
 alias#87	unalias not defined
+alias#95	unalias -a
 append#105	error: append used like env prefix
 append#11	Append array to array
 append#115	myarray[1]+=s - Append to element
@@ -404,6 +408,7 @@ assign-extended#536	declare -pg var
 assign-extended#554	ble.sh: eval -- "$(declare -p var arr)"
 assign-extended#580	declare -p and value.Undef
 assign-extended#601	eval -- "$(declare -p arr)" (restore arrays w/ unset elements)
+assign-extended#617	declare -p UNDEF (and typeset) -- prints something to stderr
 assign-extended#672	typeset -f
 assign-extended#691	typeset -p
 assign-extended#714	typeset -r makes a string readonly
@@ -436,6 +441,8 @@ background#261	wait -n
 background#276	Async for loop
 background#289	Background process doesn't affect parent
 background#302	Background process and then a singleton pipeline
+background#319	jobs prints one line per job
+background#333	jobs -p prints one line per job
 background#348	No stderr spew when shell is not interactive
 background#405	Signal message for killed background job
 background#48	wait -n with nothing to wait for
@@ -635,6 +642,8 @@ builtin-cd#284	cd to symlink with -L and -P
 builtin-cd#305	cd to relative path with -L and -P
 builtin-cd#334	unset PWD; cd /tmp is allowed (regression)
 builtin-cd#343	CDPATH is respected
+builtin-cd#366	Change directory in non-shell parent process (make or Python)
+builtin-cd#467	Survey of getcwd() syscall
 builtin-cd#488	chdir is a synonym for cd - busybox ash
 builtin-cd#5	cd and $PWD
 builtin-cd#511	arguments to pwd
@@ -669,7 +678,16 @@ builtin-echo#155	echo -e with hex escape
 builtin-echo#164	echo -e with octal escape
 builtin-echo#173	echo -e with 4 digit unicode escape
 builtin-echo#185	echo -e with 8 digit unicode escape
+builtin-echo#197	\0377 is the highest octal byte
+builtin-echo#206	\0400 is one more than the highest octal byte
 builtin-echo#21	echo backslashes
+builtin-echo#219	\0777 is out of range
+builtin-echo#234	incomplete hex escape
+builtin-echo#243	\x
+builtin-echo#256	incomplete octal escape
+builtin-echo#265	incomplete unicode escape
+builtin-echo#277	\u6
+builtin-echo#289	\0 \1 \8
 builtin-echo#304	echo to redirected directory is an error
 builtin-echo#38	echo -e backslashes
 builtin-echo#6	echo dashes
@@ -773,6 +791,7 @@ builtin-meta-assign#357	builtin declare,local
 builtin-meta-assign#38	command export,readonly
 builtin-meta-assign#67	command local
 builtin-meta-assign#88	export, builtin export
+builtin-misc#137	time pipeline
 builtin-misc#142	shift
 builtin-misc#154	Shifting too far
 builtin-misc#160	Invalid shift argument
@@ -785,6 +804,7 @@ builtin-printf#1270	printf %b does backslash escaping
 builtin-printf#1306	printf %b unicode escapes
 builtin-printf#1321	printf %b respects \c early return
 builtin-printf#1330	printf %b supports octal escapes, both \141 and \0141
+builtin-printf#1371	printf %b with truncated octal escapes
 builtin-printf#1407	printf %d %X support hex 0x5 and octal 055
 builtin-printf#1465	printf %d with + prefix (positive sign)
 builtin-printf#1501	leading spaces are accepted in value given to %d %X, but not trailing spaces
@@ -810,6 +830,7 @@ builtin-printf#38	printf -v %q
 builtin-printf#396	empty string (osh is more strict)
 builtin-printf#405	No char after ' => zero code point
 builtin-printf#417	Unicode char with '
+builtin-printf#500	Invalid UTF-8
 builtin-printf#598	negative numbers with unsigned / octal / hex
 builtin-printf#60	printf -v a[1]
 builtin-printf#630	printf floating point (not required, but they all implement it)
@@ -821,6 +842,7 @@ builtin-printf#720	printf unicode backslash escapes
 builtin-printf#732	printf invalid backslash escape (is ignored)
 builtin-printf#738	printf % escapes
 builtin-printf#744	printf %c ASCII
+builtin-printf#756	printf %c unicode - prints the first BYTE of a string - it does not respect UTF-8
 builtin-printf#76	printf -v syntax error
 builtin-printf#777	printf invalid format
 builtin-printf#792	printf %q
@@ -835,6 +857,8 @@ builtin-printf#966	%(strftime format)T
 builtin-printf#985	%(strftime format)T doesn't respect TZ if not exported
 builtin-process#11	exec builtin with redirects
 builtin-process#113	get umask
+builtin-process#117	set umask in octal
+builtin-process#131	set umask symbolically
 builtin-process#145	ulimit with no flags is like -f
 builtin-process#166	ulimit too many args
 builtin-process#17	exec builtin with here doc
@@ -846,7 +870,9 @@ builtin-process#306	ulimit accepts 'unlimited'
 builtin-process#331	ulimit of 2**32, 2**31 (int overflow)
 builtin-process#35	exec -- 2>&1
 builtin-process#386	arg that would overflow 64 bits is detected
+builtin-process#418	ulimit -f 1 prevents files larger 512 bytes
 builtin-process#46	Exit out of function
+builtin-process#478	write big file with ulimit
 builtin-process#503	ulimit -S for soft limit (default), -H for hard limit
 builtin-process#52	Exit builtin with invalid arg
 builtin-process#561	Changing resource limit is denied
@@ -949,6 +975,7 @@ builtin-special#286	command, builtin - both can be redefined, not special (regre
 builtin-special#30	Prefix assignments persist after special builtins, like : (set -o posix)
 builtin-special#4	true is not special; prefix assignments don't persist, it can be redefined
 builtin-special#52	Prefix assignments persist after readonly, but NOT exported (set -o posix)
+builtin-times#3	times shows two formatted lines
 builtin-trap#100	trap without args prints traps
 builtin-trap#168	Remove multiple handlers with trap -
 builtin-trap#242	trap 1 is equivalent to SIGHUP; HUP is equivalent to SIGHUP
@@ -961,6 +988,7 @@ builtin-trap#373	trap EXIT return status ignored
 builtin-trap#382	trap EXIT with PARSE error
 builtin-trap#389	trap EXIT with PARSE error and explicit exit
 builtin-trap#395	trap EXIT with explicit exit
+builtin-trap#4	traps are not active inside subshells $() ()  trap | cat
 builtin-trap#406	trap EXIT with command sub / subshell / pipeline
 builtin-trap#422	eval in the exit trap (regression for issue #293)
 builtin-trap#429	exit codes for traps are isolated
@@ -971,6 +999,7 @@ builtin-trap#51	trap accepts/ignores --
 builtin-trap#512	trap EXIT, sleep, SIGINT: non-interactively
 builtin-trap#521	Remove trap with an unsigned integer
 builtin-trap#59	Register invalid trap, remove invalid trap
+builtin-trap#600	trap with command.NoOp - check internal invariant
 builtin-trap#75	trap foo gives non-zero error
 builtin-trap#86	SIGINT and INT are aliases
 builtin-trap-bash#146	trap DEBUG with 'exit'
@@ -978,6 +1007,7 @@ builtin-trap-bash#15	trap -l
 builtin-trap-bash#166	trap DEBUG with non-compound commands
 builtin-trap-bash#20	trap -p
 builtin-trap-bash#231	trap DEBUG and command sub / subshell
+builtin-trap-bash#310	trap DEBUG and pipeline (lastpipe difference)
 builtin-trap-bash#362	trap DEBUG function call
 builtin-trap-bash#38	trap -p in child is BUGGY in bash
 builtin-trap-bash#396	trap DEBUG case
@@ -1003,6 +1033,7 @@ builtin-type#4	type -> keyword builtin
 builtin-type#52	type of relative path
 builtin-type#79	type -> not found
 builtin-type-bash#10	type -t -> alias
+builtin-type-bash#108	type -a -P gives multiple files
 builtin-type-bash#121	type -p builtin -> not found
 builtin-type-bash#127	type -p builtin -> not a file
 builtin-type-bash#132	type -P builtin -> not found
@@ -1014,7 +1045,11 @@ builtin-type-bash#207	type -ap -> function
 builtin-type-bash#213	type -a -> alias; prints alias definition
 builtin-type-bash#220	type -ap -> alias
 builtin-type-bash#236	type -a -> keyword
+builtin-type-bash#240	type -a -> file
+builtin-type-bash#252	type -ap -> file; abbreviated
+builtin-type-bash#263	type -a -> builtin and file
 builtin-type-bash#27	type -t -> keyword
+builtin-type-bash#316	type -ap -> builtin and file; doesn't print builtin or function
 builtin-type-bash#335	type -a -> executable not in PATH
 builtin-type-bash#38	type -t control flow
 builtin-type-bash#5	type -t -> function
@@ -1074,7 +1109,10 @@ case_#75	Case with empty condition
 case_#82	Match a literal with a glob character
 case_#89	Match a literal with a glob character with a dynamic pattern
 case_#98	Quoted literal in glob pattern
+command-parsing#20	Redirect on assignment (enabled 7/2019)
 command-parsing#31	Prefix env on control flow
+command-parsing#41	Redirect on control flow (ignored in OSH)
+command-parsing#55	Redirect on control flow with ysh:all (no_parse_ignored)
 command-parsing#9	Prefix env on assignment
 command-sub#103	Double Quotes in Command Sub in Double Quotes
 command-sub#123	Escaped quote in [[ ]]
@@ -1101,7 +1139,9 @@ command-sub#40	Making keyword out of command sub should NOT work
 command-sub#47	Command sub with here doc
 command-sub#55	Here doc with pipeline
 command-sub#62	Command Sub word split
+command-sub#66	Command Sub trailing newline removed
 command-sub#7	case in subshell
+command-sub#71	Command Sub trailing whitespace not removed
 command-sub#76	Command Sub and exit code
 command-sub#88	Command Sub in local sets exit code
 command-sub-ksh#86	for loop / case
@@ -1314,7 +1354,13 @@ func-parsing#76	Function name with !
 func-parsing#82	Function name with -
 func-parsing#88	Break after ) is OK.
 func-parsing#98	Nested definition
+glob#103	glob double quotes
+glob#109	glob escaped
+glob#116	: escaped
 glob#13	glob backslash escape
+glob#133	Glob after var manipulation
+glob#139	Glob after part joining
+glob#145	Glob flags on file system
 glob#162	set -o noglob (bug #698)
 glob#17	1 char glob
 glob#170	Splitting/Globbing doesn't happen on local assignment
@@ -1333,11 +1379,17 @@ glob#36	glob can expand to command and arg
 glob#362	\ in unquoted substitutions escapes globchars
 glob#388	pattern starting with . does not return . and ..
 glob#399	shopt -u globskipdots shows . and ..
+glob#41	glob after var expansion
 glob#48	quoted var expansion with glob meta characters
 glob#5	glob double quote escape
 glob#54	glob after "$@" expansion
+glob#61	glob after $@ expansion
 glob#69	no glob after ~ expansion
+glob#74	store literal globs in array then expand
+glob#82	glob inside array
 glob#9	glob single quote escape
+glob#90	glob with escaped - in char class
+glob#96	glob with char class expression
 glob-bash#128	dotglob (bash option that no_dash_glob is roughly consistent with)
 glob-bash#16	shopt -s failglob in command context
 glob-bash#3	shopt -s nullglob
@@ -1346,17 +1398,24 @@ glob-bash#49	shopt -s failglob in array literal context
 glob-bash#66	shopt -s failglob exits properly in command context with set -e
 glob-bash#81	shopt -s failglob exits properly in loop context with set -e
 globignore#108	Ignore *
+globignore#117	treat escaped patterns literally
+globignore#125	resetting globignore reverts to default behaviour
 globignore#136	Ignore .:..
 globignore#150	Quoting GLOBIGNORE
+globignore#16	Ignore *.txt
 globignore#168	. and .. always filtered when GLOBIGNORE is set
 globignore#182	When GLOBIGNORE is set, glob may become empty (nullglob too)
 globignore#218	Extended glob expansion combined with GLOBIGNORE
+globignore#26	Ignore ?.txt
 globignore#36	Ignore *.o:*.h
 globignore#44	Ignore single file src/__main__.py
 globignore#5	Don't glob flags on file system with GLOBIGNORE
 globignore#53	Ignore dirs dist/*:node_modules/*
 globignore#65	find files in subdirectory but not the ignored pattern
+globstar#19	each occurrence of ** recurses through all depths
 globstar#4	globstar is off -> ** is treated like *
+globstar#51	within braces, globstar works when there is a comma
+globstar#62	** behaves like * if adjacent to anything other than /
 here-doc#113	Here doc line continuation
 here-doc#12	Here string with $
 here-doc#123	Here doc with quote expansion in terminator
@@ -1469,7 +1528,18 @@ nul-bytes#116	NUL bytes and IFS splitting
 nul-bytes#140	NUL bytes with test -n
 nul-bytes#169	NUL bytes with test -f
 nul-bytes#206	NUL bytes with ${#s} (OSH and zsh agree)
+nul-bytes#230	Compare \x00 byte versus \x01 byte - command sub
+nul-bytes#268	Compare \x00 byte versus \x01 byte - read builtin
+nul-bytes#27	printf - literal NUL in format string
+nul-bytes#301	Compare \x00 byte versus \x01 byte - read -n
+nul-bytes#344	Compare \x00 byte versus \x01 byte - mapfile builtin
+nul-bytes#371	Strip ops # ## % %% with NUL bytes
+nul-bytes#423	Issue 2269 Reduction
 nul-bytes#472	Issue 2269 - Do NUL bytes match ? in ${a#?}
+nul-bytes#5	NUL bytes with echo -e
+nul-bytes#62	printf - \0 escape shows NUL byte
+nul-bytes#71	printf - NUL byte in value (OSH and zsh agree)
+nul-bytes#94	NUL bytes with echo $'\0' (OSH and zsh agree)
 paren-ambiguity#114	((pkg-config example - postfix package - #2337
 paren-ambiguity#125	((test example - liblo package - #2337
 paren-ambiguity#136	$((which example - command sub versus arith sub - gnunet-gtk package
@@ -1486,6 +1556,7 @@ parse-errors#124	misplaced parentheses are not a subshell
 parse-errors#129	incomplete command sub
 parse-errors#134	incomplete backticks
 parse-errors#139	misplaced ;;
+parse-errors#14	Token that's too long for Oils - 65536 bytes
 parse-errors#145	empty clause in [[
 parse-errors#154	interactive parse error (regression)
 parse-errors#200	%foo=() is parse error (regression)
@@ -1493,6 +1564,7 @@ parse-errors#211	echo =word is allowed
 parse-errors#26	$% is not a parse error
 parse-errors#30	Bad braced var sub -- not allowed
 parse-errors#35	Bad var sub caught at parse time
+parse-errors#4	Long Token - 65535 bytes
 parse-errors#44	Incomplete while
 parse-errors#51	Incomplete for
 parse-errors#58	Incomplete if
@@ -1512,9 +1584,14 @@ pipeline#157	! with { }
 pipeline#166	! with ( )
 pipeline#175	! is not a command
 pipeline#18	For loop starts pipeline
+pipeline#180	Evaluation of argv[0] in pipeline occurs in child
 pipeline#192	bash/dash/mksh run the last command is run in its own process
 pipeline#216	SIGPIPE causes pipeline to die (regression for issue #295)
+pipeline#229	Nested pipelines
+pipeline#239	Pipeline in eval
+pipeline#246	shopt -s lastpipe and shopt -s no_last_fork interaction
 pipeline#27	While Loop ends pipeline
+pipeline#38	Redirect in Pipeline
 pipeline#43	Pipeline comments
 pipeline#49	Exit code is last status
 pipeline#53	Initial value of PIPESTATUS is empty string
@@ -1550,11 +1627,14 @@ quote#157	$''
 quote#16	Unquoted and single quoted
 quote#162	$'' with quotes
 quote#168	$'' with newlines
+quote#182	$'' octal escapes don't have leading 0
+quote#192	$'' octal escapes with fewer than 3 chars
 quote#20	newline inside single-quoted string
 quote#202	OSH allows invalid backslashes
 quote#214	YSH allows unquoted foo\ bar too
 quote#222	$"" is a synonym for ""
 quote#235	printf supports tabs
+quote#240	$'' supports \cA escape for Ctrl-A - mask with 0x1f
 quote#28	Double-quoted
 quote#283	\c' is an escape, unlike bash
 quote#32	Mix of quotes in one word
@@ -1614,6 +1694,7 @@ redirect#597	xtrace not affected by redirects
 redirect#69	Filename redirect with spaces
 redirect#76	Quoted filename redirect with spaces
 redirect#82	Descriptor redirect with filename
+redirect#92	Redirect echo to stderr, and then redirect all of stdout somewhere.
 redirect#98	Named file descriptor
 redirect-command#103	< file in pipeline and subshell doesn't work
 redirect-command#119	Leading redirect in a simple command
@@ -1624,6 +1705,7 @@ redirect-command#154	Redirect in assignment
 redirect-command#175	Redirect in function body
 redirect-command#184	Redirect in function body is evaluated multiple times
 redirect-command#204	Redirect in function body AND function call
+redirect-command#213	redirect bash extensions:   [[  ((  for ((
 redirect-command#239	redirect if
 redirect-command#250	redirect case
 redirect-command#263	redirect while
@@ -1631,6 +1713,7 @@ redirect-command#275	redirect for loop
 redirect-command#287	redirect subshell
 redirect-command#29	$(< $file) yields the contents of the file
 redirect-command#292	Prefix redirect for loop -- not allowed
+redirect-command#307	Brace group redirect
 redirect-command#314	Redirect function stdout
 redirect-command#323	Nested function stdout redirect
 redirect-command#43	`< $file` behaves like $(< file)
@@ -1703,6 +1786,7 @@ sh-options#170	pipefail
 sh-options#188	shopt -p -o prints 'set' options
 sh-options#210	shopt -o prints 'set' options
 sh-options#224	shopt -p prints 'shopt' options
+sh-options#235	shopt with no flags prints options
 sh-options#25	$- and more options
 sh-options#257	noclobber off
 sh-options#279	noclobber on
@@ -1727,6 +1811,7 @@ sh-options#7	$- with -c
 sh-options#735	shopt -p exit code (regression)
 sh-options#748	no-ops not shown by shopt -p
 sh-options#79	vi and emacs are mutually exclusive
+sh-options-bash#102	OSH calling bash with SHELLOPTS does not change braceexpand
 sh-options-bash#24	SHELLOPTS is readonly
 sh-options-bash#34	SHELLOPTS and BASHOPTS are non-empty
 sh-options-bash#4	SHELLOPTS is updated when options are changed
@@ -1771,6 +1856,8 @@ smoke#11	command sub
 smoke#111	for loop
 smoke#123	vars
 smoke#15	command sub with builtin
+smoke#19	pipeline
+smoke#23	pipeline with builtin
 smoke#27	and-or chains
 smoke#44	here doc with var
 smoke#52	here doc without var
@@ -1778,6 +1865,7 @@ smoke#59	here doc with builtin
 smoke#66	Redirect external command
 smoke#7	builtin
 smoke#72	Redirect with builtin
+smoke#77	Here doc with redirect
 smoke#85	"$@" "$*"
 smoke#92	$@ $*
 subshell#3	Subshell exit code
@@ -1792,12 +1880,14 @@ tilde#153	strict tilde
 tilde#18	No ~ expansion in dynamic assignment
 tilde#25	No tilde expansion in word that looks like assignment but isn't
 tilde#3	~ expansion in assignment
+tilde#34	tilde expansion of word after redirect
 tilde#41	other user
 tilde#48	${undef:-~}
 tilde#80	x=foo:~ has tilde expansion
 tilde#9	~ expansion in readonly assignment
 toysh#113	{abc}<<< - http://landley.net/notes-2019.html#09-12-2019
 toysh#123	slice of @ and @ - http://landley.net/notes.html#23-04-2020
+toysh#24	extglob $IFS 1
 toysh#48	extglob $IFS 2
 toysh#59	char class / extglob
 toysh#6	@Q
@@ -1823,6 +1913,7 @@ toysh-posix#4	Fatal error
 toysh-posix#46	Failed redirect in assignment, vs. export
 toysh-posix#69	Evaluation order of redirect and ${undef?error}
 toysh-posix#85	Function def in pipeline
+toysh-posix#94	dynamic glob - http://landley.net/notes.html#08-05-2020
 type-compat#107	declare array vs. string: mixing -a +a and () ''
 type-compat#12	declare -i -l -u errors can be silenced - ignore_flags_not_impl
 type-compat#122	declare array vs. associative array
@@ -1830,7 +1921,12 @@ type-compat#139	declare -l -u
 type-compat#42	declare -i with +=
 type-compat#69	declare -i with arithmetic inside strings (Nix, issue 864)
 type-compat#92	append in arith context
+unicode#105	$'' does not check for surrogate range at parse time
+unicode#125	printf / echo -e do NOT check max code point at runtime
+unicode#150	printf / echo -e do NOT check surrogates at runtime
 unicode#41	Unicode escapes \u03bc \U000003bc in $'', echo -e, printf
+unicode#60	Max code point U+10ffff can escaped with $''  printf  echo -e
+unicode#89	$'' does NOT check that 0x110000 is too big at parse time
 var-num#12	In function
 var-num#19	$0 with -c
 var-num#23	$0 with stdin
@@ -1949,6 +2045,7 @@ var-op-strip#41	Remove longest glob suffix
 var-op-strip#46	Remove shortest glob prefix
 var-op-strip#51	Remove longest glob prefix
 var-op-strip#56	Strip char class
+var-op-strip#62	Strip unicode prefix
 var-op-strip#8	Remove const prefix
 var-op-test#100	${v:+foo} Alternative value when empty
 var-op-test#106	${v+foo} Alternative value when unset
@@ -2011,6 +2108,7 @@ var-ref#467	Bad var ref 2
 var-ref#475	${!OPTIND} (used by bash completion
 var-ref#491	var ref doesn't need cycle detection
 var-ref#536	${!array_ref:-set} and ${!array_ref:=assign}
+var-ref#566	Array indirect expansion with suffix operators
 var-ref#57	comparison to ${!array[@]} keys (similar SYNTAX)
 var-ref#637	Array indirect expansion with replacements
 var-ref#692	Array indirect expansion with @? conversion
@@ -2098,6 +2196,11 @@ vars-special#662	$_ with assignments, arrays, etc.
 vars-special#715	$_ with loop
 vars-special#745	$_ is not undefined on first use
 vars-special#787	$SECONDS
+whitespace#24	\r in arith expression is allowed by some shells, but not most!
+whitespace#3	Parsing shell words \r \v
+whitespace#49	whitespace in string to integer conversion
+whitespace#74	\r at end of line is not special
+whitespace#86	Default IFS does not include \r \v \f
 word-eval#14	Evaluation of constant parts
 word-eval#18	Evaluation of each part
 word-eval#28	Word splitting
@@ -2119,6 +2222,8 @@ word-split#168	default value can yield multiple words
 word-split#172	default value can yield multiple words with part joining
 word-split#176	default value with unquoted IFS char
 word-split#18	Tilde sub is not split, but var sub is
+word-split#181	IFS empty doesn't do splitting
+word-split#189	IFS unset behaves like $' \t\n'
 word-split#197	IFS='\'
 word-split#206	IFS='\ '
 word-split#216	IFS characters are glob metacharacters
@@ -2164,6 +2269,7 @@ xtrace#139	xtrace with whitespace, quotes, and backslash
 xtrace#159	xtrace with newlines
 xtrace#183	xtrace written before command executes
 xtrace#203	Assignments and assign builtins
+xtrace#233	[[ ]]
 xtrace#255	PS4 is scoped
 xtrace#28	set -o verbose prints unevaluated code
 xtrace#296	xtrace with variables in PS4
@@ -2171,6 +2277,8 @@ xtrace#331	PS4 with unterminated ${
 xtrace#348	PS4 with unterminated $(
 xtrace#365	PS4 with runtime error
 xtrace#383	Reading $? in PS4
+xtrace#401	Regression: xtrace for "declare -a a+=(v)"
 xtrace#418	Regression: xtrace for "a+=(v)"
+xtrace#49	xtrace with unprintable chars
 xtrace#6	unset PS4
 xtrace#97	xtrace with unicode chars

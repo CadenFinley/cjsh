@@ -199,7 +199,7 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                          "read",
                          "option is disabled in POSIX mode: -" + std::string(1, option.option),
                          {}});
-            return 1;
+            return 2;
         }
         const std::string option_value = option.value.value_or("");
         switch (option.option) {

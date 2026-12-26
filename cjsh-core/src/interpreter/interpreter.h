@@ -419,7 +419,7 @@ class ShellScriptInterpreter {
     bool expand_arithmetic_text(const std::vector<syntax::WordPart>& parts, std::string_view source,
                                 size_t begin, size_t end, std::string& out);
     bool evaluate_arithmetic_part(const syntax::WordPart& part, std::string_view source,
-                                  long long& out);
+                                  long long& out, bool trace = false);
     bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
                            std::string& out);
     std::optional<int> try_tree_assignments(const syntax::Command& command, std::string_view source,
@@ -452,7 +452,10 @@ class ShellScriptInterpreter {
                                                                      const std::string& name);
     void trace_array_assignment(const std::string& target, const syntax::WordPart& array,
                                 std::string_view source,
-                                const std::vector<VariableManager::ArrayElement>& elements) const;
+                                const std::vector<VariableManager::ArrayElement>& elements,
+                                bool declaration = false) const;
+    bool traces() const;
+    static void trace_arithmetic_command(std::string_view expression);
     void assign_declaration_array(const std::string& utility,
                                   const std::vector<std::string>& options, std::string target,
                                   const syntax::WordPart& array, std::string_view source);
